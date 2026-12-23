@@ -128,10 +128,10 @@ def music():
     return bool(good), f"peak {20 * np.log10(peak):.1f} dB, largest step {jump:.3f}, quiet {drop:.0f} dB below the return, phrase {first} returns as {back}"
 
 
-def music020():
+def quiets(focus, tag):
     """Before every quiet the music comes to rest, one note is held through it, and the return completes the question."""
     with ThreadPoolExecutor(3) as pool:
-        runs = list(pool.map(lambda x: score(x[0], x[1], 760, 18), (("TScore020A", 71), ("TScore020B", 5), ("TScore020C", 137))))
+        runs = list(pool.map(lambda x: score(tag + x[0], x[1], 760, focus), (("A", 71), ("B", 5), ("C", 137))))
     faults, seen, drops, floors = [], 0, [], []
     for (sound, notes), seed in zip(runs, (71, 5, 137)):
         notes.sort()
@@ -153,7 +153,32 @@ def music020():
             quiet = [level(t, t + 1) for t in np.arange(t0 + 6, answer[0][0] - 1)]
             floors.append(min(quiet)); drops.append(level(t1, t1 + 20) - np.median(quiet))
     good = not faults and seen >= 10 and min(floors) > -62 and min(drops) > 7 and max(np.abs(s).max() for s, _ in runs) < .9
-    return bool(good), f"{seen} quiets, {len(faults)} faults, held note never under {min(floors):.0f} dB, {min(drops):.0f}-{max(drops):.0f} dB below the return" + "".join("; " + f for f in faults[:4])
+    return bool(good), f"{seen} quiets, {len(faults)} faults, held note never under {min(floors):.0f} dB, {min(drops):.0f}-{max(drops):.0f} dB below the return" + "".join("; " + f for f in faults[:4]), runs
+
+
+def music020():
+    """019 with quiets that are led into and answered."""
+    return quiets(18, "TScore020")[:2]
+
+
+def music021():
+    """The quiets of 020, plus a left hand that keeps flowing and one theme heard throughout."""
+    good, detail, runs = quiets(19, "TScore021")
+    gaps, sighs, phrases, crossed = [], 0, 0, 0
+    for sound, notes in runs:
+        dark = [t for t, v, n, why in notes if why == "thread begins"]
+        left = sorted(t for t, v, n, why in notes if why in ("bass", "flow", "rest"))
+        gaps += [b - a for a, b in zip(left, left[1:]) if not any(a - 3 < d < b for d in dark)]
+        tunes = sorted((t, why) for t, v, n, why in notes if why in ("first heard", "returning", "reply", "letting go", "far away"))
+        crossed += sum(a[1] != b[1] and b[0] - a[0] < 1 for a, b in zip(tunes, tunes[1:]))
+        for name in ("first heard", "returning", "reply", "letting go"):
+            line = [(t, n) for t, v, n, why in notes if why == name]
+            groups = np.split(np.array(line), np.where(np.diff([t for t, _ in line]) > 5)[0] + 1) if line else []
+            for g in groups:
+                phrases += 1
+                sighs += -3 <= g[-1][1] - g[-2][1] < 0 if len(g) > 1 else 0
+    steady = max(gaps) < 6 and np.median(gaps) < .8 and phrases >= 30 and sighs / phrases > .95 and not crossed
+    return bool(good and steady), f"{detail}; left hand every {np.median(gaps):.2f} s, longest gap {max(gaps):.1f} s; {sighs} of {phrases} phrases end with the sigh, {crossed} notes of one tune cross another"
 
 
 def bookmark():
@@ -194,7 +219,7 @@ def exposure():
         f"{len(shots)} frames, mean {min(mean):.1f}-{max(mean):.1f}, most white {white:.2%}, least black {black:.1%}"
 
 
-CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, music020, steady, steady018)}
+CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, music020, music021, steady, steady018)}
 
 
 def run(name):

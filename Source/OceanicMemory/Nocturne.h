@@ -17,6 +17,7 @@ struct FScoreInput
 	float Night = 0;          // 0 day, 1 deep night
 	float Volume = 1;
 	bool bCadence = false;    // 020: the music settles before each quiet and is answered after it
+	bool bTheme = false;      // 021: one theme, a flowing left hand and a slow build
 	int32 Returning = 0;      // 020: the landscape at the next return
 };
 

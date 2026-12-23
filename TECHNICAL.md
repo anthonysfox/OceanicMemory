@@ -2,6 +2,10 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
+## Prototype 021
+
+`om.Focus 19` (Pass 26) sets `FScoreInput::bTheme`, which sends each bar to `FNocturne::ComposeTheme` instead of `Compose`. 019 and 020 still write identical samples. Tunes are stored in steps of the key and handed out a bar at a time, so they follow the bar's real length and chord. `Walks` holds the chords and bass, `Theme` and `Variation` the tune, `Masks` the density of the left hand. Voice 3 is the closer piano. Ten minutes take about 20 s to render, roughly 3.5% of real time. `Tests/check.py music021` applies the checks of 020 and also looks for gaps in the left hand, tunes that overlap, and phrases without the sigh.
+
 ## Prototype 020
 
 `om.Focus 18` (Pass 25) draws the same picture as 019 and sets `FScoreInput::bCadence`. All of its music sits behind that flag, so 019 writes the same samples as before. In `FNocturne::Compose`, section 5 is the close: four bars, one chord each, started when the coming quiet is four bars away. `CommonTone` picks the held note from the resting chords of the present key and of the key at the next return, which `Score` looks up ahead of time as `Returning`. `Tests/check.py music020` renders three seeds and checks every quiet.

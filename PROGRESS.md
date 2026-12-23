@@ -1,3 +1,14 @@
+# Prototype 021 — One Theme
+
+Run `.\LivingCurrent.cmd 021`. Same picture, music in a modern neoclassical manner, at Anthony's suggestion.
+
+- **Built:** one theme with a variation for each shape, a flowing left hand, a descending bass, a build from piano to strings, and a closer piano. The quiet from 020 is kept.
+- **Checked:** three seeds of 760 s, 12 quiets, no faults, 9–14 dB below the return. The left hand plays every 0.37 s with no gap over 4.4 s outside the quiet. 48 of 49 phrases end with the sigh.
+- **Corrected along the way:** two tunes overlapped in the first minute, and some chords bent the sigh out of shape.
+- **Unchanged:** 019 and 020 wrote identical samples in the 180 s and 760 s tests. Two 1080p stills match 020.
+- **Suite:** all twelve checks pass on this build.
+- **Unjudged:** nobody has heard 021. The exposed piano is the likeliest weakness.
+
 # Prototype 020 — The Music Finishes Its Sentence
 
 Run `.\LivingCurrent.cmd 020`. Same picture as 019, different handling of the quiet.
@@ -7,7 +18,7 @@ Run `.\LivingCurrent.cmd 020`. Same picture as 019, different handling of the qu
 - **Checked:** 12 quiets over seeds 71, 5 and 137, no faults, 8–15 dB below the return. This quiet is fuller than 019's. 019 still writes identical samples, and two 1080p stills of 019 and 020 are identical.
 - **Corrected along the way:** the first close lasted 36 s because a bar is 4.4 s, not 2.2. One question had only two notes and hung on a high one. Questions now sit low.
 - **Suite:** all eleven checks pass. The nine picture checks ran before the final change to the question, which touches only 020's music.
-- **Unjudged:** nobody has heard 020 yet.
+- **Unjudged:** no listening notes on 020 yet.
 
 # Prototypes 018 and 019 — The Water's Own Memory
 

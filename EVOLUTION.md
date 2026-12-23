@@ -1,6 +1,22 @@
+# 021: One theme over a flowing left hand
+
+**Start here:** `.\LivingCurrent.cmd 021`, or `021-120`. The picture is the same as 019 and 020. `.\LivingCurrent.cmd score021 600` writes ten minutes of music to `Saved\Score021.wav`.
+
+This is the modern neoclassical direction: close felt piano, a few strings, simple patterns that build.
+
+- **One theme.** It rises, leans, falls and ends in a two-note sigh. The first shape is given the theme itself. Every other shape gets a variation, and every version keeps the sigh.
+- **A left hand like slow ripples.** Four, eight or twelve notes to the bar, depending on the water. It thins before the dark, stops, and starts again under the returning shape.
+- **A bass that walks down,** with a new chord each bar instead of every two.
+- **A slow build.** Piano alone, then cello, then strings and the tune in octaves as one shape becomes another, then back down.
+- **A closer piano.** Less room, more felt and key, slightly uneven strings. Time pushes forward and holds back a little within each four bars.
+
+The settling, the held note, the question and the answer are kept from 020.
+
+If the piano sounds artificial now that it plays almost constantly, a free recorded piano is the next step. It would be the project's first outside asset, so the licence needs checking first.
+
 # 020: The music finishes its sentence
 
-**Start here:** `.\LivingCurrent.cmd 020`, or `020-120`. The picture is exactly 019's. To hear the music alone, `.\LivingCurrent.cmd score020 600` writes `Saved\Score020.wav`, and `score 600` still writes 019's.
+**Launch:** `.\LivingCurrent.cmd 020`, or `020-120`. The picture is exactly 019's. To hear the music alone, `.\LivingCurrent.cmd score020 600` writes `Saved\Score020.wav`, and `score 600` still writes 019's.
 
 You heard 019 stop on a high note as the picture darkened, then carry on as something else. It did: the notes stopped wherever they were, one glass note hung alone, and new chords began. In 020:
 
