@@ -10,12 +10,14 @@ int D;
 uint Population;
 uint Initial;
 uint RandomSeed;
-int PaletteMode;
+int BiomeMode;
+float BiomePeriod;
 float Time;
 float Phase;
 float Fraction;
 float GrainSize;
 float Relief;
+float DepthOfField;
 float HasHistory;
 float4 Dynamics;
 float4 Medium;
@@ -63,75 +65,201 @@ float Rand(uint key)
     return float(MixBits(key) >> 8) * (1.0 / 16777216.0);
 }
 
-float3 velocity(float3 uv)
+// ============================================================================
+// 6-Landscape Physics & Material Profiles
+// 0: Ocean, 1: Icelandic, 2: Desert, 3: Volcanic, 4: Woodlands, 5: Aurora
+// ============================================================================
+struct FBiomePhysics
 {
-    float h = 0.5 / float(N);
-    return float3(
-        Flow.SampleLevel(LinearSampler, uv - float3(h, 0, 0), 0).x,
-        Flow.SampleLevel(LinearSampler, uv - float3(0, h, 0), 0).y,
-        Flow.SampleLevel(LinearSampler, uv - float3(0, 0, h), 0).z);
-}
+    float windX;        // horizontal wind-shear drift
+    float buoyancy;     // vertical drift (+ up, - gravity settling)
+    float confine;      // vorticity confinement multiplier
+    float shearGain;    // migrating shear layer intensity
+    float upwellZ;      // Z-billowing / convective dome strength
+    float speedScale;   // overall flow speed multiplier
+    float verticalBias; // vertical curtain stretch vs isotropic flow
+    float specGain;     // wet/glacial specular vs dry matte
+    float emissiveGain; // incandescent magma / aurora glow on crests
+    float grainScale;   // per-biome grain radius multiplier
+    float3 keyTint;     // key light color temperature
+    float3 ambLow;      // deep shadow tint
+    float3 ambHigh;     // upper sky fill tint
+    float3 crestColor;  // sunlit ridge crest tint
+};
 
-float activity()
+FBiomePhysics getSingleBiome(int b)
 {
-    return smoothstep(-1.1, 1.3, sin(0.27 * Time + Phase) + 0.65 * sin(0.119 * Time + 1.4) + 0.32 * cos(0.47 * Time));
-}
-
-// Coherent, bold, large-scale 3D billowing currents + shear crests (Unsupervised-style sculptural flow).
-float3 tide(float3 p)
-{
-    float t = Time;
-    float a = activity();
-    float3 q = p + 0.085 * sin(p.yzx * 6.2 + t * float3(0.19, -0.24, 0.15) + Phase);
-
-    // Large sweeping architectural waves that fold sheets dramatically in X, Y, and Z.
-    float3 u = 1.15 * sin(q.yzx * float3(4.2, 5.1, 3.8) + t * float3(0.18, -0.25, 0.21) + Phase);
-    u += 0.82 * cos(q.zxy * float3(6.8, 5.8, 7.2) + t * float3(-0.19, 0.28, 0.16) + Phase * 0.41);
-    u += (0.36 + a * 0.58) * sin(13.5 * q.zxy + 1.6 * cos(q.yzx * 8.5 - t * 0.31) + t * 0.42);
-    u += (0.18 + a * 0.32) * cos(28.0 * q.yzx + sin(18.0 * q.zxy + t * 0.48) + Phase);
-
-    // Migrating shear plane for peeling overhangs and counter-flowing pigment strata.
-    float shear = sin(6.5 * q.y + 4.2 * q.z + 0.25 * t) + 0.62 * cos(7.8 * q.x - 0.16 * t + Phase);
-    float active = exp(-2.5 * shear * shear);
-    u += active * (0.72 * sin(q.zxy * 22.0 + q.yzx * 7.0 + 0.31 * t)
-                 + 0.30 * cos(q.yzx * 42.0 + sin(q.zxy * 21.0 + 0.24 * t) - 0.39 * t));
-
-    // Broad slow circulation + gentle Z-billowing so ridges surge toward and away from the viewer.
-    u.xy += float2(-p.y, p.x) * float2(2.2, 3.8) * sin(t * 0.16 + Phase * 0.7);
-    u.z += 1.45 * sin(4.5 * p.x - 3.2 * p.y + 0.22 * t + Phase);
-    u += float3(p.x, -p.y, 0.0) * 1.9 * cos(0.26 * t + Phase);
-
-    return u * float3(0.036, 0.052, 0.048) * (0.55 + 0.58 * a) * Dynamics.x;
-}
-
-// Stratified oceanic pigment palette (0..1 -> rich unmixed linear RGB).
-float3 samplePalette(float s, float grainVar)
-{
-    s = saturate(s);
-    float3 c0, c1, c2, c3, c4, c5;
-    if (PaletteMode == 1)
+    FBiomePhysics p;
+    if (b == 1)
     {
-        // Abyssal Indigo
-        c0 = float3(0.002, 0.006, 0.032);
-        c1 = float3(0.006, 0.028, 0.130);
-        c2 = float3(0.010, 0.098, 0.275);
-        c3 = float3(0.018, 0.255, 0.370);
-        c4 = float3(0.140, 0.540, 0.670);
-        c5 = float3(0.760, 0.900, 0.960);
+        // 1: Icelandic (Basalt, Glacier & Geothermal)
+        p.windX = 0.25; p.buoyancy = -0.009; p.confine = 0.85; p.shearGain = 1.38;
+        p.upwellZ = 1.35; p.speedScale = 0.88; p.verticalBias = 0.15;
+        p.specGain = 1.32; p.emissiveGain = 0.04; p.grainScale = 1.00;
+        p.keyTint = float3(1.04, 1.08, 1.14);
+        p.ambLow  = float3(0.014, 0.020, 0.032);
+        p.ambHigh = float3(0.095, 0.165, 0.235);
+        p.crestColor = float3(0.92, 0.96, 1.00);
     }
-    else if (PaletteMode == 2)
+    else if (b == 2)
     {
-        // Pelagic Mineral (oceanic + jade & warm bone-pearl)
-        c0 = float3(0.003, 0.010, 0.038);
-        c1 = float3(0.006, 0.058, 0.180);
-        c2 = float3(0.008, 0.230, 0.310);
-        c3 = float3(0.024, 0.480, 0.400);
-        c4 = float3(0.220, 0.770, 0.780);
-        c5 = float3(0.950, 0.935, 0.870);
+        // 2: Desert (Wind-Sculpted Dunes)
+        p.windX = 1.75; p.buoyancy = -0.013; p.confine = 0.45; p.shearGain = 1.25;
+        p.upwellZ = 0.85; p.speedScale = 1.05; p.verticalBias = -0.25;
+        p.specGain = 0.36; p.emissiveGain = 0.00; p.grainScale = 0.88;
+        p.keyTint = float3(1.18, 1.02, 0.82);
+        p.ambLow  = float3(0.038, 0.016, 0.024);
+        p.ambHigh = float3(0.185, 0.110, 0.065);
+        p.crestColor = float3(0.99, 0.90, 0.72);
+    }
+    else if (b == 3)
+    {
+        // 3: Volcanic (Basalt Caldera & Magma Seams)
+        p.windX = 0.10; p.buoyancy = 0.008; p.confine = 0.65; p.shearGain = 1.15;
+        p.upwellZ = 1.85; p.speedScale = 0.72; p.verticalBias = 0.10;
+        p.specGain = 0.62; p.emissiveGain = 1.35; p.grainScale = 1.08;
+        p.keyTint = float3(1.15, 0.88, 0.70);
+        p.ambLow  = float3(0.022, 0.006, 0.004);
+        p.ambHigh = float3(0.110, 0.038, 0.018);
+        p.crestColor = float3(1.00, 0.68, 0.22);
+    }
+    else if (b == 4)
+    {
+        // 4: Woodlands (Canopy, Moss & Dappled Amber)
+        p.windX = 0.35; p.buoyancy = 0.011; p.confine = 1.18; p.shearGain = 0.82;
+        p.upwellZ = 1.05; p.speedScale = 0.82; p.verticalBias = 0.28;
+        p.specGain = 0.48; p.emissiveGain = 0.02; p.grainScale = 1.04;
+        p.keyTint = float3(1.14, 1.08, 0.86);
+        p.ambLow  = float3(0.010, 0.024, 0.012);
+        p.ambHigh = float3(0.078, 0.145, 0.068);
+        p.crestColor = float3(0.92, 0.94, 0.64);
+    }
+    else if (b == 5)
+    {
+        // 5: Aurora (Polar Night Vertical Curtains)
+        p.windX = 0.95; p.buoyancy = 0.018; p.confine = 0.52; p.shearGain = 1.10;
+        p.upwellZ = 0.90; p.speedScale = 0.96; p.verticalBias = 0.92;
+        p.specGain = 0.78; p.emissiveGain = 0.85; p.grainScale = 0.94;
+        p.keyTint = float3(0.86, 1.08, 1.12);
+        p.ambLow  = float3(0.008, 0.008, 0.032);
+        p.ambHigh = float3(0.045, 0.140, 0.175);
+        p.crestColor = float3(0.68, 1.00, 0.90);
     }
     else
     {
-        // Default Oceanic: abyssal navy -> deep indigo -> cerulean -> vivid turquoise -> sea emerald -> pearl crest
+        // 0: Ocean (Abyssal Current)
+        p.windX = 0.45; p.buoyancy = 0.000; p.confine = 1.00; p.shearGain = 1.00;
+        p.upwellZ = 1.25; p.speedScale = 1.00; p.verticalBias = 0.00;
+        p.specGain = 1.00; p.emissiveGain = 0.00; p.grainScale = 1.00;
+        p.keyTint = float3(1.08, 1.04, 0.99);
+        p.ambLow  = float3(0.012, 0.032, 0.100);
+        p.ambHigh = float3(0.050, 0.160, 0.300);
+        p.crestColor = float3(0.88, 0.97, 0.99);
+    }
+    return p;
+}
+
+void getBiomeCycle(float t, out int b0, out int b1, out float blend)
+{
+    if (BiomeMode >= 0)
+    {
+        b0 = clamp(BiomeMode, 0, 5);
+        b1 = b0;
+        blend = 0.0;
+        return;
+    }
+    float period = max(BiomePeriod, 10.0);
+    float cyc = fmod(max(t, 0.0) / period, 6.0);
+    b0 = int(floor(cyc)) % 6;
+    b1 = (b0 + 1) % 6;
+    // Hold each landscape for ~62% of its period, then sweep organically into the next.
+    blend = smoothstep(0.62, 1.0, frac(cyc));
+}
+
+FBiomePhysics getActiveBiomePhysics(float t)
+{
+    int b0, b1;
+    float w;
+    getBiomeCycle(t, b0, b1, w);
+    FBiomePhysics a = getSingleBiome(b0);
+    if (w <= 0.001 || b0 == b1) return a;
+    FBiomePhysics b = getSingleBiome(b1);
+    FBiomePhysics r;
+    r.windX        = lerp(a.windX, b.windX, w);
+    r.buoyancy     = lerp(a.buoyancy, b.buoyancy, w);
+    r.confine      = lerp(a.confine, b.confine, w);
+    r.shearGain    = lerp(a.shearGain, b.shearGain, w);
+    r.upwellZ      = lerp(a.upwellZ, b.upwellZ, w);
+    r.speedScale   = lerp(a.speedScale, b.speedScale, w);
+    r.verticalBias = lerp(a.verticalBias, b.verticalBias, w);
+    r.specGain     = lerp(a.specGain, b.specGain, w);
+    r.emissiveGain = lerp(a.emissiveGain, b.emissiveGain, w);
+    r.grainScale   = lerp(a.grainScale, b.grainScale, w);
+    r.keyTint      = lerp(a.keyTint, b.keyTint, w);
+    r.ambLow       = lerp(a.ambLow, b.ambLow, w);
+    r.ambHigh      = lerp(a.ambHigh, b.ambHigh, w);
+    r.crestColor   = lerp(a.crestColor, b.crestColor, w);
+    return r;
+}
+
+// Stratified 6-stop linear RGB palette per landscape (0..1 stratum).
+float3 sampleBiomePalette(int biome, float s, float grainVar)
+{
+    s = saturate(s);
+    float3 c0, c1, c2, c3, c4, c5;
+    if (biome == 1)
+    {
+        // Icelandic: obsidian basalt -> wet slate -> glacial ice blue -> geothermal teal -> volcanic moss -> snow crest
+        c0 = float3(0.008, 0.010, 0.014);
+        c1 = float3(0.036, 0.048, 0.064);
+        c2 = float3(0.068, 0.185, 0.275);
+        c3 = float3(0.110, 0.425, 0.470);
+        c4 = float3(0.240, 0.495, 0.340);
+        c5 = float3(0.900, 0.955, 0.990);
+    }
+    else if (biome == 2)
+    {
+        // Desert: umber-violet shadow -> burnt sienna -> terracotta -> warm ochre -> sunlit gold -> pale quartz
+        c0 = float3(0.032, 0.012, 0.018);
+        c1 = float3(0.185, 0.052, 0.024);
+        c2 = float3(0.420, 0.145, 0.042);
+        c3 = float3(0.680, 0.345, 0.095);
+        c4 = float3(0.880, 0.610, 0.240);
+        c5 = float3(0.980, 0.890, 0.680);
+    }
+    else if (biome == 3)
+    {
+        // Volcanic: charred obsidian -> dark ash -> deep iron-crimson -> molten magma -> bright amber -> fissure gold
+        c0 = float3(0.006, 0.005, 0.006);
+        c1 = float3(0.028, 0.022, 0.024);
+        c2 = float3(0.145, 0.018, 0.008);
+        c3 = float3(0.580, 0.085, 0.012);
+        c4 = float3(0.960, 0.340, 0.028);
+        c5 = float3(1.000, 0.820, 0.260);
+    }
+    else if (biome == 4)
+    {
+        // Woodlands: deep pine-black -> forest moss -> lichen sage -> fern emerald -> bark umber -> dappled amber
+        c0 = float3(0.004, 0.016, 0.008);
+        c1 = float3(0.018, 0.072, 0.026);
+        c2 = float3(0.055, 0.195, 0.068);
+        c3 = float3(0.135, 0.385, 0.115);
+        c4 = float3(0.390, 0.440, 0.125);
+        c5 = float3(0.880, 0.780, 0.320);
+    }
+    else if (biome == 5)
+    {
+        // Aurora: midnight void -> nocturnal indigo -> aurora emerald -> glacial cyan -> polar violet -> starlight
+        c0 = float3(0.004, 0.006, 0.026);
+        c1 = float3(0.018, 0.025, 0.115);
+        c2 = float3(0.020, 0.440, 0.290);
+        c3 = float3(0.065, 0.740, 0.640);
+        c4 = float3(0.420, 0.260, 0.760);
+        c5 = float3(0.840, 0.980, 0.950);
+    }
+    else
+    {
+        // Ocean: abyssal navy -> deep indigo -> cerulean -> vivid turquoise -> sea emerald -> pearl crest
         c0 = float3(0.002, 0.008, 0.044);
         c1 = float3(0.006, 0.044, 0.175);
         c2 = float3(0.008, 0.195, 0.365);
@@ -148,14 +276,69 @@ float3 samplePalette(float s, float grainVar)
     else if (t < 4.0) col = lerp(c3, c4, smoothstep(0.0, 1.0, t - 3.0));
     else              col = lerp(c4, c5, smoothstep(0.0, 1.0, t - 4.0));
 
-    // Subtle per-grain mineral texture without breaking ribbon cohesion.
     col *= (0.93 + 0.15 * grainVar);
     return col;
 }
 
-// Spawn a particle tightly packed onto 2 sculpted, undulating, frame-filling 3D pigment ribbons
-// separated by dramatic abyssal cavities so ridges cast real shadows into dark hollows.
-void spawnParticle(uint key, float t, out float3 uv, out float stratum)
+float3 velocity(float3 uv)
+{
+    float h = 0.5 / float(N);
+    return float3(
+        Flow.SampleLevel(LinearSampler, uv - float3(h, 0, 0), 0).x,
+        Flow.SampleLevel(LinearSampler, uv - float3(0, h, 0), 0).y,
+        Flow.SampleLevel(LinearSampler, uv - float3(0, 0, h), 0).z);
+}
+
+float activity()
+{
+    return smoothstep(-1.1, 1.3, sin(0.27 * Time + Phase) + 0.65 * sin(0.119 * Time + 1.4) + 0.32 * cos(0.47 * Time));
+}
+
+// Biome-coupled 3D architectural fluid forcing: each landscape physically alters how the fluid moves.
+float3 tide(float3 p)
+{
+    float t = Time;
+    float a = activity();
+    FBiomePhysics bp = getActiveBiomePhysics(t);
+
+    float3 q = p + 0.085 * sin(p.yzx * 6.2 + t * float3(0.19, -0.24, 0.15) + Phase);
+
+    // Base large-scale architectural billows.
+    float3 u = 1.15 * sin(q.yzx * float3(4.2, 5.1, 3.8) + t * float3(0.18, -0.25, 0.21) + Phase);
+    u += 0.82 * cos(q.zxy * float3(6.8, 5.8, 7.2) + t * float3(-0.19, 0.28, 0.16) + Phase * 0.41);
+    u += (0.34 + a * 0.54) * sin(13.5 * q.zxy + 1.6 * cos(q.yzx * 8.5 - t * 0.31) + t * 0.42);
+    u += (0.16 + a * 0.28) * cos(28.0 * q.yzx + sin(18.0 * q.zxy + t * 0.48) + Phase);
+
+    // Migrating shear plane (stronger in Icelandic & Desert, gentler in Woodlands).
+    float shear = sin(6.5 * q.y + 4.2 * q.z + 0.25 * t) + 0.62 * cos(7.8 * q.x - 0.16 * t + Phase);
+    float active = exp(-2.5 * shear * shear);
+    u += active * bp.shearGain * (0.72 * sin(q.zxy * 22.0 + q.yzx * 7.0 + 0.31 * t)
+                                + 0.28 * cos(q.yzx * 42.0 + sin(q.zxy * 21.0 + 0.24 * t) - 0.39 * t));
+
+    // Broad slow circulation + landscape-specific directional forces:
+    // - Desert: horizontal wind-shear dune sculpting
+    // - Aurora: tall swaying vertical magnetic curtains
+    // - Volcanic: heavy Z-convective upwelling domes
+    // - Woodlands: gentle rising canopy billows
+    u.xy += float2(-p.y, p.x) * float2(2.1, 3.6) * sin(t * 0.16 + Phase * 0.7);
+    u.x  += bp.windX * (1.2 + 0.65 * sin(7.0 * p.y + 0.24 * t + Phase));
+    u.y  += bp.verticalBias * 1.35 * sin(8.5 * p.x + 0.31 * t + Phase);
+    u.z  += bp.upwellZ * 1.25 * sin(4.5 * p.x - 3.2 * p.y + 0.22 * t + Phase);
+    u    += float3(p.x, -p.y, 0.0) * 1.8 * cos(0.26 * t + Phase);
+
+    // Gentle sculptural ridge cohesion: keep bold overhangs and shifting dark cavities alive over minutes.
+    float2 voidCenter = float2(0.32 * sin(0.14 * t + Phase), 0.24 * cos(0.11 * t + 1.5));
+    float2 dv = p.xy - voidCenter;
+    float d2 = dot(dv, dv);
+    u.xy += dv * (0.95 * exp(-d2 * 14.0));
+
+    float3 flowVec = u * float3(0.036, 0.050, 0.048) * (0.55 + 0.55 * a) * bp.speedScale * Dynamics.x;
+    flowVec.y += bp.buoyancy;
+    return flowVec;
+}
+
+// Spawn a particle on 2 sculpted undulating 3D ribbons, carrying its birth landscape biome + stratum.
+void spawnParticle(uint key, float t, out float3 uv, out float packedBiomeStratum)
 {
     float u = Rand(key + 1u);
     float v = Rand(key + 2u);
@@ -163,51 +346,63 @@ void spawnParticle(uint key, float t, out float3 uv, out float stratum)
     float thick = (Rand(key + 4u) + Rand(key + 5u) - 1.0);
     float edgeSpray = pow(Rand(key + 6u), 6.0);
 
-    // Slowly rotating sculptural orientation across the full 16:9 canvas.
+    // Determine which landscape this newly born ribbon carries (coherent wave front during transitions!).
+    int b0, b1;
+    float blend;
+    getBiomeCycle(t, b0, b1, blend);
+    float frontWave = u + 0.18 * sin(6.0 * v + 0.4 * t) + 0.08 * (Rand(key + 19u) - 0.5);
+    int chosenBiome = (blend > 0.001 && frontWave < blend * 1.15) ? b1 : b0;
+
+    // Aurora biases ribbons more vertically; Desert biases more horizontally.
     float tilt = 0.62 * sin(0.093 * t + Phase) + 0.31 * cos(0.151 * t + 1.2);
+    if (chosenBiome == 2) tilt *= 0.35;         // Desert: horizontal sweeping dunes
+    else if (chosenBiome == 5) tilt = 1.48 + 0.18 * sin(0.14 * t + Phase); // Aurora: tall vertical curtains
     float cs = cos(tilt), sn = sin(tilt);
 
-    // Map (u, v) across two sweeping, overlapping sculptural curtains that span the frame
-    // while leaving organic black channels/hollows that open and close over time.
     float sheet = sheetPick < 0.54 ? 0.0 : 1.0;
     float a = (u - 0.5) * 1.12;
-    // Ribbon width varies organically along its length so openings breathe across the screen.
     float widthMod = 0.24 + 0.13 * sin(5.2 * a + 0.23 * t + sheet * 2.4 + Phase)
                           + 0.06 * cos(11.0 * a - 0.19 * t + sheet * 1.7);
     float b = (v - 0.5) * 2.0 * widthMod;
 
-    // Curve the ribbon spine across the canvas.
     float spineY = (sheet < 0.5 ? -0.15 : 0.17)
                  + 0.21 * sin(3.6 * a + 0.21 * t + sheet * 3.1 + Phase)
                  + 0.11 * cos(7.4 * a - 0.17 * t + sheet * 1.9);
     float2 r = float2(a, spineY + b);
 
-    float x = 0.5 + r.x * cs - r.y * sn;
-    float y = 0.5 + r.x * sn + r.y * cs;
-    x = clamp(x, 0.015, 0.985);
-    y = clamp(y, 0.015, 0.985);
+    float x = clamp(0.5 + r.x * cs - r.y * sn, 0.015, 0.985);
+    float y = clamp(0.5 + r.x * sn + r.y * cs, 0.015, 0.985);
 
-    // Strong 3D sculptural Z-relief: ridges billow forward (z~0.16) and plunge deep (z~0.84).
     float waveZ = 0.22 * sin(5.4 * r.x + 2.8 * r.y + 0.24 * t + sheet * 2.1 + Phase)
                 + 0.11 * cos(10.5 * r.y - 4.6 * r.x - 0.18 * t + sheet * 1.3)
                 + 0.045 * sin(19.0 * r.x + 15.0 * r.y + 0.31 * t);
     float baseZ = sheet < 0.5 ? 0.42 : 0.60;
-    // Tight sheet core + delicate granular spray peeling off the surface.
     float sheetThick = 0.022 + 0.075 * edgeSpray;
     float z = clamp(baseZ + waveZ + thick * sheetThick, 0.08, 0.92);
 
     uv = float3(x, y, z);
 
-    // Crisp, coherent stratified color bands along the ribbon (kept in rich oceanic range 0..0.82
-    // so pearl-white highlights stay locked to physical 3D crests rather than scattering as stray dots).
+    // Coherent stratified color bands (capped at 0.84 so crests stay anchored to 3D geometry;
+    // Volcanic keeps dark obsidian crust with narrow bright magma seams).
     float bandPhase = 7.2 * (v - 0.5) + 2.5 * sin(4.6 * a + 0.21 * t + sheet * 1.9 + Phase)
                     + 1.15 * cos(9.8 * a - 0.15 * t) + sheet * 1.65;
     float waveBand = 0.5 + 0.5 * sin(bandPhase);
     float ribbon = smoothstep(0.12, 0.88, waveBand);
-    float emeraldSeam = exp(-pow((frac(bandPhase * 0.3183 + 0.25) - 0.5) * 14.0, 2.0));
+    float seam = exp(-pow((frac(bandPhase * 0.3183 + 0.25) - 0.5) * 14.0, 2.0));
     float frontBoost = smoothstep(0.80, 0.18, z);
-    stratum = saturate(ribbon * (0.56 + 0.24 * frontBoost) + (1.0 - sheet) * 0.09 + emeraldSeam * 0.16);
-    stratum = min(stratum, 0.83);
+
+    float stratum;
+    if (chosenBiome == 3)
+    {
+        // Volcanic: mostly dark obsidian/ash crust with glowing magma fractures along seams.
+        stratum = saturate(ribbon * 0.34 + seam * (0.48 + 0.14 * frontBoost));
+    }
+    else
+    {
+        stratum = saturate(ribbon * (0.56 + 0.24 * frontBoost) + (1.0 - sheet) * 0.09 + seam * 0.16);
+    }
+    stratum = clamp(stratum, 0.002, 0.86);
+    packedBiomeStratum = float(chosenBiome) + stratum;
 }
 
 // ============================================================================
@@ -236,7 +431,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     advected.x = Flow.SampleLevel(LinearSampler, uv - dt * velocity(uv + float3(h, 0, 0)), 0).x;
     advected.y = Flow.SampleLevel(LinearSampler, uv - dt * velocity(uv + float3(0, h, 0)), 0).y;
     advected.z = Flow.SampleLevel(LinearSampler, uv - dt * velocity(uv + float3(0, 0, h)), 0).z;
-    float3 driven = lerp(advected, tide(p), Initial ? 0.78 : 0.032);
+    float3 driven = lerp(advected, tide(p), Initial ? 0.78 : 0.036);
     float3 wall = smoothstep(0.43, 0.50, abs(p));
     Result[i] = float4(driven * (1.0 - 0.24 * wall), 0.0);
 
@@ -249,15 +444,16 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     Result[i] = float4(w, length(w));
 
 #elif PIGMENT_STAGE == 2
-    // Vorticity Confinement
+    // Biome-modulated Vorticity Confinement
+    FBiomePhysics bp = getActiveBiomePhysics(Time);
     float3 g = float3(
         SpinField[min(i + X, N - 1)].w - SpinField[max(i - X, 0)].w,
         SpinField[min(i + Y, N - 1)].w - SpinField[max(i - Y, 0)].w,
         SpinField[min(i + Z, N - 1)].w - SpinField[max(i - Z, 0)].w);
-    float3 v = Flow[i].xyz + (0.028 + 0.040 * activity()) * Dynamics.y
+    float3 v = Flow[i].xyz + (0.028 + 0.040 * activity()) * Dynamics.y * bp.confine
              * cross(g * rsqrt(dot(g, g) + 0.000013), SpinField[i].xyz);
     float strength = smoothstep(0.002, 0.012, SpinField[i].w) * (1.0 - smoothstep(0.018, 0.05, SpinField[i].w));
-    v += Dynamics.y * 0.055 * strength * cross(g * rsqrt(dot(g, g) + 0.000006), SpinField[i].xyz);
+    v += Dynamics.y * bp.confine * 0.055 * strength * cross(g * rsqrt(dot(g, g) + 0.000006), SpinField[i].xyz);
     Result[i] = float4(clamp(v, -0.24, 0.24) * float3(i < N - 1), 0.0);
 
 #elif PIGMENT_STAGE == 3
@@ -283,8 +479,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     Result[i] = float4((Flow[i].xyz - grad) * float3(i < N - 1), 0.0);
 
 #elif PIGMENT_STAGE == 6
-    // Coherent RK2 advection of 2M Lagrangian micro-grains through the 96^3 velocity field.
-    // Identical velocity for neighboring particles preserves razor-sharp color strata without salt-and-pepper mixing!
+    // Coherent RK2 advection of 1.4M Lagrangian micro-grains
     uint pid = id.x;
     if (pid >= Population) return;
     uint key = MixBits(pid + RandomSeed * 2657u);
@@ -294,11 +489,11 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     if (Initial)
     {
         float3 uv0;
-        float stratum;
-        spawnParticle(key, Time, uv0, stratum);
+        float packedBS;
+        spawnParticle(key, Time, uv0, packedBS);
         float age0 = Rand(key + 7u);
         pa = float4(uv0, age0);
-        va = float4(velocity(uv0), stratum);
+        va = float4(velocity(uv0), packedBS);
     }
     else
     {
@@ -311,14 +506,13 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
         {
             uint gen = uint(Time * 30.0) * 17u + pid;
             float3 uvNew;
-            float stratumNew;
-            spawnParticle(MixBits(key ^ gen), Time, uvNew, stratumNew);
+            float packedBS;
+            spawnParticle(MixBits(key ^ gen), Time, uvNew, packedBS);
             pa = float4(uvNew, frac(pa.w));
-            va = float4(velocity(uvNew), stratumNew);
+            va = float4(velocity(uvNew), packedBS);
         }
         else
         {
-            // Pure coherent RK2 midpoint fluid advection (preserves sharp Unsupervised marbling!).
             float3 v0 = velocity(pa.xyz);
             float3 mid = saturate(pa.xyz + 0.5 * dt * v0);
             float3 v1 = velocity(mid);
@@ -330,7 +524,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     ParticlesUAV[pid * 2u + 1u] = va;
 
 #elif PIGMENT_STAGE == 7
-    // Deposit particle mass into 128^3 grid for 3D self-shadowing, AO, and macro relief normals
+    // Fast 1-tap nearest-voxel atomic deposit into 128^3 grid (8x fewer atomics; Gaussian filter smooths it).
     uint pid = id.x;
     if (pid >= Population) return;
     float4 pa = ParticlesSRV[pid * 2u];
@@ -339,24 +533,12 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     if (fade <= 0.001) return;
 
     float3 uv = saturate(pa.xyz + Fraction * dt * va.xyz);
-    float3 g = uv * float(D) - 0.5;
-    int3 base = int3(floor(g));
-    float3 f = frac(g);
-    float scale = 256.0 * fade;
-
-    [unroll] for (int j = 0; j < 8; ++j)
+    int3 k = clamp(int3(uv * float(D)), 0, D - 1);
+    uint add = uint(256.0 * fade + 0.5);
+    if (add > 0u)
     {
-        int3 k = base + int3(j & 1, (j >> 1) & 1, j >> 2);
-        if (all(k >= 0) && all(k < D))
-        {
-            float3 w = lerp(1.0 - f, f, float3(j & 1, (j >> 1) & 1, j >> 2));
-            uint add = uint(scale * w.x * w.y * w.z + 0.5);
-            if (add > 0u)
-            {
-                uint idx = uint(k.x) + uint(D) * (uint(k.y) + uint(D) * uint(k.z));
-                InterlockedAdd(MassOut[idx], add);
-            }
-        }
+        uint idx = uint(k.x) + uint(D) * (uint(k.y) + uint(D) * uint(k.z));
+        InterlockedAdd(MassOut[idx], add);
     }
 
 #elif PIGMENT_STAGE == 8 || PIGMENT_STAGE == 9 || PIGMENT_STAGE == 10
@@ -411,6 +593,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
         return;
     }
 
+    FBiomePhysics bp = getActiveBiomePhysics(Time);
     float4 gB = GBufferB[px];
     float3 albedo = gA.rgb;
     float uvZ = saturate(gA.a - 0.01);
@@ -425,7 +608,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     float2 pxy = pixelCentered * (viewZ / focal);
     float3 uv = saturate(float3(pxy / BoxScale.xy + 0.5, uvZ));
 
-    // Macro relief normal from multi-scale 128^3 density gradient (pointing outward from mass).
+    // Macro relief normal from multi-scale 128^3 density gradient.
     float h1 = 1.5 / float(D);
     float h2 = 3.5 / float(D);
     float3 grad1 = float3(
@@ -441,13 +624,10 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     float3 macroN = gradLen > 1e-4 ? (grad / gradLen) : float3(0.0, 0.0, -1.0);
     if (macroN.z > 0.25) macroN = normalize(float3(macroN.xy, -0.25));
 
-    // Subtle micro-sphere impostor normal (Z points toward camera = -Z).
     float2 localXY = clamp(gB.xy, -1.0, 1.0);
     float localZ = -sqrt(saturate(1.0 - dot(localXY, localXY)));
     float3 grainN = normalize(float3(localXY.x, localXY.y, localZ));
 
-    // Strongly favor macro sculptural normal (78%) + subtle tactile grain normal (22%)
-    // so folds read like gallery-lit silk/ferrofluid sand rather than speckled glitter.
     float3 N = normalize(lerp(macroN, grainN, 0.22));
     float3 V = normalize(float3(-pxy, -viewZ));
     float3 L = normalize(Sun.xyz);
@@ -467,65 +647,88 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     }
     float shadow = exp(-tau * 1.65 * Sun.w * Relief * Medium.x);
 
-    // Multi-scale crevice Ambient Occlusion: deep velvety dark troughs between overlapping waves.
+    // Multi-scale crevice Ambient Occlusion.
     float occNear  = DensityIn.SampleLevel(LinearSampler, saturate(uv + macroN * 0.025), 0);
     float occFar   = DensityIn.SampleLevel(LinearSampler, saturate(uv + macroN * 0.065), 0);
     float occFront = DensityIn.SampleLevel(LinearSampler, saturate(uv + float3(0.0, 0.0, -0.055)), 0);
-    float ao = exp(-(occNear * 0.55 + occFar * 0.45 + occFront * 0.85) * 0.68 * Relief);
-    ao = saturate(ao);
+    float ao = saturate(exp(-(occNear * 0.55 + occFar * 0.45 + occFront * 0.85) * 0.68 * Relief));
 
-    // Lighting response: rich velvety pigment + crisp wet sheen along tight sculptural crests.
     float NdotL = saturate(dot(N, L));
     float wrapL = saturate((dot(N, L) + 0.16) / 1.16);
     float NdotV = saturate(dot(N, V));
     float NdotH = saturate(dot(N, H));
 
-    // Pigment saturation contrast (om.Pigment) + coherent pearl-crest lift on sunlit foreground ridges.
+    // Pigment saturation + coherent sunlit ridge crest lift.
     float lum = dot(albedo, float3(0.2126, 0.7152, 0.0722));
     albedo = max(0.0, lerp(lum.xxx, albedo, lerp(0.92, 1.44, saturate(Medium.w * 0.75))));
     float crestFactor = smoothstep(0.22, 0.78, NdotL * shadow * ao) * smoothstep(0.58, 0.22, uvZ) * smoothstep(0.35, 1.8, localDensity);
-    albedo = lerp(albedo, float3(0.88, 0.97, 0.99), crestFactor * 0.52);
+    albedo = lerp(albedo, bp.crestColor, crestFactor * 0.45);
 
-    // Dramatic raking key light + soft subsurface translucency on thin backlit edges.
-    float3 keyColor = float3(1.08, 1.04, 0.99);
-    float3 diffuse = albedo * keyColor * (wrapL * 1.85 * shadow + 0.05 * NdotL);
+    float3 diffuse = albedo * bp.keyTint * (wrapL * 1.82 * shadow + 0.05 * NdotL);
 
     float thinness = exp(-localDensity * 0.55);
     float backScatter = pow(saturate(dot(-L, V) * 0.5 + 0.5), 2.0) * thinness * (0.25 + 0.75 * shadow);
-    float3 sss = albedo * float3(0.18, 0.88, 0.96) * backScatter * 0.42 * Medium.z;
+    float3 sss = albedo * lerp(bp.crestColor, bp.keyTint, 0.5) * backScatter * 0.36 * Medium.z;
 
-    // Deep abyssal navy shadow fill so dark undersides keep oceanic depth without lifting blacks.
     float upFactor = 0.5 + 0.5 * N.y;
-    float3 ambient = albedo * lerp(float3(0.012, 0.032, 0.10), float3(0.05, 0.16, 0.30), upFactor) * (0.18 + 0.82 * ao);
+    float3 ambient = albedo * lerp(bp.ambLow, bp.ambHigh, upFactor) * (0.20 + 0.80 * ao);
 
-    // Satin sculptural ridge sheen + subtle micro-grain glint.
+    // Biome-modulated specular sheen (wet/glacial vs dry desert sand).
     float fresnel = pow(1.0 - NdotV, 3.8);
-    float specBroad = pow(NdotH, 22.0) * 0.28;
-    float specTight = pow(NdotH, 84.0) * 0.52;
-    float3 specTint = lerp(float3(0.45, 0.90, 1.0), float3(1.0, 0.99, 0.97), saturate(lum * 1.4));
-    float3 specular = specTint * (specBroad + specTight) * shadow * (0.25 + 0.75 * ao) * (0.25 + 0.75 * fresnel);
+    float specBroad = pow(NdotH, 22.0) * 0.26;
+    float specTight = pow(NdotH, 84.0) * 0.50;
+    float3 specTint = lerp(bp.crestColor, bp.keyTint, saturate(lum * 1.4));
+    float3 specular = specTint * (specBroad + specTight) * bp.specGain * shadow * (0.25 + 0.75 * ao) * (0.25 + 0.75 * fresnel);
 
-    // Grazing oceanic rim to separate overlapping layers against dark hollows.
+    // Subtle biome-aware emission (incandescent volcanic magma seams & luminous aurora curtains).
+    float emissiveMask = smoothstep(0.18, 0.65, lum);
+    float3 emissive = albedo * emissiveMask * bp.emissiveGain * (0.45 + 0.55 * thinness);
+
     float rim = pow(1.0 - NdotV, 3.0) * (0.20 + 0.80 * ao) * (0.25 + 0.75 * shadow);
-    float3 rimLight = lerp(albedo, float3(0.28, 0.86, 0.98), 0.52) * rim * 0.36;
+    float3 rimLight = lerp(albedo, bp.crestColor, 0.50) * rim * 0.32;
 
-    float3 color = (diffuse + sss + ambient) * (0.15 + 0.85 * ao) + specular + rimLight;
+    float3 color = (diffuse + sss + ambient) * (0.16 + 0.84 * ao) + specular + rimLight + emissive;
 
-    // Strong abyssal depth separation: foreground billows pop, deep background fades into dark water.
-    float depthFade = lerp(1.18, 0.22, smoothstep(0.16, 0.92, uvZ));
+    float depthFade = lerp(1.18, 0.24, smoothstep(0.16, 0.92, uvZ));
     color *= depthFade * Grade.z;
 
-    // Filmic ACES-like tone curve preserving deep blacks, vivid turquoise, and clean pearl crests.
     color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
     OutputImage[px] = float4(saturate(color), 1.0);
 
 #elif PIGMENT_STAGE == 12
-    // Velocity-reprojected temporal stabilization (clamped 3x3 neighborhood)
+    // Macro depth-of-field + velocity-reprojected temporal stabilization
     uint2 px = id.xy;
     uint2 size = uint2(round(1.0 / Grade.xy));
     if (any(px >= size)) return;
 
+    float4 gA = GBufferA[px];
     float3 cur = CurrentLit[px].rgb;
+
+    // Shallow macro Depth of Field: foreground ridges (~0.34) stay tack-sharp; deep background softens.
+    if (DepthOfField > 0.01 && gA.a > 0.0001)
+    {
+        float uvZ = saturate(gA.a - 0.01);
+        float coc = (smoothstep(0.48, 0.92, uvZ) + 0.45 * smoothstep(0.18, 0.04, uvZ)) * 1.85 * DepthOfField;
+        if (coc > 0.15)
+        {
+            static const float2 disk[4] = {
+                float2( 0.85,  0.52), float2(-0.52,  0.85),
+                float2(-0.85, -0.52), float2( 0.52, -0.85)
+            };
+            float2 baseUV = (float2(px) + 0.5) * Grade.xy;
+            float3 blurSum = cur;
+            float wSum = 1.0;
+            [unroll] for (int k = 0; k < 4; ++k)
+            {
+                float2 sUV = saturate(baseUV + disk[k] * coc * Grade.xy);
+                float3 sCol = CurrentLit.SampleLevel(LinearSampler, sUV, 0).rgb;
+                blurSum += sCol * 0.75;
+                wSum += 0.75;
+            }
+            cur = lerp(cur, blurSum / wSum, saturate(coc * 0.45));
+        }
+    }
+
     if (HasHistory < 0.5)
     {
         OutputImage[px] = float4(cur, 1.0);
@@ -551,13 +754,13 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     }
 
     float3 hist = clamp(PrevLit.SampleLevel(LinearSampler, prevUV, 0).rgb, lo, hi);
-    float3 finalCol = lerp(cur, hist, 0.32);
+    float3 finalCol = lerp(cur, hist, 0.30);
     OutputImage[px] = float4(finalCol, 1.0);
 #endif
 }
 
 // ============================================================================
-// Hardware Rasterization of 2M Fine Opaque Micro-Grains (VS + PS)
+// Hardware Rasterization of 1.4M Fine Opaque Micro-Grains (VS + PS)
 // ============================================================================
 struct FPigmentV2P
 {
@@ -588,6 +791,11 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
         return o;
     }
 
+    // Unpack persistent birth landscape index + pigment stratum.
+    int pBiome = clamp(int(floor(va.w)), 0, 5);
+    float stratum = frac(va.w);
+    FBiomePhysics bp = getSingleBiome(pBiome);
+
     float3 uv = saturate(pa.xyz + Fraction * dt * va.xyz);
     float3 p = (uv - 0.5) * BoxScale;
     float3 velWorld = va.xyz * BoxScale;
@@ -605,10 +813,17 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     float rGrain = Rand(id * 17u + 131u);
     float rTone  = Rand(id * 31u + 977u);
 
-    // Ultra-fine tactile micro-sand sizing (1.05..1.72 px) with subtle silky flow cohesion.
-    float baseRadius = lerp(1.05, 1.72, rGrain * rGrain) * scale * GrainSize * fade;
-    baseRadius *= clamp(4.2 / viewZ, 0.76, 1.30);
-    float stretch = min(baseRadius * 1.15, speedPx * 0.0052 * scale);
+    // Fine tactile micro-sand sizing modulated by each landscape's grain character.
+    float baseRadius = lerp(1.18, 1.88, rGrain * rGrain) * scale * GrainSize * bp.grainScale * fade;
+    baseRadius *= clamp(4.2 / viewZ, 0.76, 1.32);
+    float stretch = min(baseRadius * 1.18, speedPx * 0.0055 * scale);
+
+    // Aurora curtains stretch softly along vertical magnetic lines.
+    if (pBiome == 5)
+    {
+        axis = normalize(lerp(axis, float2(0.0, 1.0), 0.72));
+        stretch = max(stretch, baseRadius * 1.35);
+    }
 
     float2 corner = corners[vertex];
     float2 offsetPx = axis * corner.x * (baseRadius + stretch) + float2(-axis.y, axis.x) * corner.y * baseRadius;
@@ -618,9 +833,8 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     o.Position = float4(2.0 * px / screenSize, ndcZ, 1.0);
     o.LocalUV = corner;
 
-    // Persistent stratified oceanic pigment (turquoise/emerald/navy strata stay crisp without white-dot scatter).
-    float speedBoost = smoothstep(0.04, 0.15, length(va.xyz)) * 0.09;
-    float3 albedo = samplePalette(min(va.w + speedBoost, 0.86), rTone);
+    float speedBoost = smoothstep(0.04, 0.15, length(va.xyz)) * (pBiome == 3 ? 0.18 : 0.09);
+    float3 albedo = sampleBiomePalette(pBiome, min(stratum + speedBoost, 0.90), rTone);
     o.ColorZ = float4(albedo, uv.z + 0.01);
 
     o.VelUV = float2(velPx.x, -velPx.y) * dt * Grade.xy;

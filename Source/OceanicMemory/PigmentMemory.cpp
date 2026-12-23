@@ -12,10 +12,12 @@
 
 namespace
 {
-TAutoConsoleVariable<int32> PigmentCountVar(TEXT("om.PigmentCount"), 2000000, TEXT("Granular particle count for mode 7, 100000-2500000."));
+TAutoConsoleVariable<int32> PigmentCountVar(TEXT("om.PigmentCount"), 1400000, TEXT("Granular particle count for mode 7, 100000-2500000."));
+TAutoConsoleVariable<int32> BiomeVar(TEXT("om.Biome"), -1, TEXT("-1 auto metamorphosis cycle, 0 Ocean, 1 Icelandic, 2 Desert, 3 Volcanic, 4 Woodlands, 5 Aurora."));
+TAutoConsoleVariable<float> BiomePeriodVar(TEXT("om.BiomePeriod"), 45.f, TEXT("Simulated seconds per landscape in auto cycle, 10-600."));
 TAutoConsoleVariable<float> GrainSizeVar(TEXT("om.GrainSize"), 1.f, TEXT("Micro-grain radius multiplier, 0.4-2.5."));
 TAutoConsoleVariable<float> ReliefVar(TEXT("om.Relief"), 1.f, TEXT("Relief depth and shadow contrast multiplier, 0.2-2.5."));
-TAutoConsoleVariable<int32> PaletteVar(TEXT("om.Palette"), 0, TEXT("Pigment palette preset: 0 Oceanic, 1 Abyssal Indigo, 2 Pelagic Mineral."));
+TAutoConsoleVariable<float> DoFVar(TEXT("om.DoF"), 1.f, TEXT("Macro depth-of-field strength, 0-2."));
 
 DECLARE_GPU_STAT(OMPigmentFlow);
 DECLARE_GPU_STAT(OMPigmentPressure);
@@ -45,12 +47,14 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER(uint32, Population)
 		SHADER_PARAMETER(uint32, Initial)
 		SHADER_PARAMETER(uint32, RandomSeed)
-		SHADER_PARAMETER(int32, PaletteMode)
+		SHADER_PARAMETER(int32, BiomeMode)
+		SHADER_PARAMETER(float, BiomePeriod)
 		SHADER_PARAMETER(float, Time)
 		SHADER_PARAMETER(float, Phase)
 		SHADER_PARAMETER(float, Fraction)
 		SHADER_PARAMETER(float, GrainSize)
 		SHADER_PARAMETER(float, Relief)
+		SHADER_PARAMETER(float, DepthOfField)
 		SHADER_PARAMETER(float, HasHistory)
 		SHADER_PARAMETER(FVector4f, Dynamics)
 		SHADER_PARAMETER(FVector4f, Medium)
@@ -86,7 +90,8 @@ class FPigmentVS : public FGlobalShader
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Flow)
 		SHADER_PARAMETER_SAMPLER(SamplerState, LinearSampler)
 		SHADER_PARAMETER(int32, N)
-		SHADER_PARAMETER(int32, PaletteMode)
+		SHADER_PARAMETER(int32, BiomeMode)
+		SHADER_PARAMETER(float, BiomePeriod)
 		SHADER_PARAMETER(float, Fraction)
 		SHADER_PARAMETER(float, GrainSize)
 		SHADER_PARAMETER(float, Time)
@@ -117,9 +122,11 @@ FPigmentControls FPigmentControls::Read()
 {
 	return {
 		FMath::Clamp(PigmentCountVar.GetValueOnGameThread(), 100000, 2500000),
-		FMath::Clamp(PaletteVar.GetValueOnGameThread(), 0, 2),
+		FMath::Clamp(BiomeVar.GetValueOnGameThread(), -1, 5),
+		FMath::Clamp(BiomePeriodVar.GetValueOnGameThread(), 10.f, 600.f),
 		FMath::Clamp(GrainSizeVar.GetValueOnGameThread(), .4f, 2.5f),
-		FMath::Clamp(ReliefVar.GetValueOnGameThread(), .2f, 2.5f)
+		FMath::Clamp(ReliefVar.GetValueOnGameThread(), .2f, 2.5f),
+		FMath::Clamp(DoFVar.GetValueOnGameThread(), 0.f, 2.f)
 	};
 }
 
@@ -135,6 +142,11 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		Seed = RandomSeed;
 		Grid = C.Grid;
 		Population = Count;
+		LastBiome = PC.Biome;
+	}
+	else
+	{
+		LastBiome = PC.Biome;
 	}
 
 	auto Volume = [&](int32 Side, EPixelFormat Format, const TCHAR* Name)
@@ -176,12 +188,14 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		A->Population = Count;
 		A->Initial = Initial ? 1u : 0u;
 		A->RandomSeed = Seed;
-		A->PaletteMode = PC.Palette;
+		A->BiomeMode = PC.Biome;
+		A->BiomePeriod = PC.BiomePeriod;
 		A->Time = float(Clock);
 		A->Phase = float(Seed % 65521u) * .137f;
 		A->Fraction = float(Remainder);
 		A->GrainSize = PC.GrainSize;
 		A->Relief = PC.Relief;
+		A->DepthOfField = PC.DepthOfField;
 		A->HasHistory = 0.f;
 		A->Dynamics = C.Dynamics;
 		A->Medium = M.Medium;
@@ -270,7 +284,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		return;
 	}
 
-	// 128^3 density grid for volumetric self-shadowing, crevice AO, and macro relief normals.
+	// Fast 1-tap 128^3 mass deposit + 3-axis Gaussian filter for 3D self-shadowing, AO, and macro normals.
 	auto* MassBuf = Graph.CreateBuffer(
 		FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), DensityGrid * DensityGrid * DensityGrid),
 		TEXT("Pigment.Mass"));
@@ -320,7 +334,8 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		Draw->Vertex.Flow = V;
 		Draw->Vertex.LinearSampler = LinearClamp;
 		Draw->Vertex.N = Grid;
-		Draw->Vertex.PaletteMode = PC.Palette;
+		Draw->Vertex.BiomeMode = PC.Biome;
+		Draw->Vertex.BiomePeriod = PC.BiomePeriod;
 		Draw->Vertex.Fraction = float(Remainder);
 		Draw->Vertex.GrainSize = PC.GrainSize;
 		Draw->Vertex.Time = float(Clock);
@@ -352,7 +367,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		});
 	}
 
-	// Deferred sculptural relief lighting with 3D self-shadowing and crevice AO.
+	// Deferred sculptural relief lighting with biome-aware key light, 3D self-shadowing, and crevice AO.
 	auto* LitTex = Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_FloatRGBA,
 		FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("Pigment.Lit"));
 	{
@@ -365,7 +380,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		RunStage(PShade, Shade, ScreenGroups);
 	}
 
-	// Velocity-reprojected temporal stabilization to suppress sub-pixel grain shimmer.
+	// Macro depth-of-field + velocity-reprojected temporal stabilization.
 	const bool bHasHistory = !Reset && History && History->GetDesc().Extent == Size;
 	auto* Resolved = Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_FloatRGBA,
 		FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("Pigment.Resolved"));
@@ -373,6 +388,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		RDG_EVENT_SCOPE_STAT(Graph, OMPigmentResolve, "Pigment.Resolve");
 		auto* Res = MakeParams();
 		Res->HasHistory = bHasHistory ? 1.f : 0.f;
+		Res->GBufferA = GBufferA;
 		Res->GBufferB = GBufferB;
 		Res->CurrentLit = LitTex;
 		Res->PrevLit = bHasHistory ? Graph.RegisterExternalTexture(History) : LitTex;
