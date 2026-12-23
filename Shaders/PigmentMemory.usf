@@ -341,10 +341,11 @@ float3 figure(int kind, float a, float b, float pick)
     if (kind == 0)
     {
         // A chambered shell
-        float th = 5.4*3.14159*pow(a, 0.62), r = 0.92*exp(0.185*(th - 5.4*3.14159));
-        float tube = 0.44*r*(1.0 + 0.05*sin(th*15.0)), ph = b*tau;
+        // Even coverage: the outer whorl has most of the skin.
+        float top = 5.6*3.14159, th = max(0.0, top + log(lerp(0.0016, 1.0, a))/0.36), r = 0.66*exp(0.18*(th - top));
+        float tube = 0.40*r*(1.0 + 0.05*sin(th*15.0)), ph = b*tau;
         p = float3((r + tube*cos(ph))*cos(th), (r + tube*cos(ph))*sin(th), tube*sin(ph));
-        p.xy -= float2(-0.12, 0.08);
+        p.xy += float2(0.10, 0.06);
     }
     else if (kind == 1)
     {
@@ -366,9 +367,12 @@ float3 figure(int kind, float a, float b, float pick)
     else if (kind == 2)
     {
         // A bloom of folded petals
-        float layer = floor(pick*4.0), ph = b*tau, open = 0.72 + 0.18*sin(t*0.13);
-        float petal = pow(abs(cos(2.5*ph + layer*0.63)), 0.55), r = sqrt(a)*(0.40 + 0.21*layer)*(0.38 + 0.62*petal);
-        p = float3(r*cos(ph), r*sin(ph), 0.30 - 0.62*r*(1.25 - open)*(4.0 - layer)*0.6 + 0.09*sin(9.0*r - 5.0*petal));
+        // Petals set at the golden angle, breathing open
+        float j = floor(a*46.0), u = frac(a*46.0), w = 2.0*b - 1.0, ph = j*2.39996;
+        float ring = sqrt((j + 0.6)/46.0), open = 0.86 + 0.14*sin(t*0.37 - 2.2*ring);
+        float2 dir = float2(cos(ph), sin(ph));
+        float rad = (0.60*ring + 0.34*u*(0.35 + 0.65*ring))*open, wide = 0.21*(0.35 + 0.65*ring)*pow(sin(3.14159*min(0.985, 0.10 + 0.88*u)), 0.7);
+        p = float3(dir*rad + float2(-dir.y, dir.x)*w*wide, -0.44*(1.0 - ring) - 0.30*u*u*(1.0 - 0.7*ring) + 0.11*w*w + 0.10);
     }
     else if (kind == 3)
     {
@@ -397,17 +401,17 @@ float3 figure(int kind, float a, float b, float pick)
         }
     }
     // Turn slowly, so the outline keeps offering another reading.
-    float yaw = 0.62*sin(0.085*t + Stage.w) + (kind == 1 ? 0.0 : 0.12), roll = 0.24*sin(0.061*t + 2.0*Stage.w);
+    float yaw = (kind == 0 || kind == 2 ? 0.30 : 0.58)*sin(0.085*t + Stage.w) + (kind == 1 ? 0.0 : 0.12), roll = 0.24*sin(0.061*t + 2.0*Stage.w);
     p.xz = float2(p.x*cos(yaw) - p.z*sin(yaw), p.x*sin(yaw) + p.z*cos(yaw));
     p.xy = float2(p.x*cos(roll) - p.y*sin(roll), p.x*sin(roll) + p.y*cos(roll));
-    return p*Stage.z + float3(Stage.xy*0.55, 0.0);
+    return p*Stage.z + float3(Stage.xy*0.55, -0.36);
 }
 
 // Keep the figure worn away in places. It should never quite arrive.
 float eroded(float a, float b, float pick)
 {
     float n = sin(a*19.0 + Stage.w) * sin(b*13.0 + 2.0*Stage.w + 3.0*a) + 0.45*sin(a*47.0 - b*31.0);
-    return smoothstep(-1.15, -0.60, n) * step(frac(pick*53.0), 0.86);
+    return step(frac(pick*53.0), 0.88*smoothstep(-1.35, -0.25, n));
 }
 #endif
 
@@ -819,6 +823,13 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
                         TraceIn.SampleLevel(LinearSampler, mid+th*Z, 0).a - TraceIn.SampleLevel(LinearSampler, mid-th*Z, 0).a);
                     v1 += 0.0045 * Memory.y * tg * rsqrt(0.05 + dot(tg,tg));
                 }
+                if (EarthPass >= 16 && Act.x > 0.001 && !dust)
+                {
+                    // Draw water in under the swell so there is a mass to lift.
+                    float2 sq = (mid.xy - 0.5) - Stage.xy/BoxScale.xy;
+                    v1.xy -= Act.x * sq * 0.21 * exp(-3.2*dot(sq, sq));
+                    v1.xy += Act.x * 0.045 * float2(-sq.y, sq.x) * exp(-9.0*dot(sq, sq));
+                }
                 if (EarthPass >= 17 && Act.y > 0.001)
                 {
                     // Gather onto the nearest level line, then run along it.
@@ -1128,6 +1139,10 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     float3 grad = -(grad1 * 0.55 + grad2 * 0.45);
     float gradLen = length(grad);
     float3 macroN = gradLen > 1e-4 ? (grad / gradLen) : float3(0.0, 0.0, -1.0);
+#if EARTH_ENABLED == 3
+    // On a thin skin, turn the normal toward the viewer without a jump.
+    if (EarthPass >= 18 && Act.z > 0.0) { float3 facing = float3(macroN.xy, -abs(macroN.z)); macroN = normalize(lerp(macroN, facing, saturate(Act.z*3.0)) + float3(0, 0, -1e-3)); }
+#endif
     if (macroN.z > 0.25) macroN = normalize(float3(macroN.xy, -0.25));
 
     float2 localXY = clamp(gB.xy, -1.0, 1.0);
@@ -1366,7 +1381,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     {
         // Light finds the edge of the figure first, and the deep water behind it dims.
         float skin = smoothstep(0.7, 3.0, localDensity);
-        color *= lerp(1.0, lerp(0.42, 1.25, skin), Act.z);
+        color *= lerp(1.0, lerp(0.42, 1.25, skin) * (1.0 + 0.9*skin*smoothstep(0.34, 0.62, uvZ)), Act.z);
         color += Act.z*skin*(0.30*pow(1.0 - saturate(dot(macroN, V)), 2.2) + 0.22*pow(saturate(dot(macroN, H)), 9.0)*shadow)*lerp(bp.crestColor, sqrt(max(0.0, albedo)), 0.45);
     }
     // 010: In the quiet the body goes dark and one seam stays lit.
