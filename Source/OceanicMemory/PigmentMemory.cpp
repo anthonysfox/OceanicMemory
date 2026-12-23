@@ -313,7 +313,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	const FIntVector ScreenGroups = FComputeShaderUtils::GetGroupCount(Size, FIntPoint(8, 8));
 
 	FRDGTextureRef Density = LastDensity ? Graph.RegisterExternalTexture(LastDensity) : nullptr;
-	auto BuildDensity = [&]()
+	auto BuildDensity = [&](float Ahead)
 	{
 		// Fast 1-tap 128^3 mass deposit + 3-axis Gaussian filter for 3D self-shadowing, AO, and macro normals.
 		auto* MassBuf = Graph.CreateBuffer(
@@ -322,6 +322,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		{
 			RDG_EVENT_SCOPE_STAT(Graph, OMPigmentDeposit, "Pigment.Deposit");
 			auto* Dep = MakeParams();
+			Dep->Fraction = Ahead;
 			Dep->ParticlesSRV = Graph.CreateSRV(ParticleBuf);
 			Dep->MassOut = Graph.CreateUAV(MassBuf);
 			AddClearUAVPass(Graph, Dep->MassOut, 0u);
@@ -398,7 +399,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 			Adv->ParticlesUAV = Graph.CreateUAV(ParticleBuf);
 			RunStage(PAdvect, Adv, ParticleGroups);
 		}
-		if (Pass) BuildDensity();
+		if (Pass) BuildDensity(Pass >= 9 ? 0.f : float(Remainder));
 		Clock += 1.0 / 30.0;
 		Initial = false;
 	}
@@ -416,7 +417,8 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		return;
 	}
 
-	if (!Pass) BuildDensity();
+	// Light the grains where they are drawn. The simulation keeps its own tick density.
+	if (!Pass || Pass >= 9) BuildDensity(float(Remainder));
 
 	// Hardware depth-tested micro-grain G-Buffer rasterization.
 	auto* GBufferA = Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_FloatRGBA,

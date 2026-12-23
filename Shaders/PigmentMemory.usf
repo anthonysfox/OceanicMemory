@@ -712,7 +712,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     float fade = smoothstep(0.0, 0.14, pa.w) * smoothstep(0.0, 0.16, 1.0 - pa.w);
     if (fade <= 0.001) return;
 
-#if EARTH_ENABLED
+#if EARTH_ENABLED && EARTH_ENABLED != 3
     float3 uv = pa.xyz;
 #else
     float3 uv = saturate(pa.xyz + Fraction * dt * va.xyz);
