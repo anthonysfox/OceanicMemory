@@ -366,7 +366,12 @@ CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, ord
 
 def run(name):
     try:
-        return (name, *CHECKS[name]())
+        good, detail = CHECKS[name]()
+        if good:
+            # The test audio is large and quick to remake. After a failure it stays, to be listened to.
+            for old in (ROOT / "Saved").glob("TLogic.wav" if name == "logic" else f"TScore{name[5:]}[ABC].wav" if name.startswith("music") else "TNone.wav"):
+                old.unlink()
+        return name, good, detail
     except Exception as error:
         return name, False, repr(error)
 

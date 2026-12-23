@@ -53,7 +53,7 @@ UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.
 
 ### Checks
 
-`uv run Tests/check.py` captures offscreen and checks that 006 matches the bookmark, runs repeat, old pigment tints new water, the acts are well ordered, exposure stays in range and nothing pulses. Name checks to run only those. It takes about three minutes. `uv` fetches numpy and Pillow the first time.
+`uv run Tests/check.py` captures offscreen and checks that 006 matches the bookmark, runs repeat, old pigment tints new water, the acts are well ordered, exposure stays in range and nothing pulses. Name checks to run only those. It takes about three minutes. `uv` fetches numpy and Pillow the first time. Test audio is deleted when its check passes and kept when it fails.
 
 `-CurrentReview -Every=450 -Until=8100` captures an even sequence at 30 frames per simulated second. `.\LivingCurrent.cmd evolveprofile 120` followed by `.\EarthProfile.ps1 -Series Evolve` reports timings.
 
