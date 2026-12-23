@@ -2,6 +2,24 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
+## Prototypes 007–017
+
+`.\LivingCurrent.cmd evolve` launches 017 at native fullscreen 4K60, `evolve120` at 120 and `evolve1080` in a window. `007` to `017` launch single steps, and `-120` after the number raises the cap. In the console `om.Focus 5` to `15` selects the same steps. Changing step resets the simulation. [EVOLUTION.md](EVOLUTION.md) lists the settings.
+
+- **Shaders:** `Shaders/DeepMemory.usf` holds 007 onward. `PigmentMemory.usf` is byte for byte what it was at `last-seen-006`. Adding branches to the shared file changed how the compiler ordered 006's arithmetic, and the fluid amplified that into a different picture. Keep new work out of the old file.
+- **Resolve (007):** a 16-sample subpixel jitter with history reprojected along the nearest grain. Samples that jump away from their surroundings count for less. Gaps inside loose cloth take a dim average of nearby pigment.
+- **Trace (008):** a 64³ volume of pigment color and amount. A quarter of the grains deposit each tick, and it fades over about 110 simulated seconds.
+- **Recollection and rest (009, 010):** `FRecollection` keeps one density volume per period and returns to it. New grains are laid along the remembered ribbon.
+- **Acts (011–017):** `FAct` is a pure function of simulated time and seed, so any moment can be recomputed. `form()` maps two random numbers per grain to a point on a surface. To add a form, add a branch there and raise the count in `Choose`, the range in `Turn.X`, `om.Act` and the name list.
+- **Surge (011):** a displacement applied when projecting grains, undone in shading and included in motion vectors.
+- **The hour (016):** reads this computer's clock. Reviews, profiles and tests keep seed 71. Use `om.Hour 12` for repeatable captures.
+
+### Checks
+
+`uv run Tests/check.py` captures offscreen and checks that 006 matches the bookmark, runs repeat, old pigment tints new water, the acts are well ordered, exposure stays in range and nothing pulses. Name checks to run only those. It takes about three minutes. `uv` fetches numpy and Pillow the first time.
+
+`-CurrentReview -Every=450 -Until=8100` captures an even sequence at 30 frames per simulated second. `.\LivingCurrent.cmd evolveprofile 120` followed by `.\EarthProfile.ps1 -Series Evolve` reports timings.
+
 ## Prototype 006 — Oceanic Memory in Focus
 
 Use `.\LivingCurrent.cmd focus` for native fullscreen 3840 × 2160 at 60 fps, `.\LivingCurrent.cmd focus120` for native fullscreen 4K120, or `.\LivingCurrent.cmd focus1080` for a 1080p window. Native fullscreen 005 reference playback uses `.\LivingCurrent.cmd geologynative` and `.\LivingCurrent.cmd geologynative120` (applying `-ini:Engine:[/Script/Engine.UserInterfaceSettings]:bAllowHighDPIInGameMode=True` so Windows DPI scaling does not clamp fullscreen to 2194 × 1234). Original 004 (`earth*`) and 005 (`geology*`) presets remain unchanged.

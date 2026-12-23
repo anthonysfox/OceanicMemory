@@ -53,6 +53,7 @@
       <option value="FocusB_1920x1080">006B · Fine Detail (1080p)</option>
       <option value="FocusC_1920x1080">006C · Stable Movement (1080p)</option>
       <option value="FocusD_1920x1080">006D · In Focus (1080p)</option>
+      <option value="P017_1920x1080">017 · Many and One (1080p)</option>
     </select>
     <select id="mode" aria-label="Right image">
       <option value="Matter1">Living Matter (1080p)</option><option value="Matter2">Indigo (1080p)</option><option value="Matter3">Nacre (1080p)</option>
@@ -72,6 +73,7 @@
       <option value="FocusB_1920x1080">006B · Fine Detail (1080p)</option>
       <option value="FocusC_1920x1080">006C · Stable Movement (1080p)</option>
       <option value="FocusD_1920x1080">006D · In Focus (1080p)</option>
+      <option value="P017_1920x1080">017 · Many and One (1080p)</option>
     </select>
     <button id="cropToggle" type="button" title="Toggle native 1:1 pixel crop">1:1 Crop</button>
   </header>
@@ -135,7 +137,7 @@
     const path = 'Saved/Screenshots/WindowsEditor/'
     const supports = (series, frame) => {
       if (frame === '0450') return !['Current','Matter1','Matter2','Matter3'].includes(series)
-      if (+frame <= 1800 || ['Earth','GeoD','FocusD_1920x1080'].includes(series)) return true
+      if (+frame <= 1800 || ['Earth','GeoD','FocusD_1920x1080','P017_1920x1080'].includes(series)) return true
       return ['Liquid','Turbulence','Cinematic','Pigment'].includes(series) &&
         ['3600','5400','9000'].includes(frame)
     }

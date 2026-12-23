@@ -861,7 +861,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
                     v1 = 0.55*v1 + float3(0.006*sin(key%71u + Time*0.45),0.036*lift-0.012*pa.w,-0.006);
                     v1 = lerp(va.xyz, v1, 0.085);
 #if EARTH_ENABLED == 3
-                    if (EarthPass >= 20 && Turn.z > 0.001 && Rand(key + 210u) < 0.52)
+                    if (EarthPass >= 20 && Turn.z > 0.001 && Rand(key + 210u) < 0.70)
                     {
                         float3 to = clamp(form(int(Turn.w), Rand(key + 201u), Rand(key + 202u), Rand(key + 203u), Omen)/BoxScale + 0.5, 0.02, 0.98) - mid;
                         to *= min(1.1, 0.10/max(length(to), 1e-4));
@@ -1835,7 +1835,10 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     fullRadius *= dust ? FocusVertex.y : 0.94;
     // Never shrink below 0.76 px radius (> sqrt(0.5) px) so opaque rasterization never strobes between pixel centers.
     float targetRadius = fullRadius * lerp(0.55, 1.0, fade);
-    float minSafeRadius = dust ? 0.76 : 0.80;
+    // Sparks of a coming form are wide enough to cross pixels without blinking.
+    if (dust) fullRadius *= 1.0 + 0.75*Turn.z;
+    targetRadius = dust ? fullRadius * lerp(0.55, 1.0, fade) : targetRadius;
+    float minSafeRadius = dust ? lerp(0.76, 1.30, Turn.z) : 0.80;
     float baseRadius = max(minSafeRadius, targetRadius);
     float areaKeep = saturate((targetRadius * targetRadius) / max(baseRadius * baseRadius, 1e-4));
     // speedPx already scales with focal (and output resolution); avoid double-scaling by scale.
@@ -1891,7 +1894,7 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     if (dust) albedo = lerp(albedo, bp.crestColor, 0.24) * (0.21+0.23*rTone);
     o.ColorZ = float4(albedo, uv.z + 0.01);
 #elif EARTH_ENABLED == 3
-    if (dust) albedo = lerp(albedo, bp.crestColor, 0.24) * (0.21+0.23*rTone) * (1.0 + 2.2*Turn.z*rTone*rTone);
+    if (dust) albedo = lerp(albedo, bp.crestColor, 0.24) * (0.21+0.23*rTone) * (1.0 + 1.5*Turn.z*rTone);
     // Smoothly attenuate brightness with birth/death fade and area conservation so grains glide out of and into black.
     float energyFade = birthDeathFade * birthDeathFade * lerp(areaKeep, 1.0, 0.40);
     albedo *= energyFade;

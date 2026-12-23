@@ -1,3 +1,9 @@
+# Prototypes 007–017 — What the Water Keeps
+
+Make the viewer want to see what comes next. The reference is the pull of sitting with Refik Anadol's *Unsupervised*, answered in this project's own pigment, black water and slow time. A form should nearly arrive, stay worn away somewhere and leave before it can be named with confidence. Let open water separate the forms. Hold the near dark long enough that the first color after it matters.
+
+Judge a change over ten minutes of live playback as well as in stills. Watch for forms that look finished or pasted on, for a predictable rhythm, and for a premonition that gives too much away. See [EVOLUTION.md](EVOLUTION.md).
+
 # Prototype 006 — Oceanic Memory in Focus
 
 Hold the foreground crisp and quiet with a slow sense of depth. Follow a single narrow pearl seam across a large dark fold while fine suspended powder lifts from its edge. Keep the camera still, the six landscapes, the slow timing, and pure true black in every gap.

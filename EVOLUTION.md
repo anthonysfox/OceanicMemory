@@ -1,0 +1,64 @@
+# 007–017: Overnight evolution
+
+Written for Anthony, December 23, 2026. The version you last saw and liked is tagged `last-seen-006` and still launches with `.\LivingCurrent.cmd focus`.
+
+**Start here:** `.\LivingCurrent.cmd evolve` (4K60) or `evolve120` (4K120). Each step below also launches on its own, such as `.\LivingCurrent.cmd 012` or `.\LivingCurrent.cmd 012-120`. Give it ten minutes. The first form gathers within about a minute, and the first deep quiet comes at about seven.
+
+The idea came from your visits to *Unsupervised*. What holds people there is anticipation: the image always seems about to become something. These steps chase that feeling using this project's own pigment, black water and slow time.
+
+## The steps
+
+Each one includes everything before it.
+
+| Step | What it adds | What to watch for |
+| --- | --- | --- |
+| 007 Velvet | Soft grain edges and a dim layer of pigment behind thin cloth | Folds hold together and break into powder only at their edges |
+| 008 What the Water Keeps | A slow record of which colors lay where | Blue stains surfacing in the desert |
+| 009 Recollection | Every 11 minutes or so, an old silhouette pulls the water back toward it | A shape you half recognize, carrying its old color |
+| 010 Rest and Return | Near darkness before each recollection, with one seam left lit | The first color after the dark |
+| 011 Surge | Water gathers, then swells out toward you | A fold that seems to leave the screen |
+| 012 Contours | Smoke settles onto flowing lines, like wood grain or a chart | The moment the lines let go |
+| 013 Apparitions | A shell, medusa, bloom, ray or ribcage nearly forms | They are always worn away somewhere |
+| 014 Metamorphosis | One form becomes another, then unravels into cloth | The in-between shapes |
+| 015 Premonition | Sparks trace the next form before it arrives and linger after it | A faint outline inside ordinary water |
+| 016 The Hour | Light follows the time of day on this computer, and each date has its own sequence | Low raking light near dawn and dusk. The effect is subtle |
+| 017 Many and One | A shoal of small rays, and a branching shape that could be coral, lung or tree | The shoal crowding together until it is one body |
+
+Forms alternate with surges, contours or open water. All seven appear before any repeats.
+
+![006 on the left, 007 on the right](Docs/evolution/007.jpg)
+![Ice, the quiet, then old blue returning in the desert](Docs/evolution/009-010.jpg)
+![Surge and contours](Docs/evolution/011-012.jpg)
+![A medusa becoming ribs, then coming apart](Docs/evolution/014.jpg)
+![A shell barely present in open water, and a tree ghosting through lava](Docs/evolution/015.jpg)
+![Branches, a shoal and an amber medusa](Docs/evolution/017.jpg)
+![About thirteen minutes of the December 23 sequence](Docs/evolution/017-sequence.jpg)
+
+## Try things
+
+Press the backtick key while it runs and type a setting.
+
+| Setting | Effect |
+| --- | --- |
+| `om.Act 4` | Repeat one act. 1 surge, 2 contours, 3 shell, 4 medusa, 5 bloom, 6 ray, 7 ribs, 8 shoal, 9 branches, 0 none, -1 the seeded order |
+| `om.ActPeriod 42` | Simulated seconds between acts. Multiply by 2.9 for real seconds. Try 80 for a calmer piece |
+| `om.Stain 1`, `om.Recall 1`, `om.Rest 1` | Strength of the memory, the returning shape and the quiet |
+| `om.Hour 18` | Pin the light to an hour. -1 follows the clock |
+| `om.Seed 5` | A different sequence. 71 means today's date in 016 and 017 |
+
+## What was checked
+
+- All checks in `Tests/check.py` pass on the final build, including that 006 still matches your bookmark.
+- On the RTX 3080 at 4K, 60 fps used 6.0 ms of GPU time on average from launch. With a form on screen, 120 fps held steady at 6.5 ms average and 8.0 ms p95, close to its 8.3 ms limit. Use 60 for long viewing.
+- A 15-minute 4K run kept memory flat. It showed one 30-40 ms hitch a minute from Unreal's cleanup. The new presets clean up every half hour instead, and a two-minute run then had one 21 ms frame.
+- One full trip through all six landscapes was reviewed in stills, plus shorter runs with two other seeds. The recollections were judged only in stills.
+- Not checked: hours of continuous running, or the piece in motion by a person. That last one matters most and only you can do it. Some fine sparkle remains where grains cross in front of each other.
+
+## Where it could go
+
+1. **Choose what stays.** Watch for a week and note which acts you wait for. Cutting may help more than adding. My guess is that the ribs and bloom are the most literal, and the in-between states are the strongest.
+2. **Forms only this water could make.** The current seven are recognizable. The next set could be grown from shapes the simulation itself produced and you marked with a key, so the piece slowly learns your taste. This would be local and free.
+3. **Sound.** A quiet drone following density, with near silence during the rests. It can be synthesized locally for free. I left it out so nothing would play while you slept.
+4. **Presence.** *Unsupervised* reacted to its room. A webcam could sense only that someone is there and how still they are, so stillness draws the forms closer. This is free with a webcam you own. Frames should never be stored.
+5. **Weather.** Local wind and light could steer the current. A free service exists, but the project has avoided outside connections, so that is your decision.
+6. **Costs money.** A large OLED or a projector would change this piece more than any code, because the black would be real. A small light sensor or depth camera would serve idea 4 better than a webcam. Nothing was bought or signed up for.

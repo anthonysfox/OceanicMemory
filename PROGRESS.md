@@ -1,3 +1,21 @@
+# Prototypes 007–017 — What the Water Keeps
+
+On `prototype-007-onward`, branched from `last-seen-006`. Run `.\LivingCurrent.cmd evolve` or a single step such as `012`. [EVOLUTION.md](EVOLUTION.md) has the steps, stills, settings and next ideas.
+
+- **Reviewed in stills:** seed 71 at 1080p through 560 s, seed 20261223 through 560 s and seed 137 through 270 s. Each form was viewed at its peak. The strongest moments are the changes between forms and the first color after the quiet.
+- **Corrected along the way:** the underlayer caught highlights and sparkled. The premonition was first too solid, then invisible. New branches in the shared shader shifted 006, so 007 onward has its own file.
+- **Steadiness:** at 4K60 with a medusa on screen, the largest frame step is 1.03 times the median. About 29,000 of 8.3M pixels blink for one frame, against 155,000–220,000 without the resolve. A calm 006 scene has about 17,000.
+
+| CSV | Test at 4K | Mean fps | p99 frame | Worst | >20 ms | Mean GPU | p95 GPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 034633 | 017 from launch, 60 cap | 60.00 | 17.111 | 17.212 | 0 | 6.049 | 7.824 |
+| 034702 | 017 from launch, 120 cap | 119.96 | 9.070 | 9.872 | 0 | 5.623 | 7.352 |
+| 042301 | 017 shoal forming, speed 1.4, 120 cap | 119.99 | 8.927 | 12.923 | 0 | 6.506 | 7.969 |
+| 035458 | 15 min offscreen, 60 cap, before the cleanup change | 60.00 | 17.049 | 40.477 | 15 | 6.499 | 8.386 |
+| 042001 | 2.3 min offscreen, 60 cap, final | 60.00 | 17.057 | 20.868 | 1 | 6.517 | 8.225 |
+
+The first two rows predate the last change to the premonition grains. Hours of continuous playback remain untested.
+
 # Prototype 006 — Oceanic Memory in Focus
 
 On `prototype-006-in-focus` (branched from `prototype-005-living-geology` at `98ede43`), run `.\LivingCurrent.cmd focus` for native fullscreen 4K60 or `.\LivingCurrent.cmd focus120` for native fullscreen 4K120. Native 005 reference playback uses `.\LivingCurrent.cmd geologynative` / `geologynative120`, while the original 004 and 005 presets remain intact. [Compare 005D Native and 006A–D](Compare.html) (with the native 1:1 crop toggle and resolution readout) or see [controls and profiling](TECHNICAL.md).

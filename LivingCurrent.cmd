@@ -93,7 +93,8 @@ if /i "%~1"=="galaxyvoid" set "CONTROLS=%CONTROLS%,om.Biome 6,%HDR_CVARS%,om.Box
 if defined EARTH set "CONTROLS=om.Mode 7,om.Earth 3,om.Speed 0.35,om.BiomePeriod 90,om.GrainSize 0.85,om.DoF 1.25,r.VSync 0,r.AntiAliasingMethod 0"
 if defined GEOLOGY set "CONTROLS=%CONTROLS%,om.Geology 4"
 if defined FOCUS set "CONTROLS=%CONTROLS%,om.DoF 0.35,om.Focus 4"
-if defined EVOLVE set "CONTROLS=%CONTROLS%,om.Focus %EVOLVE%"
+rem The piece allocates almost nothing. Clean up every half hour instead of hitching each minute.
+if defined EVOLVE set "CONTROLS=%CONTROLS%,om.Focus %EVOLVE%,gc.TimeBetweenPurgingPendingKillObjects 1800"
 if /i "%~1"=="focusa" set "CONTROLS=%CONTROLS%,om.DoF 1.25,om.Focus 1"
 if /i "%~1"=="focusb" set "CONTROLS=%CONTROLS%,om.Focus 2"
 if /i "%~1"=="focusc" set "CONTROLS=%CONTROLS%,om.Focus 3"
