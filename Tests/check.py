@@ -201,6 +201,63 @@ def music022():
     return bool(good and level), f"{detail}; piano rests {min(away):.0%} of bars, plays at most {longest:.0f} s, {max(busy):.0f} notes a minute; loudest passage {max(spread):.1f} dB over the middle"
 
 
+def struck_twice(path):
+    """Count keys pressed while already down, or released while up, in the first note track of a MIDI file."""
+    data, at = path.read_bytes(), 0
+    tracks = []
+    at = 14
+    while at < len(data):
+        size = int.from_bytes(data[at + 4:at + 8], "big")
+        tracks.append(data[at + 8:at + 8 + size])
+        at += 8 + size
+    track, i, held, bad = tracks[1], 0, set(), 0
+    while i < len(track):
+        while track[i] & 128: i += 1
+        i += 1
+        if track[i] == 255: i += 3 + track[i + 2]; continue
+        kind, key = track[i] >> 4, track[i + 1]
+        if kind == 9: bad += key in held; held.add(key)
+        if kind == 8: bad += key not in held; held.discard(key)
+        i += 3
+    return bad + len(held)
+
+
+def music023():
+    """One piano: every quiet is led into, asked and answered, there are real rests, and nothing plays for long without one."""
+    with ThreadPoolExecutor(3) as pool:
+        runs = list(pool.map(lambda x: score("TScore023" + x[0], x[1], 760, 21), (("A", 71), ("B", 5), ("C", 137))))
+    faults, seen, rests, stretch, busy, spread, drops = [], 0, [], [], [], [], []
+    for (sound, notes), seed in zip(runs, (71, 5, 137)):
+        notes.sort()
+        level = lambda a, b: 20 * np.log10(sound[int(a * 48000):int(b * 48000)].std() + 1e-9)
+        if {v for t, v, n, why in notes} != {"piano", "mark"}: faults.append(f"seed {seed}: something other than the piano")
+        begins = [t for t, v, n, why in notes if why == "quiet begins"]
+        ends = [t for t, v, n, why in notes if why == "quiet ends"]
+        for t0, t1 in zip(begins, ends):
+            seen += 1
+            fall = [n for t, v, n, why in notes if why == "settling" and t0 - 19 < t < t0]
+            ask = [n for t, v, n, why in notes if why == "question" and t0 < t < t1]
+            answer = [n for t, v, n, why in notes if why == "returning" and t1 - 1 < t < t1 + 17.7]
+            shift = {n - a for n, a in zip(answer, ask)}
+            if len(fall) != 4 or fall[0] <= fall[-1] or not 3 <= len(ask) <= 5 or max(ask) > 77 or len(answer) <= len(ask) or shift not in ({0}, {12}):
+                faults.append(f"seed {seed} at {t0:.0f} s: {fall} {ask} {answer}")
+            tune = [t for t, v, n, why in notes if why in ("reply", "first heard") and t0 - 18 < t < t0]
+            if tune: faults.append(f"seed {seed} at {t0:.0f} s: a tune runs into the settling")
+            if any(t0 < t < t1 and why != "question" for t, v, n, why in notes if v == "piano"): faults.append(f"seed {seed} at {t0:.0f} s: a stray note")
+            drops.append(level(t1, t1 + 18) - level(t0 + 5, t1 - 1))
+        struck = np.array([t for t, v, n, why in notes if v == "piano"])
+        gaps = np.diff(struck)
+        breaks = np.concatenate([[struck[0]], struck[1:][gaps > 5]])
+        stretch.append(np.diff(breaks).max()); rests.append(((gaps > 5) & (gaps < 14)).sum()); busy.append(len(struck) / 760 * 60)
+        loud = [level(t, t + 9) for t in np.arange(5, 750, 9) if not any(a - 9 < t < b for a, b in zip(begins, ends))]
+        spread.append(max(loud) - np.median(loud))
+    midi = (ROOT / "Saved/TScore023A.mid").read_bytes()
+    twice = max(struck_twice(ROOT / f"Saved/TScore023{x}.mid") for x in "ABC")
+    if twice: faults.append(f"{twice} keys struck while down in the MIDI file")
+    good = not faults and seen >= 10 and min(drops) > 6 and max(stretch) < 45 and min(rests) >= 12 and max(busy) < 50 and max(spread) < 7 and midi.count(b"MTrk") == 2 and max(np.abs(s).max() for s, _ in runs) < .9
+    return bool(good), f"{seen} quiets, {len(faults)} faults, {min(drops):.0f}-{max(drops):.0f} dB below the return; at least {min(rests)} rests, never over {max(stretch):.0f} s without one, {max(busy):.0f} notes a minute; loudest passage {max(spread):.1f} dB over the middle" + "".join("; " + f for f in faults[:4])
+
+
 def bookmark():
     """006 must still look as it did at the tag last-seen-006."""
     shots, _ = capture("TBookmark", 4, "-CurrentReview -Until=460")
@@ -239,7 +296,7 @@ def exposure():
         f"{len(shots)} frames, mean {min(mean):.1f}-{max(mean):.1f}, most white {white:.2%}, least black {black:.1%}"
 
 
-CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, music020, music021, music022, steady, steady018)}
+CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, music020, music021, music022, music023, steady, steady018)}
 
 
 def run(name):

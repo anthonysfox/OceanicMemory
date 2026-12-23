@@ -1,8 +1,8 @@
-# Prototypes 018–022 — The Water's Own Memory
+# Prototypes 018–023 — The Water's Own Memory
 
 Nothing may appear that the current did not make. A shape should be recognized before it is understood: first the outline in sparks, then the body, never whole. The quiet has to be long enough to notice and dark enough to make the first grains matter. Large events should read as water turning or dividing. If one starts to look like an eye, a disc or a creature, make it less regular.
 
-The music is one slow piece, not a set of effects. A viewer should be able to look away, hear a phrase they know, and look back. Finish a thought before the quiet, hold one thread through it, and let the return answer. No instrument should play all the time. Prefer a familiar loop to a dramatic build. Keep it soft, keep the silences, and let no instrument call attention to itself.
+The music is one slow piece, not a set of effects. A viewer should be able to look away, hear a phrase they know, and look back. Finish a thought before the quiet, hold one thread through it, and let the return answer. No instrument should play all the time. With one piano, rests do the work that other instruments would. Prefer a familiar loop to a dramatic build. Keep it soft, keep the silences, and let no instrument call attention to itself.
 
 # Prototypes 007–017 — What the Water Keeps
 

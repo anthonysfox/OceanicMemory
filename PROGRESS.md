@@ -1,3 +1,14 @@
+# Prototype 023 — One Piano
+
+Run `.\LivingCurrent.cmd 023`. Same picture, solo felt piano, at Anthony's request.
+
+- **Built:** four ways of playing one piano, taking turns with rests between. One-track MIDI file for Una Corda in Logic.
+- **Checked:** three seeds of 760 s, 12 quiets, no faults, 10–17 dB below the return. At least 25 rests in each, never more than 44 s without one, up to 47 notes a minute. The loudest passage is 5.7 dB over the middle.
+- **Corrected along the way:** echoes were too many and too high, the return ran 71 s without a breath, and one tune ran into the settling chords.
+- **Unchanged:** 019 to 022 wrote identical test samples, and 022 an identical MIDI file. Two 1080p stills match 020.
+- **Suite:** all fourteen checks passed. The MIDI export was then changed to merge keys struck twice at once, and the five music checks passed again.
+- **Unjudged:** nobody has heard 023, and the MIDI file has not been opened in Logic.
+
 # Prototype 022 — Taking Turns
 
 Run `.\LivingCurrent.cmd 022`. Same picture. Level, sparse music with a MIDI file for Logic.

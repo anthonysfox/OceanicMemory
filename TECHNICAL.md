@@ -2,6 +2,10 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
+## Prototype 023
+
+`om.Focus 21` (Pass 28) sets `FScoreInput::bSolo` and uses `FNocturne::ComposeSolo`. `Way` is how the piano is played in this bar and `TurnRest` how many bars it rests afterwards. `WriteMidi` writes one track when only the piano plays, and holds the pedal into each rest. `Tests/check.py music023` checks each quiet, the number of rests, the longest stretch without one, and that a tune never runs into the settling.
+
 ## Prototype 022
 
 `om.Focus 20` (Pass 27) sets `FScoreInput::bSpare` and uses `FNocturne::ComposeSpare`. `Orders` sets who plays in each four-bar turn. Every bar is exactly four beats at 54, so `WriteMidi` lines up with a music program's bars. It writes one track per instrument from `FNocturne::Notes`, which is only filled while a score is being written. `Tests/check.py music022` also checks how long the piano rests, how level the music is, and that a MIDI file was written.

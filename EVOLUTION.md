@@ -1,6 +1,22 @@
+# 023: One piano
+
+**Start here:** `.\LivingCurrent.cmd 023`, or `023-120`. Same picture. `.\LivingCurrent.cmd score023 600` writes `Saved\Score023.wav` and `Saved\Score023.mid`, a single piano track with the pedal, at 54 beats a minute.
+
+You said you like the piano alone. Constant notes were what tired your ears in 021, so here the variety comes from how one piano is played. Turns last about 18 seconds, with a rest after most of them. The manners of playing take their cue from the artists you named. No melody of theirs is used.
+
+| Way of playing | Cue |
+| --- | --- |
+| A plain tune over a low note and a wide tenth | Joep Beving |
+| A low tune whose long notes come back once, faintly, an octave up | Ólafur Arnalds |
+| Six even notes across four beats, turning round the same keys | Hania Rani |
+| One rolled chord to a bar, left to ring | Luke Howard, Carlos Cipa |
+| Close felt, pedal and room, low notes and patience throughout | Nils Frahm, Federico Albanese |
+
+Before the dark, four chords step down and the last one is left to fade. The question comes from nearly nothing. The answer is complete, and then there is a breath.
+
 # 022: Instruments that take turns
 
-**Start here:** `.\LivingCurrent.cmd 022`, or `022-120`. Same picture. `.\LivingCurrent.cmd score022 600` writes `Saved\Score022.wav` and `Saved\Score022.mid`.
+**Launch:** `.\LivingCurrent.cmd 022`, or `022-120`. Same picture. `.\LivingCurrent.cmd score022 600` writes `Saved\Score022.wav` and `Saved\Score022.mid`.
 
 You said 021's constant piano was tiring, and asked for something stripped down, level and intimate.
 

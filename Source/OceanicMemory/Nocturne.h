@@ -19,6 +19,7 @@ struct FScoreInput
 	bool bCadence = false;    // 020: the music settles before each quiet and is answered after it
 	bool bTheme = false;      // 021: one theme, a flowing left hand and a slow build
 	bool bSpare = false;      // 022: few notes, a level voice, and instruments that take turns
+	bool bSolo = false;       // 023: one piano, several ways of playing it, and rests
 	int32 Returning = 0;      // 020: the landscape at the next return
 };
 
