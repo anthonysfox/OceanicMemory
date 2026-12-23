@@ -10,7 +10,7 @@ You said 021's constant piano was tiring, and asked for something stripped down,
 - **Human sounds.** A muffled piano with key thuds, a soft pedal at each chord, and faint tape hiss.
 - **Kept:** the settling, now one note to a bar, the held note, the question and the answer.
 
-**In Logic:** open `Score022.mid`, or drag it into an empty project and accept its tempo of 54. It has four tracks: Piano, Cello, Held note and Pad. Put a felt or soft piano, a solo cello, the same or a second cello, and a quiet string or synth pad on them. Leave the notes unquantized. The small timing differences are deliberate.
+**In Logic:** open `Score022.mid`, or drag it into an empty project and accept its tempo of 54. It has four tracks: Piano, Cello, Held note and Pad. Put a felt or soft piano, a solo cello, the same or a second cello, and a quiet string or synth pad on them. Leave the notes unquantized. The small timing differences are deliberate. The file also carries the sustain pedal for the piano, lifted at each chord, and the mod wheel for the other three. For Una Corda and Albion ONE: Una Corda in its felt version on Piano, muted long strings on Pad, soft low strings on Held note. Albion ONE is sections only, so use a solo cello from Logic or LABS for Cello.
 
 # 021: One theme over a flowing left hand
 

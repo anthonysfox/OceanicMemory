@@ -1220,7 +1220,9 @@ static bool WriteMidi(const FString& Path, const TArray<FScoreNote>& Notes, doub
 	Chunk(Head);
 	for (int32 T = 0; T < 4; ++T)
 	{
-		struct FEvent { int32 Tick, Note, Velocity; };
+		// Order within one moment: keys up, then controls, then keys down.
+		struct FEvent { int32 Tick, Order; uint8 Status, A, B; };
+		auto TickOf = [](double Time) { return int32(FMath::RoundToInt(FMath::Max(0.0, Time) / Beat * Ppq)); };
 		TArray<FScoreNote> Mine = Notes.FilterByPredicate([&](const FScoreNote& N) { return N.Track == T && N.At < Seconds; });
 		Mine.StableSort([](const FScoreNote& A, const FScoreNote& B) { return A.At < B.At; });
 		TArray<FEvent> Events;
@@ -1230,15 +1232,54 @@ static bool WriteMidi(const FString& Path, const TArray<FScoreNote>& Notes, doub
 			double End = FMath::Min(Seconds, Mine[I].At + Mine[I].Length);
 			for (int32 J = I + 1; J < Mine.Num() && Mine[J].At < End; ++J) if (Mine[J].Note == Mine[I].Note || T == 1) { End = Mine[J].At + (Mine[J].Note != Mine[I].Note ? .04 : -.02); break; }
 			const int32 On = int32(FMath::RoundToInt(FMath::Max(0.0, Mine[I].At) / Beat * Ppq));
-			Events.Add({ On, Mine[I].Note, FMath::Clamp(FMath::RoundToInt(Mine[I].Velocity * 190.f), 18, 100) });
+			Events.Add({ On, 2, uint8(0x90 | T), uint8(Mine[I].Note), uint8(FMath::Clamp(FMath::RoundToInt(Mine[I].Velocity * 190.f), 18, 100)) });
 			const int32 Up = FMath::Max(On + 10, int32(FMath::RoundToInt(End / Beat * Ppq)));
-			Events.Add({ Up, Mine[I].Note, 0 });
+			Events.Add({ Up, 0, uint8(0x80 | T), uint8(Mine[I].Note), 0 });
 		}
-		Events.StableSort([](const FEvent& A, const FEvent& B) { return A.Tick != B.Tick ? A.Tick < B.Tick : A.Velocity < B.Velocity; });
+		auto Control = [&](double Time, int32 Number, int32 Value) { Events.Add({ TickOf(Time), 1, uint8(0xB0 | T), uint8(Number), uint8(Value) }); };
+		if (T == 0)
+		{
+			// The pedal lifts with each chord and goes down just after it. It stays up while the piano rests.
+			const double Bar = BarBeats * Beat;
+			bool bDown = false;
+			for (int32 B = 0, I = 0; B * Bar < Seconds; ++B)
+			{
+				while (I < Mine.Num() && Mine[I].At < B * Bar - .001) ++I;
+				const bool bPlays = I < Mine.Num() && Mine[I].At < (B + 1) * Bar - .001;
+				if (bDown) Control(B * Bar + (bPlays ? 0.0 : .4), 64, 0);
+				if (bPlays && Mine[I].At + .16 < Seconds) Control(Mine[I].At + .16, 64, 127);
+				bDown = bPlays;
+			}
+			if (bDown) Control(Seconds, 64, 0);
+		}
+		else if (Mine.Num())
+		{
+			// Bow and breath on the mod wheel: in and out over each turn, with a slow wave between.
+			struct FShape { float Low, High, Wave; double Ease; };
+			static const FShape Shapes[3] = { { 28, 54, 4, 5.0 }, { 8, 24, 1.5f, 4.0 }, { 14, 40, 3, 4.5 } };
+			const FShape& Shape = Shapes[T - 1];
+			Control(0, 11, 100);
+			int32 Was = -1;
+			for (int32 I = 0; I < Mine.Num();)
+			{
+				const double From = Mine[I].At;
+				double To = From;
+				for (; I < Mine.Num() && (To == From || Mine[I].At < To + 1.0); ++I) To = FMath::Max(To, FMath::Min(Seconds, Mine[I].At + Mine[I].Length));
+				const double Ease = FMath::Min(Shape.Ease, .5 * (To - From));
+				for (double Time = From; Time < To; Time += Beat / 8)
+				{
+					const float Level = Ramp(0, Ease, Time - From) * Ramp(0, Ease, To - Time);
+					const int32 Value = FMath::RoundToInt(FMath::Lerp(Shape.Low, Shape.High, Level) + Shape.Wave * Level * FMath::Sin(Tau * float(Time) / 11.f));
+					if (Value != Was) Control(Time, 1, Value);
+					Was = Value;
+				}
+			}
+		}
+		Events.StableSort([](const FEvent& A, const FEvent& B) { return A.Tick != B.Tick ? A.Tick < B.Tick : A.Order < B.Order; });
 		TArray<uint8> Track;
 		Text(Track, 3, Names[T]);
 		int32 Was = 0;
-		for (const FEvent& E : Events) { Wait(Track, E.Tick - Was); Was = E.Tick; Track.Append({ uint8((E.Velocity ? 0x90 : 0x80) | T), uint8(E.Note), uint8(E.Velocity) }); }
+		for (const FEvent& E : Events) { Wait(Track, E.Tick - Was); Was = E.Tick; Track.Append({ E.Status, E.A, E.B }); }
 		Chunk(Track);
 	}
 	return FFileHelper::SaveArrayToFile(File, *Path);

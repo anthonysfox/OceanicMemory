@@ -197,7 +197,7 @@ def music022():
         loud = [20 * np.log10(sound[int(t * 48000):int((t + 9) * 48000)].std() + 1e-9) for t in np.arange(5, 750, 9) if not any(d - 12 < t < d + 30 for d in dark)]
         spread.append(max(loud) - np.median(loud))
     midi = (ROOT / "Saved/TScore022A.mid").read_bytes()
-    level = min(away) > .3 and longest < 50 and max(busy) < 50 and max(spread) < 6 and midi[:4] == b"MThd" and midi.count(b"MTrk") == 5
+    level = min(away) > .3 and longest < 50 and max(busy) < 50 and max(spread) < 6 and midi[:4] == b"MThd" and midi.count(b"MTrk") == 5 and midi.count(b"\xb0\x40\x7f") > 40 and midi.count(b"\xb1\x01") > 40
     return bool(good and level), f"{detail}; piano rests {min(away):.0%} of bars, plays at most {longest:.0f} s, {max(busy):.0f} notes a minute; loudest passage {max(spread):.1f} dB over the middle"
 
 

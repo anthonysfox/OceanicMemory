@@ -6,7 +6,7 @@ Run `.\LivingCurrent.cmd 022`. Same picture. Level, sparse music with a MIDI fil
 - **Checked:** three seeds of 760 s, 12 quiets, no faults, 7–11 dB below the return. The piano rests in at least 41% of bars, plays 31 s at most, and has at most 27 notes a minute. The loudest passage is 4.6 dB over the middle. The MIDI file parses, and every note on has its note off.
 - **Corrected along the way:** the first version was too soft overall, its quiets barely dropped, and one stretch had 58 s of piano.
 - **Unchanged:** 019, 020 and 021 wrote identical test samples. Two 1080p stills match 020.
-- **Suite:** all thirteen checks pass on this build.
+- **Suite:** all thirteen checks pass on this build. The MIDI file later gained the sustain pedal and mod wheel. Notes and audio stayed identical, and the four music checks passed again.
 - **Unjudged:** nobody has heard 022, and the MIDI file has not been opened in Logic.
 - **Next, if wanted:** Spitfire through Logic from the MIDI file, then a live network link to the Mac, then the public domain Knight upright from VCSL so the piece can play without the Mac.
 
