@@ -440,7 +440,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		Draw->Vertex.BiomePeriod = PC.BiomePeriod;
 		Draw->Vertex.Fraction = float(Remainder);
 		Draw->Vertex.GrainSize = PC.GrainSize;
-		Draw->Vertex.Time = float(Clock);
+		Draw->Vertex.Time = float(Pass >= 9 ? (Clock + Remainder / 30.0) : Clock);
 		Draw->Vertex.Grade = Grade;
 		Draw->Vertex.Camera = Camera;
 		if (Pass) Draw->Vertex.Camera.Z = Delta;
@@ -479,6 +479,11 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	{
 		RDG_EVENT_SCOPE_STAT(Graph, OMPigmentShade, "Pigment.Shade");
 		auto* Shade = MakeParams();
+		if (Pass >= 9)
+		{
+			Shade->Time = float(Clock + Remainder / 30.0);
+			if (Pass >= 6) GeologyScore(*Shade);
+		}
 		Shade->DensityIn = Density;
 		Shade->GBufferA = GBufferA;
 		Shade->GBufferB = GBufferB;

@@ -638,7 +638,13 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
             float3 uvNew;
             float packedBS;
             spawnParticle(MixBits(key ^ gen), Time, uvNew, packedBS);
+#if EARTH_ENABLED == 3
+            // Always start recycled/out-of-bounds particles at age 0 so they never pop in at full size.
+            float newAge = (pa.w >= 1.0 && !outOfBounds) ? min(frac(pa.w), 0.01) : 0.0;
+            pa = float4(uvNew, newAge);
+#else
             pa = float4(uvNew, frac(pa.w));
+#endif
             va = float4(velocity(uvNew), packedBS);
         }
         else
@@ -681,8 +687,14 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
 #endif
             }
 #endif
+#if EARTH_ENABLED == 3
+            // Advance by the same velocity used for display-frame extrapolation so 30 Hz ticks are C0 continuous.
+            pa.xyz = saturate(pa.xyz + dt * va.xyz);
+            va.xyz = lerp(va.xyz, v1, 0.45);
+#else
             pa.xyz = saturate(pa.xyz + dt * v1);
             va.xyz = lerp(va.xyz, v1, 0.45);
+#endif
         }
     }
     ParticlesUAV[pid * 2u] = pa;
@@ -817,16 +829,18 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
             }
         }
         coverage = smoothstep(2.6, 6.8, weight);
-        // Protect bright lit ridges from over-averaging; only fill enclosed 1-px pinholes in solid velvet sheets.
+        // Protect bright lit ridges from over-averaging; only fill fully-enclosed 1-px pinholes
+        // with a smooth continuous ramp so forming/dissolving sheets never flash black <-> bright.
         float ridgeProtect = 1.0 - 0.65 * smoothstep(0.32, 0.72, anchorLum);
         if (rawZ > 0.0001 && weight > 1.0)
         {
             float blend = coverage * 0.48 * ridgeProtect * FocusParams.y;
             gA.rgb = lerp(gA.rgb, filmRgb / weight, blend);
         }
-        else if (rawZ <= 0.0001 && weight > 5.4 && cardinalHits >= 3 && FocusParams.y > 0.25)
+        else if (rawZ <= 0.0001 && weight > 6.2 && cardinalHits == 4 && FocusParams.y > 0.25)
         {
-            gA.rgb = filmRgb / weight;
+            float fillAlpha = smoothstep(6.2, 7.6, weight);
+            gA.rgb = (filmRgb / weight) * fillAlpha;
             rawZ = filmZ / weight;
         }
     }
@@ -1083,6 +1097,9 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
             color *= lerp(0.62, 0.88, dustGlint);
         }
     }
+    // Smoothly extinguish additive specular/rim/bounce on spawning or dying grains as albedo fades to zero.
+    float grainFadeGate = smoothstep(0.0004, 0.0045, max(gA.r, max(gA.g, gA.b)));
+    color *= grainFadeGate;
 #endif
 #endif
     color *= depthFade * Grade.z;
@@ -1292,9 +1309,9 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
 
         // Reduce history on fast motion, silhouette edges bordering black, and dust.
         float velPxLen = length(velUV * float2(size));
-        float speedKeep = 1.0 - 0.60 * smoothstep(0.45, 2.8, velPxLen);
-        float edgeKeep = 1.0 - 0.65 * smoothstep(1.0, 5.0, float(blackNeighbors));
-        float baseHist = isDust ? 0.14 : 0.54;
+        float speedKeep = 1.0 - 0.55 * smoothstep(0.45, 2.8, velPxLen);
+        float edgeKeep = 1.0 - 0.35 * smoothstep(2.0, 6.0, float(blackNeighbors));
+        float baseHist = isDust ? 0.24 : 0.56;
 
         float3 rawHist = PrevLit.SampleLevel(LinearSampler, prevUV, 0).rgb;
         float3 hist = clamp(rawHist, clipLo, clipHi);
@@ -1350,6 +1367,24 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     float4 pa = ParticlesSRV[id * 2u];
     float4 va = ParticlesSRV[id * 2u + 1u];
 
+#if EARTH_ENABLED == 3
+    float3 uv = saturate(pa.xyz + Fraction * dt * va.xyz);
+    float3 wallDist = min(uv, 1.0 - uv);
+    float wallFade = smoothstep(0.008, 0.075, min(wallDist.x, min(wallDist.y, wallDist.z)));
+    // Interpolate age continuously across display frames so birth/death fade never steps at 30 Hz.
+    float ageRate = (va.w >= 6.0) ? (dt / 128.0) : (dt / 9.0);
+    float ageNow = saturate(pa.w + Fraction * ageRate);
+    float fade = smoothstep(0.0, 0.24, ageNow) * smoothstep(0.0, 0.26, 1.0 - ageNow) * wallFade;
+    FPigmentV2P o;
+    if (fade <= 0.015)
+    {
+        o.Position = float4(2.0, 2.0, 2.0, 1.0);
+        o.LocalUV = 0.0;
+        o.ColorZ = 0.0;
+        o.VelUV = 0.0;
+        return o;
+    }
+#else
     float fade = smoothstep(0.0, 0.14, pa.w) * smoothstep(0.0, 0.16, 1.0 - pa.w);
     FPigmentV2P o;
     if (fade <= 0.002)
@@ -1360,6 +1395,7 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
         o.VelUV = 0.0;
         return o;
     }
+#endif
 
     // Unpack persistent birth landscape index + pigment stratum.
 #if EARTH_ENABLED
@@ -1370,7 +1406,9 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     float stratum = frac(va.w);
     FBiomePhysics bp = getSingleBiome(pBiome);
 
+#if EARTH_ENABLED != 3
     float3 uv = saturate(pa.xyz + Fraction * dt * va.xyz);
+#endif
     float3 p = (uv - 0.5) * BoxScale;
     float3 velWorld = va.xyz * BoxScale;
 
@@ -1388,20 +1426,29 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     float rTone  = Rand(id * 31u + 977u);
 
     // Fine tactile micro-sand sizing modulated by each landscape's grain character.
+#if EARTH_ENABLED == 3
+    bool dust = id >= PrimaryCount;
+    float fullRadius = lerp(1.18, 1.88, rGrain * rGrain) * scale * GrainSize * bp.grainScale;
+    fullRadius *= clamp(4.2 / viewZ, 0.76, 1.32);
+    fullRadius *= dust ? FocusVertex.y : 0.94;
+    // Never shrink below 0.76 px radius (> sqrt(0.5) px) so opaque rasterization never strobes between pixel centers.
+    float targetRadius = fullRadius * lerp(0.55, 1.0, fade);
+    float minSafeRadius = dust ? 0.76 : 0.80;
+    float baseRadius = max(minSafeRadius, targetRadius);
+    float areaKeep = saturate((targetRadius * targetRadius) / max(baseRadius * baseRadius, 1e-4));
+    // speedPx already scales with focal (and output resolution); avoid double-scaling by scale.
+    float stretch = min(baseRadius * 1.18, speedPx * 0.0055 * FocusVertex.x);
+    if (dust) stretch *= 0.45;
+#else
     float baseRadius = lerp(1.18, 1.88, rGrain * rGrain) * scale * GrainSize * bp.grainScale * fade;
     baseRadius *= clamp(4.2 / viewZ, 0.76, 1.32);
     #if EARTH_ENABLED == 2
     bool dust = id >= PrimaryCount;
     baseRadius *= dust ? 0.42 : 0.94;
     float stretch = min(baseRadius * 1.18, speedPx * 0.0055 * scale);
-#elif EARTH_ENABLED == 3
-    bool dust = id >= PrimaryCount;
-    baseRadius *= dust ? FocusVertex.y : 0.94;
-    // speedPx already scales with focal (and output resolution); avoid double-scaling by scale.
-    float stretch = min(baseRadius * 1.18, speedPx * 0.0055 * FocusVertex.x);
-    if (dust) stretch *= 0.45;
 #else
     float stretch = min(baseRadius * 1.18, speedPx * 0.0055 * scale);
+#endif
 #endif
 
     // Aurora curtains stretch softly along vertical magnetic lines.
@@ -1416,6 +1463,12 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     float2 px = centerPx + offsetPx;
 
     float ndcZ = saturate((viewZ - 2.0) / 5.0);
+#if EARTH_ENABLED == 3
+    // Only dim brightness near true birth/death (fade < 0.4) and push dimming grains cleanly behind
+    // live sheets in Z so they never punch dark opaque dots into bright foreground folds.
+    float birthDeathFade = smoothstep(0.0, 0.42, fade);
+    ndcZ = saturate(ndcZ + (1.0 - birthDeathFade) * 0.16);
+#endif
     o.Position = float4(2.0 * px / screenSize, ndcZ, 1.0);
     o.LocalUV = corner;
 
@@ -1426,6 +1479,9 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     o.ColorZ = float4(albedo, uv.z + 0.01);
 #elif EARTH_ENABLED == 3
     if (dust) albedo = lerp(albedo, bp.crestColor, 0.24) * (0.21+0.23*rTone);
+    // Smoothly attenuate brightness with birth/death fade and area conservation so grains glide out of and into black.
+    float energyFade = birthDeathFade * birthDeathFade * lerp(areaKeep, 1.0, 0.40);
+    albedo *= energyFade;
     o.ColorZ = float4(albedo, uv.z + (dust ? 2.01 : 0.01));
 #else
     o.ColorZ = float4(albedo, uv.z + 0.01);
