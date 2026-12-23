@@ -1,3 +1,16 @@
+# 020: The music finishes its sentence
+
+**Start here:** `.\LivingCurrent.cmd 020`, or `020-120`. The picture is exactly 019's. To hear the music alone, `.\LivingCurrent.cmd score020 600` writes `Saved\Score020.wav`, and `score 600` still writes 019's.
+
+You heard 019 stop on a high note as the picture darkened, then carry on as something else. It did: the notes stopped wherever they were, one glass note hung alone, and new chords began. In 020:
+
+- **It settles.** About 18 seconds before the dark, the tune starts stepping down, slowing slightly, and comes to rest on the home chord.
+- **It breathes.** One low string note holds through the quiet. It belongs to the resting chord and to the first chord of the return, even when the landscape changes the key.
+- **It asks.** Near the end of the quiet, a soft piano plays the first few notes of the returning phrase, an octave lower if it would sit high, and stops before finishing.
+- **It answers.** The shape returns, and the same notes come back and complete the phrase.
+
+Other changes of section also wait for the chord to end, so phrases are no longer cut across.
+
 # 018 and 019: The water's own memory, and its music
 
 **Start here:** `.\LivingCurrent.cmd 019` (4K60, with sound) or `.\LivingCurrent.cmd 018` for the same picture in silence. Add `-120` for 120 fps. `remember1080` opens 019 in a window. Turn the volume down a little at first.

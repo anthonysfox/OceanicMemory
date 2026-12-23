@@ -16,6 +16,8 @@ struct FScoreInput
 	float Stillness = 0, Bloom = 0, Warmth = 0;
 	float Night = 0;          // 0 day, 1 deep night
 	float Volume = 1;
+	bool bCadence = false;    // 020: the music settles before each quiet and is answered after it
+	int32 Returning = 0;      // 020: the landscape at the next return
 };
 
 // Writes one piece of music as it plays it: felt piano, strings, a low voice, glass and air in one room.

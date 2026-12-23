@@ -2,6 +2,10 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
+## Prototype 020
+
+`om.Focus 18` (Pass 25) draws the same picture as 019 and sets `FScoreInput::bCadence`. All of its music sits behind that flag, so 019 writes the same samples as before. In `FNocturne::Compose`, section 5 is the close: four bars, one chord each, started when the coming quiet is four bars away. `CommonTone` picks the held note from the resting chords of the present key and of the key at the next return, which `Score` looks up ahead of time as `Returning`. `Tests/check.py music020` renders three seeds and checks every quiet.
+
 ## Prototypes 018 and 019
 
 `018` and `019` launch at native 4K60, `-120` raises the cap, and `remember`, `remember120` and `remember1080` are 019. In the console they are `om.Focus 16` and `17` (Pass 23 and 24). Both draw the same picture.

@@ -100,12 +100,12 @@ def returning():
     return bool(good), f"light {light[0]:.1f}, quiet {light[2]:.1f}, return {light[3]:.1f}; recall changes {share:.0%}; likeness after one return {altered}"
 
 
-def score(tag, seed, seconds):
-    """Write the music of 019 without playing it."""
+def score(tag, seed, seconds, focus=17):
+    """Write the music of 019 or 020 without playing it."""
     out = ROOT / f"Saved/{tag}.wav"
     subprocess.run([str(EDITOR), str(ROOT / "OceanicMemory.uproject"), "-game", "-windowed", "-ResX=640", "-ResY=360", "-NoSplash", "-NoSound",
         "-NoLiveCoding", "-RenderOffscreen", "-unattended", "-NoCrashDialog", "-NoAnalytics", f"-ScoreWav={out}", f"-ScoreSeconds={seconds}",
-        f"-AbsLog={LOGS / (tag + '.log')}", f"-ExecCmds={BASE},om.Focus 17,om.Hour 12,om.Seed {seed}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=200)
+        f"-AbsLog={LOGS / (tag + '.log')}", f"-ExecCmds={BASE},om.Focus {focus},om.Hour 12,om.Seed {seed}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=200)
     with wave.open(str(out)) as w:
         sound = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, 2) / 32768
     with open(out.with_suffix(".csv")) as f:
@@ -126,6 +126,34 @@ def music():
     shared = len(set(first) & set(back)) / max(1, len(set(first)))
     good = np.array_equal(a, b) and not np.array_equal(a, c) and .05 < peak < .9 and jump < .15 and drop > 12 and shared >= .5 and first != back
     return bool(good), f"peak {20 * np.log10(peak):.1f} dB, largest step {jump:.3f}, quiet {drop:.0f} dB below the return, phrase {first} returns as {back}"
+
+
+def music020():
+    """Before every quiet the music comes to rest, one note is held through it, and the return completes the question."""
+    with ThreadPoolExecutor(3) as pool:
+        runs = list(pool.map(lambda x: score(x[0], x[1], 760, 18), (("TScore020A", 71), ("TScore020B", 5), ("TScore020C", 137))))
+    faults, seen, drops, floors = [], 0, [], []
+    for (sound, notes), seed in zip(runs, (71, 5, 137)):
+        notes.sort()
+        begins = [t for t, v, n, why in notes if why == "thread begins"]
+        ends = [t for t, v, n, why in notes if why == "thread ends"]
+        for t0, t1 in zip(begins, ends):
+            seen += 1
+            where = f"seed {seed} at {t0:.0f} s: "
+            fall = [n for t, v, n, why in notes if why == "settling" and t0 - 32 < t < t0 + 1]
+            ask = [n for t, v, n, why in notes if why == "question" and t0 < t < t1]
+            answer = [(t, n) for t, v, n, why in notes if why == "returning" and v == "piano" and t0 < t < t1]
+            if len(fall) != 7 or fall[0] <= fall[-1]: faults.append(where + f"close {fall}")
+            shift = {n - a for (_, n), a in zip(answer, ask)}
+            if not 3 <= len(ask) <= 5 or max(ask) > 77 or len(answer) <= len(ask) or shift not in ({0}, {12}): faults.append(where + f"question {ask}, answer {answer}")
+            if not answer: continue
+            # The return's bass comes half a beat before its melody.
+            if any(t0 + 5 < t < answer[0][0] - .8 and why != "question" for t, v, n, why in notes): faults.append(where + "a stray note in the quiet")
+            level = lambda a, b: 20 * np.log10(sound[int(a * 48000):int(b * 48000)].std() + 1e-9)
+            quiet = [level(t, t + 1) for t in np.arange(t0 + 6, answer[0][0] - 1)]
+            floors.append(min(quiet)); drops.append(level(t1, t1 + 20) - np.median(quiet))
+    good = not faults and seen >= 10 and min(floors) > -62 and min(drops) > 7 and max(np.abs(s).max() for s, _ in runs) < .9
+    return bool(good), f"{seen} quiets, {len(faults)} faults, held note never under {min(floors):.0f} dB, {min(drops):.0f}-{max(drops):.0f} dB below the return" + "".join("; " + f for f in faults[:4])
 
 
 def bookmark():
@@ -166,7 +194,7 @@ def exposure():
         f"{len(shots)} frames, mean {min(mean):.1f}-{max(mean):.1f}, most white {white:.2%}, least black {black:.1%}"
 
 
-CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, steady, steady018)}
+CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, music020, steady, steady018)}
 
 
 def run(name):

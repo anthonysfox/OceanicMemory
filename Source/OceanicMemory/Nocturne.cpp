@@ -27,8 +27,9 @@ const FTonality Keys[6] = {
 	{ 0, false, { 0, 2, 4, 5, 7, 9, 11 }, .52f, .35f, .40f, 1.0f },  // Woods: C major
 	{ 10, false,{ 0, 2, 4, 5, 7, 9, 11 }, .55f, .95f, .35f, .65f },  // Aurora: B flat major
 };
-const int32 Major[6][4] = { { 0, 5, 3, 4 }, { 0, 2, 3, 0 }, { 3, 0, 1, 5 }, { 0, 4, 5, 3 }, { 5, 3, 0, 4 }, { 3, 4, 2, 5 } };
-const int32 Minor[6][4] = { { 0, 5, 2, 6 }, { 0, 3, 5, 0 }, { 5, 6, 0, 0 }, { 0, 2, 3, 5 }, { 3, 0, 5, 6 }, { 0, 6, 5, 3 } };
+// Rows 6 and 7 come to rest. Row 8 waits.
+const int32 Major[9][4] = { { 0, 5, 3, 4 }, { 0, 2, 3, 0 }, { 3, 0, 1, 5 }, { 0, 4, 5, 3 }, { 5, 3, 0, 4 }, { 3, 4, 2, 5 }, { 3, 1, 4, 0 }, { 5, 3, 4, 0 }, { 0, 0, 0, 0 } };
+const int32 Minor[9][4] = { { 0, 5, 2, 6 }, { 0, 3, 5, 0 }, { 5, 6, 0, 0 }, { 0, 2, 3, 5 }, { 3, 0, 5, 6 }, { 0, 6, 5, 3 }, { 3, 3, 4, 0 }, { 0, 3, 4, 0 }, { 0, 0, 0, 0 } };
 
 struct FTone { float Start, Length; int32 Step; };   // beats, beats, scale steps from the chord root
 using FPhrase = TArray<FTone>;
@@ -153,6 +154,9 @@ struct FNocturne::FImpl
 	FBowed Strings[8];
 	FBowed Low;
 	FBowed Voice;
+	FBowed Thread;                // 020: the one note held through the quiet
+	bool bAsked = false;
+	double Broad = 1;             // 020: bars lengthen as the music settles
 	double VoiceOff = 0;
 	float StringsLevel = 0, StringsGoal = 0, Cutoff = 900, CutoffGoal = 900;
 	float SubPhase = 0, SubLevel = 0, SubGoal = 0, SubFreq = 43, SubFreqGoal = 43;
@@ -278,7 +282,7 @@ struct FNocturne::FImpl
 	}
 
 	// Lay a phrase over the chords beneath it. Long notes and downbeats take chord tones; the rest stay in the key.
-	void Sing(const FPhrase& P, double At, float Stretch, float Velocity, int32 VoiceKind, int32 Shift, const TCHAR* Why, FRandomStream& R, int32 First = 0, int32 Count = 99)
+	void Sing(const FPhrase& P, double At, float Stretch, float Velocity, int32 VoiceKind, int32 Shift, const TCHAR* Why, FRandomStream& R, int32 First = 0, int32 Count = 99, float Slower = 1.f)
 	{
 		int32 Was = -1;
 		const int32 Base = Pitch(ChordAt(PhraseBar));
@@ -306,9 +310,25 @@ struct FNocturne::FImpl
 			// The middle of a phrase is fullest. The last note is set down gently.
 			const float Arc = .80f + .28f * FMath::Sin(PI * (I + .6f) / (P.Num() + .4f)) - (I == P.Num() - 1 ? .10f : 0.f);
 			const double Late = I == P.Num() - 1 ? .05 : 0.0;
-			Play(At + Beats * Beat + Late + .016 * (R.FRand() - .5), VoiceKind, float(Note), Velocity * Arc * (.94f + .12f * R.FRand()),
-				float(T.Length * Stretch * Beat * 1.15 + .9), FMath::Clamp((Note - 66) * .022f, -.5f, .5f), Why);
+			Play(At + Beats * Beat * Slower + Late + .016 * (R.FRand() - .5), VoiceKind, float(Note), Velocity * Arc * (.94f + .12f * R.FRand()),
+				float(T.Length * Stretch * Slower * Beat * 1.15 + .9), FMath::Clamp((Note - 66) * .022f, -.5f, .5f), Why);
 		}
+	}
+
+	// 020: a low note that belongs to the resting chord of this key and of the key the return will be in.
+	int32 CommonTone(int32 NextKey)
+	{
+		TArray<int32> Here, There;
+		Tones(0, Here);
+		const int32 Was = KeyNow; KeyNow = NextKey; Tones(0, There); KeyNow = Was;
+		for (int32 N : Here) if (There.Contains(N)) return N < 9 ? 48 + N : 36 + N;
+		return 48 + Here[0] % 12;
+	}
+	void HoldThread(double At, int32 Note)
+	{
+		if (Note > 0) { Thread.Note = Note; Thread.Goal = Hz(float(Note)); if (Thread.Level < .01f) Thread.Freq = Thread.Goal; }
+		Thread.Target = Note > 0 ? 1.f : 0.f;
+		if (Log) Log->Add(FString::Printf(TEXT("%.3f,strings,%d,%.3f,0,%s"), At, Thread.Note, Thread.Target, Note > 0 ? TEXT("thread begins") : TEXT("thread ends")));
 	}
 
 	void Compose(const FScoreInput& In)
@@ -317,23 +337,40 @@ struct FNocturne::FImpl
 		const double T = In.Time + .5 * BarBeats * Beat * In.Speed;
 		const FRemembrance S(T, In.Period, In.Seed, In.Act);
 		const double X = S.X;
-		const int32 Now = X < -17 ? 0 : X < -7.5 ? 1 : X < 1.5 ? 2 : X < 9 ? 3 : 4;
+		int32 Now = X < -17 ? 0 : X < -7.5 ? 1 : X < 1.5 ? 2 : X < 9 ? 3 : 4;
+		const double BarTime = FMath::Max(.01, BarBeats * Beat * In.Speed);
+		if (In.bCadence)
+		{
+			// Hear the quiet coming and close before it. Every other change waits for the chord to end.
+			const double ToDark = (-17 - X) / BarTime;
+			if (Section == 5 && SectionBar < 4 && X < -11) Now = 5;
+			else if (Section >= 0 && Section != 1 && PhraseBar % 2) Now = Section;
+			else if (Now == 0 && ToDark <= 4 && ToDark > 1) Now = 5;
+		}
 		auto R = Draws(In.Seed, 70000u + uint32(Bar));
 		const double At = NextBar;
 
 		const bool bTurn = Now != Section;
 		if (bTurn) { Section = Now; SectionBar = 0; }
 		// A new phrase every four chords, and at the moment a shape returns.
-		if (Progression < 0 || PhraseBar >= 8 || (bTurn && (Now == 2 || Now == 3)))
+		if (Progression < 0 || PhraseBar >= 8 || (bTurn && (Now == 2 || Now == 3 || (In.bCadence && (Now == 1 || Now == 5)))))
 		{
 			PhraseBar = 0;
 			++PhraseCount;
+			const int32 KeyWas = KeyNow;
 			KeyNow = FMath::Clamp(In.Landscape, 0, 5);
 			auto Q = Draws(In.Seed, 80000u + uint32(PhraseCount));
 			const int32 Was = Progression;
 			// A return begins at home. The change into the second shape opens outward.
 			Progression = Now == 2 ? Q.RandRange(0, 1) : Now == 3 ? 4 : Q.RandRange(0, 5);
 			if (Progression == Was) Progression = (Progression + 1) % (Now == 2 ? 2 : 6);
+			if (In.bCadence)
+			{
+				// The close stays in the key it interrupts. The question and its answer share the next one.
+				if (Now == 5) { KeyNow = KeyWas; Progression = 6 + Q.RandRange(0, 1); }
+				if (Now == 1) Progression = 8;
+				if (Now == 1 || (Now == 2 && bTurn)) KeyNow = FMath::Clamp(In.Returning, 0, 5);
+			}
 		}
 		const int32 Chord = ChordAt(PhraseBar);
 		const bool bNewChord = PhraseBar % 2 == 0;
@@ -354,6 +391,7 @@ struct FNocturne::FImpl
 		case 1: StringsGoal = 0.f; break;
 		case 2: StringsGoal = .10f + .45f * Ramp(-5, 1.5, X); break;
 		case 3: StringsGoal = .85f; break;
+		case 5: StringsGoal = .46f - .09f * SectionBar; break;
 		default: StringsGoal = .62f - .32f * Ramp(10, 20, X); break;
 		}
 		CutoffGoal = FMath::Lerp(520.f, 1750.f, Bright) * (.72f + .45f * StringsGoal);
@@ -378,12 +416,12 @@ struct FNocturne::FImpl
 		// Left hand: a low note, then open tones above it, never quite the same figure twice.
 		int32 Bass = Pitch(Chord) % 12 + 36; if (Bass > 43) Bass -= 12; if (Bass < 33) Bass += 12;
 		const float Fifth = float(Bass + Pitch(Chord + 4) - Pitch(Chord));
-		const float Hold = float(BarBeats * Beat * (bNewChord ? 2.0 : 1.0) + .35);
+		const float Hold = float(BarBeats * Beat * (bNewChord && (Now != 5 || SectionBar == 3) ? 2.0 : 1.0) + .35);
 		const float Soft = (Now == 0 ? .26f : Now == 2 ? .22f : Now == 3 ? .33f : .24f) * (1.f - .10f * In.Night);
 		if (Now != 1)
 		{
 			if (bNewChord) Play(At, 0, float(Bass), Soft * 1.05f, Hold, -.35f, TEXT("bass"));
-			const float Fill = Now == 2 ? .30f * Ramp(-5, 1, X) : (Now == 3 ? .85f : Now == 4 ? .5f - .35f * Ramp(12, 20, X) : .30f + .50f * Breath) * K.Motion * Calm;
+			const float Fill = Now == 2 ? .30f * Ramp(-5, 1, X) : (Now == 3 ? .85f : Now == 4 ? .5f - .35f * Ramp(12, 20, X) : Now == 5 ? .55f - .16f * SectionBar : .30f + .50f * Breath) * K.Motion * Calm;
 			const float Open[4] = { Fifth, float(Bass + 12 + Pitch(Chord + 2) - Pitch(Chord)), float(Bass + 12 + Pitch(Chord + 4) - Pitch(Chord)), float(Bass + 24) };
 			const bool bWave = (S.Event == 2 || S.Event == 3) && Event > .25f;
 			if (bWave)
@@ -432,6 +470,41 @@ struct FNocturne::FImpl
 			else if (Turn == 3 && R.FRand() < .6f) Sing(P, At + Beat, 1, .24f, 0, 12, TEXT("echo"), R, P.Num() - 3, 3);
 			LastHeard = Choosing;
 		}
+		else if (Now == 5 && bNewChord)
+		{
+			// Coming to rest: down by step, a little slower each time, onto the home chord.
+			static const int32 Falls[2][7] = { { 7, 6, 5, 4, 4, 3, 2 }, { 5, 4, 3, 2, 1, -1, 0 } };
+			auto C = Draws(In.Seed, 90000u + uint32(S.Cycle));
+			const int32* Fall = Falls[C.RandRange(0, 1)];
+			const double Second = C.FRand() < .5f ? 2 : 3;
+			int32 Up = 0; while (Pitch(0) + Up < 60) Up += 12; while (Pitch(0) + Up > 69) Up -= 12;
+			for (int32 I = 2 * SectionBar; I < FMath::Min(2 * SectionBar + 2, 7); ++I)
+			{
+				const double Into = I == 6 ? .12 : I % 2 ? (I == 5 ? 2 : Second) : 0;
+				const float Note = float(Pitch(Fall[I]) + Up);
+				Play(At + Into * Beat * (1 + .04 * SectionBar) + .012 * R.FRand(), 0, Note, .37f - .024f * I, I == 6 ? 9.f : float(2 * Beat + 1.2), .1f, TEXT("settling"));
+			}
+			if (SectionBar == 3) { HoldThread(At, CommonTone(FMath::Clamp(In.Returning, 0, 5))); bAsked = false; }
+		}
+		else if (Now == 1 && In.bCadence)
+		{
+			// One held breath. Near its end, the opening of the returning phrase, asked quietly.
+			if (Thread.Target <= 0) { HoldThread(At, CommonTone(KeyNow)); bAsked = false; }
+			if (!bAsked && (-7.5 - X) / BarTime <= 3.1)
+			{
+				bAsked = true;
+				PhraseBar = 0;
+				const FPhrase P = Remembered(S.From, Times(S.From) + 1, In.Seed);
+				// Stop on a note that wants to go on, never on home.
+				int32 Count = FMath::Min(4, P.Num() - 1);
+				if ((P[Count - 1].Step + 70) % 7 == 0) Count = P.Num() > 5 ? 5 : 3;
+				// Ask from below when the phrase would hang high. The answer comes in its own place.
+				int32 Top = -99;
+				for (int32 I = 0; I < Count; ++I) Top = FMath::Max(Top, Pitch(P[I].Step) - Pitch(0));
+				int32 Home = Pitch(0); while (Home < 60) Home += 12; while (Home > 69) Home -= 12;
+				Sing(P, At, 1.5f, .20f, 0, Home + Top > 74 ? -12 : 0, TEXT("question"), R, 0, Count, 1.2f);
+			}
+		}
 		else if (Now == 1)
 		{
 			// Nearly nothing. One low note as the light goes, then sparks of the phrase to come.
@@ -447,6 +520,7 @@ struct FNocturne::FImpl
 		{
 			// The phrase comes back changed: slower, alone, and only then with others beneath it.
 			const FPhrase P = Remembered(S.From, Times(S.From) + 1, In.Seed);
+			if (In.bCadence && SectionBar == 4) HoldThread(At, 0);
 			if (SectionBar == 0) Sing(P, At + .5 * Beat, 1.5f, .43f, 0, 0, TEXT("returning"), R);
 			else if (SectionBar == 4)
 			{
@@ -484,7 +558,10 @@ struct FNocturne::FImpl
 		else if (Now == 0 && bNewChord && Choosing < 0 && R.FRand() < .55f * Calm)
 			Play(At + 2 * Beat, 0, float(Voicing[3] + 12), .20f, 5.f, .3f, TEXT("alone"));
 
-		++Bar; ++PhraseBar; ++SectionBar;
+		if (In.bCadence && Now != 1 && Now != 2 && Now != 5 && Thread.Target > 0) HoldThread(At, 0);
+		Broad = Now == 5 ? 1 + .04 * SectionBar : 1;
+		// The close moves one chord to a bar, twice the usual pace.
+		++Bar; PhraseBar += Now == 5 ? 2 : 1; ++SectionBar;
 	}
 
 	// ---- The instruments and the room ----
@@ -526,7 +603,7 @@ struct FNocturne::FImpl
 		{
 			Compose(In);
 			// Phrases breathe out a little at their ends.
-			NextBar += BarBeats * Beat * (PhraseBar == 8 ? 1.05 : 1.0) * (1.0 + .04 * In.Night);
+			NextBar += BarBeats * Beat * (PhraseBar == 8 ? 1.05 : 1.0) * Broad * (1.0 + .04 * In.Night);
 		}
 		for (int32 I = Queue.Num() - 1; I >= 0; --I)
 		{
@@ -588,6 +665,7 @@ struct FNocturne::FImpl
 		}
 		float VL[Max] = {}, VR[Max] = {};
 		Voice.Pan = -.15f;
+		Bow(Thread, VL, VR, N, .022f, 420.f, float(Dt / 2.2), .0014f);
 		Bow(Voice, VL, VR, N, .055f, 640.f + 260.f * Voice.Level, float(Dt / .28), .0032f);
 
 		const float SubWas = SubLevel, AirWas = AirLevel;
