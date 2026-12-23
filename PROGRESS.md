@@ -1,3 +1,33 @@
+# Prototype 006 — Oceanic Memory in Focus
+
+On `prototype-006-in-focus` (branched from `prototype-005-living-geology` at `98ede43`), run `.\LivingCurrent.cmd focus` for native fullscreen 4K60 or `.\LivingCurrent.cmd focus120` for native fullscreen 4K120. Native 005 reference playback uses `.\LivingCurrent.cmd geologynative` / `geologynative120`, while the original 004 and 005 presets remain intact. [Compare 005D Native and 006A–D](Compare.html) (with the native 1:1 crop toggle and resolution readout) or see [controls and profiling](TECHNICAL.md).
+
+## Visual review
+
+Built UE 5.9 Win64 Development Editor with Unreal closed and no Live Coding. Verified DPI-enabled fullscreen startup (`-ini:Engine:[/Script/Engine.UserInterfaceSettings]:bAllowHighDPIInGameMode=True` without `-unattended`): startup and resize logs confirmed `canvas=3840x2160`, `artworkRT=3840x2160`, `viewport=3840x2160`, `backbuffer=3840x2160` (`dpiScale=1.750`) with zero 4K fallback warnings. All six `GeoDRef_3840x2160_*.png` and `FocusA_3840x2160_*.png` PNGs verified at 3840 × 2160; frames 90, 360, 361, 450, and 900 matched byte for byte (frame 1800 showed a localized fold-order variance between runs).
+
+- **006B (isolated native 4K sweeps at 12 s):** Comparing `om.DoF` (`1.25 / 0 / 0.35`), `om.FocusResolve` (`0 / 0.15 / 0.67`), `om.FocusFilm` (`0 / 0.50 / 1.0`), `om.FocusDustSize` (`0.24 / 0.30 / 0.42`), and fixed single-`scale` velocity stretch eliminated the 4-pointed star/cross marks on isolated dust, removed foreground DoF haloing, tightened surface film reconstruction (spacing 2 px at 4K / 1 px at 1080p, bilateral color + depth + enclosed pinhole protection), and matched proportional brush length between 1080p (2× zoom) and native 4K (1:1). Settled defaults: `om.DoF 0.35`, `om.FocusResolve 0.15`, `om.FocusFilm 0.55`, `om.FocusDustSize 0.28`, `om.FocusStretch 1.0`.
+- **006C (live display-cadence consecutive 4K captures at 60 and 120 fps):** Adaptive temporal history using a persisted `PF_R16F` previous-depth buffer and variance-clipped 3×3 neighborhood reduced sheet flicker (`meanDiffSheet` 2.900 at 60 fps and 2.644 at 120 fps vs 3.527 history-off and 4.343 fixed-52%) while restoring pure-black gaps (`39.54%` pure black at 60 fps / `39.58%` at 120 fps vs `31.95%` with `2.54%` dim ghost halos under fixed-52%).
+- **006D (exact-state C vs D comparison and full matrix):** Replacing the broad 005B sine pool with a curvature/density/grazing-driven focal ridge on a ~18 s seeded viewing-time cycle (~6.4 sim s at speed 0.35), chroma-preserving soft highlight roll-off, distant-layer recession, and quieter dust tamed broad white washout and made the leading pearl seam legible at 12 s and 60 s. Inspected seed 71 at 1080p across 3, 12, 12.033, 15, 30, 60, 120, 210, 300, 390, 480, and 560 s (rich cobalt/cyan, glacial slate, ochre with turquoise relic, volcanic amber without flat white, woodland moss with amber relic, lavender aurora, and gold entering cycle 2), 1:1 4K crops (crest, gap, spray, distant fold, 60 s overhang), and seed 137 at native 4K (12 s and 60 s).
+- **Regression checks:** `EarthCheck` (004) matched all 6/6 original `Earth` PNGs byte for byte. `GeoCheck` (005D) matched 4/6 byte for byte (`0090, 0450, 0900, 1800`), with 1 single-LSB pixel on `0360` and 2 single-LSB pixels on `0361` (`maxChannelDiff=1`, `meanAbs=0.000000`). All 61 new `Compare.html` PNG targets resolved on disk.
+
+## Native fullscreen 4K performance
+
+RTX 3080 12 GB, DX12 SM6, verified native fullscreen 3840 × 2160 (`bAllowHighDPIInGameMode=True`, VSync off, AA off, 1.4M primary grains + 175k dust, identical quality at 60 and 120 fps). Excluded 120 startup frames and the incomplete last frame. CSV filenames begin with `Profile(20261223_`. Times in milliseconds.
+
+| CSV suffix | Series & Test | Cap | Mean fps | Mean frame | p95 frame | p99 frame | Worst frame | >20 ms | Mean GPU | p95 GPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 020726 | 005D Native · Ocean | 60 | 60.00 | 16.666 | 16.897 | 17.109 | 17.864 | 0 | 5.520 | 7.093 |
+| 020753 | 005D Native · Ocean | 120 | 119.98 | 8.334 | 8.623 | 8.974 | 9.202 | 0 | 4.791 | 4.904 |
+| 020813 | 006D Focus · Ocean | 60 | 60.00 | 16.667 | 16.884 | 16.992 | 17.297 | 0 | 5.467 | 7.057 |
+| 020840 | 006D Focus · Ocean | 120 | 119.99 | 8.334 | 8.624 | 8.935 | 9.499 | 0 | 4.715 | 4.888 |
+| 020901 | 005D Native · 4200 stress | 60 | 60.00 | 16.667 | 16.866 | 17.028 | 29.521 | 1 | 6.007 | 6.903 |
+| 021024 | 006D Focus · 4200 stress | 60 | 60.00 | 16.667 | 16.879 | 17.053 | 30.311 | 1 | 6.020 | 6.973 |
+
+Both caps stay well under budget (`p95 GPU` 7.057 ms vs 16.67 ms at 4K60; 4.888 ms vs 8.33 ms at 4K120). Mean GPU pass timings for `006D` at 4K60 / 4K120: `OMPigmentRaster` 1.668 / 1.552 ms (down from 1.734 / 1.620 ms in 005D thanks to removing double-scaled stretch and smaller dust), `OMPigmentShade` 1.346 / 1.175 ms (down from 1.471 / 1.327 ms), and `OMPigmentResolve` 0.510 / 0.456 ms (up from 0.326 / 0.311 ms for depth-gated AA/DoF + adaptive temporal history).
+
+**Hitch investigation:** The single >20 ms frame in both 4,200-frame runs (`frame 3660` at 29.521 ms in 005D Native and `frame 3659` at 30.311 ms in 006D Focus, at ~61 s elapsed) coincides with `LogCsvProfiler: Display: CSVEvent "GC"` (`GameThreadTime` spiked 1.43 → 14.73 ms via `WorldTickMisc` +9.77 ms and `GarbageCollection` +3.47 ms, while `GPUTime` remained 5.34 ms). This periodic UE ~61 s Garbage Collection pause also explains the previously unclassified 005 stress hitch. Multi-hour unattended soak stability and physical display refresh behavior remain unverified.
+
 # Prototype 005 — Living Geology
 
 On `prototype-005-living-geology`, run `.\LivingCurrent.cmd geology` for 4K60 or `.\LivingCurrent.cmd geology120` for 4K120. [Compare the captures](Compare.html) or [select individual passes](TECHNICAL.md). The 004 branch remains at c88fe2a, and `earth` still launches it from this build.

@@ -6,68 +6,136 @@
 <style>
   :root {color-scheme:dark; --sea:#7fe1d5; --split:50%}
   body {margin:0; background:black; color:#dce9eb; font:15px system-ui; accent-color:var(--sea)}
-  main {width:min(100%, 1920px, max(720px, (100dvh - 154px)*16/9)); margin:auto}
-  header,footer {display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:16px}
+  main {width:min(100%, 1920px, max(720px, (100dvh - 180px)*16/9)); margin:auto}
+  header,footer,.cropbar {display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px}
+  .cropbar {padding-top:0; font-size:13px; color:#91adbb}
   strong {font-weight:500; letter-spacing:.05em}
   small {color:#91adbb; margin-right:auto}
-  button,select {font:inherit; color:inherit; border:1px solid #304046; background:#0a1216; padding:7px 10px; border-radius:5px}
-  button:hover,select:hover {border-color:var(--sea);cursor:pointer}
-  figure {position:relative; margin:0; aspect-ratio:16/9; touch-action:none; cursor:ew-resize}
-  img {position:absolute; width:100%; height:100%; user-select:none}
-  #after {clip-path:inset(0 0 0 var(--split))}
-  #line {position:absolute; inset:0 auto 0 var(--split); width:1px; background:#dbfffe99}
-  input {flex:1; min-width:64px; cursor:ew-resize}
-  #warn {text-align:center; color:var(--sea)}
+  button,select {font:inherit; color:inherit; border:1px solid #304046; background:#0a1216; padding:6px 10px; border-radius:5px}
+  button:hover,select:hover {border-color:var(--sea); cursor:pointer}
+  button.active {border-color:var(--sea); background:#11262c; color:var(--sea)}
+  figure {position:relative; margin:0; aspect-ratio:16/9; overflow:hidden; touch-action:none; cursor:ew-resize; background:#000}
+  .layer {position:absolute; inset:0; overflow:hidden}
+  .layer img {position:absolute; left:0; top:0; width:100%; height:100%; user-select:none; pointer-events:none}
+  figure.crop1to1 .layer img {width:auto; height:auto; max-width:none; max-height:none; image-rendering:pixelated}
+  #afterLayer {clip-path:inset(0 0 0 var(--split))}
+  #line {position:absolute; inset:0 auto 0 var(--split); width:1px; background:#dbfffe99; pointer-events:none}
+  input[type=range] {flex:1; min-width:64px; cursor:ew-resize}
+  .resbadge {font-family:ui-monospace,Consolas,monospace; font-size:12px; color:#a8c7d4; padding:3px 7px; border:1px solid #24363d; border-radius:4px; background:#071014}
+  #warn {text-align:center; color:var(--sea); padding:4px 16px}
+  .spacer {margin-left:auto}
 </style>
 <main>
   <header>
-    <strong>Oceanic Memory</strong><small>Seed 71 · 1920 × 1080</small>
+    <strong>Oceanic Memory</strong><small id="meta">Seed 71</small>
     <select id="time" aria-label="Simulation time">
-      <option value="0090">3 s</option><option value="0360">12 s</option>
-      <option value="0361">12.033 s</option><option value="0450" selected>15 s</option><option value="0900">30 s</option>
+      <option value="0090">3 s</option><option value="0360" selected>12 s</option>
+      <option value="0361">12.033 s</option><option value="0450">15 s</option><option value="0900">30 s</option>
       <option value="1800">60 s</option>
       <option value="3600">120 s</option><option value="5400">180 s</option><option value="6300">210 s</option><option value="9000">300 s</option>
       <option value="11700">390 s</option><option value="14400">480 s</option><option value="16800">560 s</option>
     </select>
     <select id="base" aria-label="Left image">
-      <option value="Current">Current</option><option value="Matter1">Living Matter</option>
-      <option value="Liquid">Liquid Memory</option><option value="Turbulence">Oceanic Turbulence</option><option value="Pigment">003 · Granular Pigment</option>
-      <option value="Baseline">003 · Recheck</option>
-      <option value="Earth1">004 · Cohesion</option><option value="Earth2">004 · Breathing</option><option value="Earth" selected>004 · The Breathing Earth</option>
-      <option value="GeoA">005A · Material</option><option value="GeoB">005B · Light</option>
-      <option value="GeoC">005C · Choreography</option><option value="GeoD">005D · Living Geology</option>
+      <option value="Current">Current (1080p)</option><option value="Matter1">Living Matter (1080p)</option>
+      <option value="Liquid">Liquid Memory (1080p)</option><option value="Turbulence">Oceanic Turbulence (1080p)</option>
+      <option value="Pigment">003 · Granular Pigment (1080p)</option>
+      <option value="Baseline">003 · Recheck (1080p)</option>
+      <option value="Earth1">004 · Cohesion (1080p)</option><option value="Earth2">004 · Breathing (1080p)</option>
+      <option value="Earth">004 · The Breathing Earth (1080p)</option>
+      <option value="GeoA">005A · Material (1080p)</option><option value="GeoB">005B · Light (1080p)</option>
+      <option value="GeoC">005C · Choreography (1080p)</option><option value="GeoD">005D · Living Geology (1080p)</option>
+      <option value="GeoDRef_3840x2160" selected>005D · Native 4K Reference (3840×2160)</option>
+      <option value="FocusA_3840x2160">006A · Verify Pixels (3840×2160)</option>
+      <option value="FocusB_3840x2160">006B · Fine Detail (3840×2160)</option>
+      <option value="FocusC_3840x2160">006C · Stable Movement (3840×2160)</option>
+      <option value="FocusD_3840x2160">006D · In Focus (3840×2160)</option>
+      <option value="FocusA_1920x1080">006A · Verify Pixels (1080p)</option>
+      <option value="FocusB_1920x1080">006B · Fine Detail (1080p)</option>
+      <option value="FocusC_1920x1080">006C · Stable Movement (1080p)</option>
+      <option value="FocusD_1920x1080">006D · In Focus (1080p)</option>
     </select>
     <select id="mode" aria-label="Right image">
-      <option value="Matter1">Living Matter</option><option value="Matter2">Indigo</option><option value="Matter3">Nacre</option>
-      <option value="Liquid">Liquid Memory</option>
-      <option value="Turbulence">Oceanic Turbulence</option><option value="Cinematic">Cinematic</option>
-      <option value="Pigment">003 · Granular Pigment</option>
-      <option value="Earth1">004 · Cohesion</option><option value="Earth2">004 · Breathing</option>
-      <option value="Earth">004 · The Breathing Earth</option>
-      <option value="GeoA">005A · Material</option><option value="GeoB">005B · Light</option>
-      <option value="GeoC">005C · Choreography</option><option value="GeoD" selected>005D · Living Geology</option>
+      <option value="Matter1">Living Matter (1080p)</option><option value="Matter2">Indigo (1080p)</option><option value="Matter3">Nacre (1080p)</option>
+      <option value="Liquid">Liquid Memory (1080p)</option>
+      <option value="Turbulence">Oceanic Turbulence (1080p)</option><option value="Cinematic">Cinematic (1080p)</option>
+      <option value="Pigment">003 · Granular Pigment (1080p)</option>
+      <option value="Earth1">004 · Cohesion (1080p)</option><option value="Earth2">004 · Breathing (1080p)</option>
+      <option value="Earth">004 · The Breathing Earth (1080p)</option>
+      <option value="GeoA">005A · Material (1080p)</option><option value="GeoB">005B · Light (1080p)</option>
+      <option value="GeoC">005C · Choreography (1080p)</option><option value="GeoD">005D · Living Geology (1080p)</option>
+      <option value="GeoDRef_3840x2160">005D · Native 4K Reference (3840×2160)</option>
+      <option value="FocusA_3840x2160">006A · Verify Pixels (3840×2160)</option>
+      <option value="FocusB_3840x2160">006B · Fine Detail (3840×2160)</option>
+      <option value="FocusC_3840x2160">006C · Stable Movement (3840×2160)</option>
+      <option value="FocusD_3840x2160" selected>006D · In Focus (3840×2160)</option>
+      <option value="FocusA_1920x1080">006A · Verify Pixels (1080p)</option>
+      <option value="FocusB_1920x1080">006B · Fine Detail (1080p)</option>
+      <option value="FocusC_1920x1080">006C · Stable Movement (1080p)</option>
+      <option value="FocusD_1920x1080">006D · In Focus (1080p)</option>
     </select>
+    <button id="cropToggle" type="button" title="Toggle native 1:1 pixel crop">1:1 Crop</button>
   </header>
+  <div class="cropbar">
+    <span class="resbadge" id="resLeft">Left: —</span>
+    <span class="resbadge" id="resRight">Right: —</span>
+    <span id="cropControls" hidden>
+      Region:
+      <button type="button" data-pan="0.16,0.28">Lit Crest</button>
+      <button type="button" data-pan="0.50,0.52">Dark Gap</button>
+      <button type="button" data-pan="0.69,0.78">Sparse Spray</button>
+      <button type="button" data-pan="0.76,0.24">Distant Fold</button>
+      <button type="button" data-pan="0.50,0.50">Center</button>
+      <span style="margin-left:6px">(Shift+drag to pan)</span>
+    </span>
+  </div>
   <figure id="stage">
-    <img id="before" draggable="false" alt="The Living Current">
-    <img id="after" draggable="false" alt="Volumetric reconstruction">
+    <div class="layer" id="beforeLayer"><img id="before" draggable="false" alt="Left capture"></div>
+    <div class="layer" id="afterLayer"><img id="after" draggable="false" alt="Right capture"></div>
     <div id="line"></div>
   </figure>
   <footer>
-    <button id="original">Current</button>
-    <input type="range" min="0" max="100" value="50" step=".1" id="wipe" aria-label="Percent of original visible">
-    <button id="volume">Living Matter</button>
+    <button id="original">Left</button>
+    <input type="range" min="0" max="100" value="50" step=".1" id="wipe" aria-label="Percent of left image visible">
+    <button id="volume">Right</button>
   </footer>
   <div id="warn" role="status"></div>
 </main>
 <script>
   const get = id => document.getElementById(id)
   const stage = get('stage'), mode = get('mode'), wipe = get('wipe')
+  const before = get('before'), after = get('after')
+  let crop1to1 = false, panX = 0.5, panY = 0.5, panning = false, panStart = null
+
+  function applyCrop() {
+    stage.classList.toggle('crop1to1', crop1to1)
+    get('cropToggle').classList.toggle('active', crop1to1)
+    get('cropControls').hidden = !crop1to1
+    for (const img of [before, after]) {
+      if (!crop1to1) {
+        img.style.transform = ''
+      } else {
+        const w = img.naturalWidth || 1920, h = img.naturalHeight || 1080
+        const rect = stage.getBoundingClientRect()
+        const ox = Math.max(0, w - rect.width) * panX
+        const oy = Math.max(0, h - rect.height) * panY
+        img.style.transform = `translate(${-Math.round(ox)}px, ${-Math.round(oy)}px)`
+      }
+    }
+  }
+
+  function updateRes() {
+    get('resLeft').textContent = before.naturalWidth ? `Left: ${before.naturalWidth} × ${before.naturalHeight}` : 'Left: —'
+    get('resRight').textContent = after.naturalWidth ? `Right: ${after.naturalWidth} × ${after.naturalHeight}` : 'Right: —'
+    const bothSame = before.naturalWidth && before.naturalWidth === after.naturalWidth && before.naturalHeight === after.naturalHeight
+    get('meta').textContent = bothSame ? `Seed 71 · ${before.naturalWidth} × ${before.naturalHeight}` : 'Seed 71 · Mixed Resolution'
+    applyCrop()
+  }
+
   function loadPair() {
     const path = 'Saved/Screenshots/WindowsEditor/'
     const supports = (series, frame) => {
       if (frame === '0450') return !['Current','Matter1','Matter2','Matter3'].includes(series)
-      if (+frame <= 1800 || ['Earth','GeoD'].includes(series)) return true
+      if (+frame <= 1800 || ['Earth','GeoD','FocusD_1920x1080'].includes(series)) return true
       return ['Liquid','Turbulence','Cinematic','Pigment'].includes(series) &&
         ['3600','5400','9000'].includes(frame)
     }
@@ -78,28 +146,63 @@
     const suffix = '_' + get('time').value + '.png'
     get('warn').textContent = ''
     const base = get('base')
-    get('before').src = path + base.value + suffix
-    get('original').textContent = get('before').alt = base.selectedOptions[0].text
-    get('after').src = path + mode.value + suffix
-    get('volume').textContent = get('after').alt = mode.selectedOptions[0].text
+    before.src = path + base.value + suffix
+    get('original').textContent = before.alt = base.selectedOptions[0].text
+    after.src = path + mode.value + suffix
+    get('volume').textContent = after.alt = mode.selectedOptions[0].text
   }
+
   function reveal(percent) {
-    wipe.value = percent
+    wipe.value = Math.max(0, Math.min(100, percent))
     stage.style.setProperty('--split', wipe.value + '%')
     get('line').hidden = +wipe.value === 0 || +wipe.value === 100
   }
-  function drag(e) {
+
+  function dragWipe(e) {
     const rect = stage.getBoundingClientRect()
     reveal(100 * (e.clientX - rect.left) / rect.width)
   }
-  stage.onpointerdown = e => { stage.setPointerCapture(e.pointerId); drag(e) }
-  stage.onpointermove = e => { if (stage.hasPointerCapture(e.pointerId)) drag(e) }
+
+  stage.onpointerdown = e => {
+    stage.setPointerCapture(e.pointerId)
+    if (crop1to1 && (e.shiftKey || e.button === 1)) {
+      panning = true
+      panStart = {x: e.clientX, y: e.clientY, px: panX, py: panY}
+      stage.style.cursor = 'grabbing'
+    } else {
+      panning = false
+      dragWipe(e)
+    }
+  }
+  stage.onpointermove = e => {
+    if (!stage.hasPointerCapture(e.pointerId)) return
+    if (panning && panStart) {
+      const w = Math.max(1, (after.naturalWidth || 3840) - stage.clientWidth)
+      const h = Math.max(1, (after.naturalHeight || 2160) - stage.clientHeight)
+      panX = Math.max(0, Math.min(1, panStart.px - (e.clientX - panStart.x) / w))
+      panY = Math.max(0, Math.min(1, panStart.py - (e.clientY - panStart.y) / h))
+      applyCrop()
+    } else {
+      dragWipe(e)
+    }
+  }
+  stage.onpointerup = () => { panning = false; stage.style.cursor = 'ew-resize' }
+
+  get('cropToggle').onclick = () => { crop1to1 = !crop1to1; applyCrop() }
+  document.querySelectorAll('[data-pan]').forEach(btn => {
+    btn.onclick = () => {
+      const [x, y] = btn.dataset.pan.split(',').map(Number)
+      panX = x; panY = y; applyCrop()
+    }
+  })
+  window.onresize = applyCrop
   get('original').onclick = () => reveal(100)
   get('volume').onclick = () => reveal(0)
   wipe.oninput = () => reveal(wipe.value)
   get('base').onchange = get('time').onchange = mode.onchange = loadPair
-  get('before').onerror = get('after').onerror = () => {
-    get('warn').textContent = 'Missing capture. See the 004 and 005 review commands in TECHNICAL.md.'
+  before.onload = after.onload = updateRes
+  before.onerror = after.onerror = () => {
+    get('warn').textContent = 'Missing capture. See the 004, 005 and 006 review commands in TECHNICAL.md.'
   }
   loadPair()
 </script>

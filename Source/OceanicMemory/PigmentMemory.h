@@ -13,13 +13,18 @@ struct FPigmentControls
 	float GrainSize;
 	float Relief;
 	float DepthOfField;
+	float FocusResolve;
+	float FocusFilm;
+	float FocusStretch;
+	float FocusDustSize;
+	float FocusHistory;
 	static FPigmentControls Read();
 };
 
 // Render-thread state for Prototype 003 (fluid-advected granular pigment & landscape metamorphosis).
 struct FPigmentState
 {
-	TRefCountPtr<IPooledRenderTarget> Velocity, Pressure, History, LastDensity;
+	TRefCountPtr<IPooledRenderTarget> Velocity, Pressure, History, PrevDepth, LastDensity;
 	int32 Pass = 0;
 	TRefCountPtr<FRDGPooledBuffer> Particles;
 	uint32 Seed = 0;

@@ -12,6 +12,12 @@
 
 namespace
 {
+TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D)."));
+TAutoConsoleVariable<float> FocusResolveVar(TEXT("om.FocusResolve"), 0.15f, TEXT("006 spatial resolve smoothing blend (0-1)."));
+TAutoConsoleVariable<float> FocusFilmVar(TEXT("om.FocusFilm"), 0.55f, TEXT("006 surface film reconstruction strength (0-1)."));
+TAutoConsoleVariable<float> FocusStretchVar(TEXT("om.FocusStretch"), 1.0f, TEXT("006 resolution-proportional velocity stretch multiplier (0-2)."));
+TAutoConsoleVariable<float> FocusDustSizeVar(TEXT("om.FocusDustSize"), 0.28f, TEXT("006 dust grain radius scale relative to primary (0.1-1.5)."));
+TAutoConsoleVariable<float> FocusHistoryVar(TEXT("om.FocusHistory"), 1.0f, TEXT("006 temporal history weight scale (0 off, 1 default)."));
 TAutoConsoleVariable<int32> GeologyVar(TEXT("om.Geology"), 0, TEXT("0 off, 1 material, 2 light, 3 choreography, 4 evolving landscapes."));
 TAutoConsoleVariable<int32> EarthVar(TEXT("om.Earth"), 0, TEXT("0 original, 1 cohesion, 2 breathing landscapes, 3 memory and events."));
 TAutoConsoleVariable<int32> PigmentCountVar(TEXT("om.PigmentCount"), 1400000, TEXT("Granular particle count for mode 7, 100000-2500000."));
@@ -38,7 +44,7 @@ enum EPigmentStage
 };
 
 // Compile the original arithmetic separately to avoid numerical drift in long seeded comparisons.
-class FEarthEnabled : SHADER_PERMUTATION_INT("EARTH_ENABLED", 3);
+class FEarthEnabled : SHADER_PERMUTATION_INT("EARTH_ENABLED", 4);
 
 class FPigmentCS : public FGlobalShader
 {
@@ -83,10 +89,13 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GBufferB)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, CurrentLit)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, PrevLit)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, PrevDepthTex)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutputImage)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float>, DepthOut)
 		SHADER_PARAMETER(FVector4f, Motion)
 		SHADER_PARAMETER(FVector4f, Variation)
 		SHADER_PARAMETER(FVector4f, Season)
+		SHADER_PARAMETER(FVector4f, FocusParams)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -109,6 +118,7 @@ class FPigmentVS : public FGlobalShader
 		SHADER_PARAMETER(FVector3f, Camera)
 		SHADER_PARAMETER(int32, EarthPass)
 		SHADER_PARAMETER(uint32, PrimaryCount)
+		SHADER_PARAMETER(FVector4f, FocusVertex)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -184,15 +194,21 @@ static void GeologyScore(FPigmentCS::FParameters& A)
 
 FPigmentControls FPigmentControls::Read()
 {
+	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 4);
 	const int32 Geology = FMath::Clamp(GeologyVar.GetValueOnGameThread(), 0, 4);
 	return {
-		Geology ? 3 + Geology : FMath::Clamp(EarthVar.GetValueOnGameThread(), 0, 3),
+		Focus ? 7 + Focus : (Geology ? 3 + Geology : FMath::Clamp(EarthVar.GetValueOnGameThread(), 0, 3)),
 		FMath::Clamp(PigmentCountVar.GetValueOnGameThread(), 100000, 2500000),
 		FMath::Clamp(BiomeVar.GetValueOnGameThread(), -1, 5),
 		FMath::Clamp(BiomePeriodVar.GetValueOnGameThread(), 10.f, 600.f),
 		FMath::Clamp(GrainSizeVar.GetValueOnGameThread(), .4f, 2.5f),
 		FMath::Clamp(ReliefVar.GetValueOnGameThread(), .2f, 2.5f),
-		FMath::Clamp(DoFVar.GetValueOnGameThread(), 0.f, 2.f)
+		FMath::Clamp(DoFVar.GetValueOnGameThread(), 0.f, 2.f),
+		FMath::Clamp(FocusResolveVar.GetValueOnGameThread(), 0.f, 1.f),
+		FMath::Clamp(FocusFilmVar.GetValueOnGameThread(), 0.f, 1.f),
+		FMath::Clamp(FocusStretchVar.GetValueOnGameThread(), 0.f, 2.f),
+		FMath::Clamp(FocusDustSizeVar.GetValueOnGameThread(), .1f, 1.5f),
+		FMath::Clamp(FocusHistoryVar.GetValueOnGameThread(), 0.f, 1.f)
 	};
 }
 
@@ -256,13 +272,14 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		A->Population = Count;
 		A->Initial = Initial ? 1u : 0u;
 		A->RandomSeed = Seed;
-		A->EarthPass = Pass;
+		A->EarthPass = (Pass == 8) ? 7 : Pass;
 		A->BiomeMode = PC.Biome;
 		A->BiomePeriod = PC.BiomePeriod;
 		A->Time = float(Clock);
 		A->Motion = FVector4f(0, 0, 0, 0);
 		A->Variation = FVector4f(0, 0, 0, 0);
 		A->Season = FVector4f(0, 0, 0, 0);
+		A->FocusParams = FVector4f(PC.FocusResolve, PC.FocusFilm, PC.FocusHistory, PC.FocusStretch);
 		A->Phase = float(Seed % 65521u) * .137f;
 		if (Pass >= 6) GeologyScore(*A);
 		A->Fraction = float(Remainder);
@@ -285,7 +302,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	{
 		FPigmentCS::FPermutationDomain Perm;
 		Perm.Set<FPigmentCS::FStage>(Stage);
-		Perm.Set<FEarthEnabled>(Pass >= 4 ? 2 : int32(Pass != 0));
+		Perm.Set<FEarthEnabled>(Pass >= 9 ? 3 : Pass >= 4 ? 2 : int32(Pass != 0));
 		FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Pigment %d", int32(Stage)),
 			TShaderMapRef<FPigmentCS>(Shaders, Perm), A, Groups);
 	};
@@ -416,8 +433,9 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		Draw->Vertex.Flow = V;
 		Draw->Vertex.LinearSampler = LinearClamp;
 		Draw->Vertex.N = Grid;
-		Draw->Vertex.EarthPass = Pass;
+		Draw->Vertex.EarthPass = (Pass == 8) ? 7 : Pass;
 		Draw->Vertex.PrimaryCount = PC.Count;
+		Draw->Vertex.FocusVertex = FVector4f(PC.FocusStretch, PC.FocusDustSize, 0.f, 0.f);
 		Draw->Vertex.BiomeMode = PC.Biome;
 		Draw->Vertex.BiomePeriod = PC.BiomePeriod;
 		Draw->Vertex.Fraction = float(Remainder);
@@ -436,7 +454,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		{
 			FPigmentVS::FPermutationDomain Perm;
 			const int32 Variant = Draw->Vertex.EarthPass;
-			Perm.Set<FEarthEnabled>(Variant >= 4 ? 2 : int32(Variant != 0));
+			Perm.Set<FEarthEnabled>(Variant >= 9 ? 3 : Variant >= 4 ? 2 : int32(Variant != 0));
 			TShaderMapRef<FPigmentVS> VS(Shaders, Perm);
 			TShaderMapRef<FPigmentPS> PS(Shaders);
 			FGraphicsPipelineStateInitializer Pipeline;
@@ -470,8 +488,25 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 
 	// Macro depth-of-field + velocity-reprojected temporal stabilization.
 	const bool bHasHistory = !Reset && History && History->GetDesc().Extent == Size;
+	const bool bHasPrevDepth = bHasHistory && PrevDepth && PrevDepth->GetDesc().Extent == Size;
 	auto* Resolved = Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_FloatRGBA,
 		FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("Pigment.Resolved"));
+	auto* CurDepth = (Pass >= 9) ? Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_R16F,
+		FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("Pigment.CurDepth")) : nullptr;
+	FRDGTextureRef PrevDepthRDG = nullptr;
+	if (Pass >= 9)
+	{
+		if (bHasPrevDepth)
+		{
+			PrevDepthRDG = Graph.RegisterExternalTexture(PrevDepth);
+		}
+		else
+		{
+			PrevDepthRDG = Graph.CreateTexture(FRDGTextureDesc::Create2D(FIntPoint(1, 1), PF_R16F,
+				FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("Pigment.PrevDepthZero"));
+			AddClearUAVPass(Graph, Graph.CreateUAV(PrevDepthRDG), 0.f);
+		}
+	}
 	{
 		RDG_EVENT_SCOPE_STAT(Graph, OMPigmentResolve, "Pigment.Resolve");
 		auto* Res = MakeParams();
@@ -480,9 +515,12 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		Res->GBufferB = GBufferB;
 		Res->CurrentLit = LitTex;
 		Res->PrevLit = bHasHistory ? Graph.RegisterExternalTexture(History) : LitTex;
+		Res->PrevDepthTex = PrevDepthRDG;
 		Res->OutputImage = Graph.CreateUAV(Resolved);
+		if (CurDepth) Res->DepthOut = Graph.CreateUAV(CurDepth);
 		RunStage(PResolve, Res, ScreenGroups);
 	}
 	Graph.QueueTextureExtraction(Resolved, &History);
+	if (CurDepth) Graph.QueueTextureExtraction(CurDepth, &PrevDepth);
 	AddCopyTexturePass(Graph, Resolved, Target);
 }

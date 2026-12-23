@@ -2,6 +2,46 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
+## Prototype 006 — Oceanic Memory in Focus
+
+Use `.\LivingCurrent.cmd focus` for native fullscreen 3840 × 2160 at 60 fps, `.\LivingCurrent.cmd focus120` for native fullscreen 4K120, or `.\LivingCurrent.cmd focus1080` for a 1080p window. Native fullscreen 005 reference playback uses `.\LivingCurrent.cmd geologynative` and `.\LivingCurrent.cmd geologynative120` (applying `-ini:Engine:[/Script/Engine.UserInterfaceSettings]:bAllowHighDPIInGameMode=True` so Windows DPI scaling does not clamp fullscreen to 2194 × 1234). Original 004 (`earth*`) and 005 (`geology*`) presets remain unchanged.
+
+| Cumulative pass | Console / Shortcut | What changes |
+| --- | --- | --- |
+| 006A · Verify Pixels | `om.Focus 1` / `focusa` | Runs the exact 005D shader path (`EARTH_ENABLED == 2`, `EarthPass == 7`) with High-DPI native 4K fullscreen verification, startup/resize canvas + artwork RT + viewport + backbuffer logging, and 4K fallback warnings. |
+| 006B · Fine Detail | `om.Focus 2` / `focusb` | Separate `EARTH_ENABLED == 3` path. Fixes double-scaled velocity stretch in `PigmentVS`, encodes dust flag in `GBufferA.a` (`+2.0`), keeps foreground DoF tack-sharp with 8-tap depth-gated background blur (`om.DoF 0.35`), replaces the 67% resolve blur with depth-gated isotropic interior AA (`om.FocusResolve 0.15`), tightens 8-tap film reconstruction with ridge/gap/dust protection (`om.FocusFilm 0.55`), and refines dust sizing (`om.FocusDustSize 0.28`). |
+| 006C · Stable Movement | `om.Focus 3` / `focusc` | Persists a `PF_R16F` previous-frame depth buffer (`PrevDepth`) and replaces fixed 52% history with variance-clipped 3×3 adaptive temporal resolve (`om.FocusHistory 1.0`) that drops history on newly uncovered black, depth disocclusions, fast motion, and dust while stabilizing slow sheets. |
+| 006D · In Focus | `om.Focus 4` / `focusd` | Replaces the broad sinusoidal light pool with a single narrow focal ridge driven by 3D multi-scale curvature, density, grazing light, and a seeded ~18 s viewing-time cycle (~6.4 sim s at speed 0.35); adds chroma-preserving soft highlight roll-off, distant-layer recession, and quieter dust. |
+
+| 006 Controls | Default | Range and effect |
+| --- | ---: | --- |
+| `om.Focus` | 0 | 0 off (restores `om.Geology` / `om.Earth`), 1–4 selects cumulative passes 006A–006D (changing pass resets the simulation). |
+| `om.DoF` | 0.35 (in 006 presets) | 0–2, distant-only depth-gated macro depth of field. |
+| `om.FocusResolve` | 0.15 | 0–1, depth-gated isotropic interior resolve smoothing (never blurs dust or isolated grains). |
+| `om.FocusFilm` | 0.55 | 0–1, bilateral/depth-protected surface film reconstruction strength. |
+| `om.FocusStretch` | 1.0 | 0–2, resolution-proportional velocity stretch multiplier. |
+| `om.FocusDustSize` | 0.28 | 0.1–1.5, dust grain radius scale relative to primary grains. |
+| `om.FocusHistory` | 1.0 | 0–1, temporal history scale (0 = history-off diagnostic). |
+
+### Capturing, comparing and profiling 006
+
+Open [Compare.html](Compare.html) to wipe between `005D Native 4K` (`GeoDRef_3840x2160`) and `006A–D` (both 4K and 1080p) with live natural-resolution badges and the **1:1 Crop** toggle (plus Crest, Gap, Spray, and Distant Fold jump presets and Shift+drag panning). All earlier 001–005 comparisons remain selectable.
+
+```powershell
+.\LivingCurrent.cmd geologynativereview                  # 005D native 4K fullscreen reference (6 frames, 3-60 s)
+.\LivingCurrent.cmd focus4k 7 "om.Focus 1"               # 006A native 4K fullscreen (use 2, 3, 4 for B-D)
+.\LivingCurrent.cmd focus4kspot 7 "om.Focus 2,om.DoF 0" DoF0  # Fast 12 s + 12.033 s 4K A/B capture with custom tag
+.\LivingCurrent.cmd focuslong                            # 006D 1080p full 13-frame cycle through 560 s
+.\LivingCurrent.cmd focuscadence 60 "om.Focus 3" Adapt   # Consecutive live-cadence 4K capture at 60 or 120 fps
+.\LivingCurrent.cmd geocheck                             # 005D 1080p regression check into GeoCheck_* PNGs
+.\LivingCurrent.cmd geologynativeprofile 60              # Native fullscreen 4K60 profile (or 120)
+.\LivingCurrent.cmd focusprofile 60                      # Native fullscreen 4K60 profile (or 120)
+.\LivingCurrent.cmd geologynativestress                  # Native fullscreen 4K60 4,200-frame accelerated cycle
+.\LivingCurrent.cmd focusstress                          # Native fullscreen 4K60 4,200-frame accelerated cycle
+.\EarthProfile.ps1 -Series Focus -InspectHitches         # Summarize native 4K logs & report >20 ms hitches
+.\EarthProfile.ps1 -Series Focus -Stress -InspectHitches # Summarize 4,200-frame stress log & hitches
+```
+
 ## Prototype 005 — Living Geology
 
 Use `.\LivingCurrent.cmd geology` for fullscreen 3840 × 2160 at the 60 fps cap or `.\LivingCurrent.cmd geology120` for 120. Use `.\LivingCurrent.cmd geology1080` for a 1080p window. The presets keep the 004 speed, biome period, grain size, depth of field and separate temporal resolve. Both 4K presets use the same shading quality with VSync off.

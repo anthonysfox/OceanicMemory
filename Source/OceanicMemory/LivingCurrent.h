@@ -35,4 +35,17 @@ private:
 	int32 Frame = 0;
 	bool bReview = false;
 	bool bProfile = false;
+	bool bCsvProfile = false;
+	bool bCadence = false;
+	int32 CadenceFps = 60;
+	int32 CadenceWarmup = 240;
+	int32 CadenceCount = 12;
+	bool bLoggedStartupRes = false;
+	bool bRequestedFullscreen = false;
+	int32 RequestedResX = 0;
+	int32 RequestedResY = 0;
+	int32 LastLoggedPass = -1;
+	FIntPoint LastCanvasSize = FIntPoint::ZeroValue;
+	FIntPoint LastTargetSize = FIntPoint::ZeroValue;
+	FIntPoint LastViewportSize = FIntPoint::ZeroValue;
 };

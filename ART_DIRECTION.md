@@ -1,3 +1,9 @@
+# Prototype 006 — Oceanic Memory in Focus
+
+Hold the foreground crisp and quiet with a slow sense of depth. Follow a single narrow pearl seam across a large dark fold while fine suspended powder lifts from its edge. Keep the camera still, the six landscapes, the slow timing, and pure true black in every gap.
+
+Compare 005D at verified native 3840 × 2160 (`GeoDRef`) with 006A–D using the 1:1 crop toggle. In 006B check that nearby ridges stay tack-sharp, distant folds soften cleanly without foreground bleed, loose dust carries no cross-shaped marks, and brush stretch stays proportional between 1080p and 4K. In 006C check consecutive live-cadence frames at 60 and 120 fps for trail-free black gaps, ridges, and dust. In 006D verify that one narrow ridge leads the eye for 10–25 seconds of viewing time while dark blue, moss, amber, and lavender remain chromatic inside the highlights.
+
 # Prototype 005 — Living Geology
 
 Follow a pearl edge from a dark velvet face into suspended powder. Let the edge catch color as the light turns. Hold the camera still. Preserve true black between folds and let isolated grains settle before the next swell.

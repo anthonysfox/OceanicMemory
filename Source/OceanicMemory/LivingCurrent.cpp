@@ -5,6 +5,8 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/Canvas.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -253,6 +255,17 @@ void ACurrentHUD::BeginPlay()
 	State = MakeShared<FCurrentState, ESPMode::ThreadSafe>();
 	bReview = FParse::Param(FCommandLine::Get(), TEXT("CurrentReview"));
 	bProfile = FParse::Param(FCommandLine::Get(), TEXT("CurrentProfile"));
+	bCsvProfile = FParse::Param(FCommandLine::Get(), TEXT("ExitAfterCsvProfiling"));
+	bCadence = FParse::Param(FCommandLine::Get(), TEXT("FocusCadence"));
+	FParse::Value(FCommandLine::Get(), TEXT("CadenceFps="), CadenceFps);
+	FParse::Value(FCommandLine::Get(), TEXT("CadenceWarmup="), CadenceWarmup);
+	FParse::Value(FCommandLine::Get(), TEXT("CadenceCount="), CadenceCount);
+	CadenceFps = FMath::Clamp(CadenceFps, 15, 240);
+	CadenceWarmup = FMath::Clamp(CadenceWarmup, 30, 3600);
+	CadenceCount = FMath::Clamp(CadenceCount, 2, 60);
+	bRequestedFullscreen = FParse::Param(FCommandLine::Get(), TEXT("fullscreen"));
+	FParse::Value(FCommandLine::Get(), TEXT("ResX="), RequestedResX);
+	FParse::Value(FCommandLine::Get(), TEXT("ResY="), RequestedResY);
 	auto* Camera = GetWorld()->SpawnActor<ACameraActor>(FVector(-420,0,0), FRotator::ZeroRotator);
 	Camera->GetCameraComponent()->SetFieldOfView(46.f);
 	Camera->GetCameraComponent()->SetConstraintAspectRatio(false);
@@ -280,8 +293,53 @@ void ACurrentHUD::DrawHUD()
 		Image->InitCustomFormat(W, H, PF_FloatRGBA, true);
 		Image->UpdateResourceImmediate(true);
 	}
+	UGameViewportClient* GVC = GEngine ? GEngine->GameViewport : nullptr;
+	FViewport* VP = GVC ? GVC->Viewport : nullptr;
+	const FIntPoint CanvasSize(W, H);
+	const FIntPoint TargetSize(Image->SizeX, Image->SizeY);
+	const FIntPoint ViewportSize = VP ? VP->GetSizeXY() : FIntPoint::ZeroValue;
+	const float DPIScale = GVC ? GVC->GetDPIScale() : 1.f;
+	const FPigmentControls PigmentNow = FPigmentControls::Read();
+	if (!bLoggedStartupRes || CanvasSize != LastCanvasSize || TargetSize != LastTargetSize || ViewportSize != LastViewportSize || PigmentNow.Pass != LastLoggedPass)
+	{
+		const TCHAR* Reason = !bLoggedStartupRes ? TEXT("startup") : (PigmentNow.Pass != LastLoggedPass && CanvasSize == LastCanvasSize && TargetSize == LastTargetSize && ViewportSize == LastViewportSize) ? TEXT("pass") : TEXT("resize");
+		UE_LOG(LogTemp, Display,
+			TEXT("Display surfaces [%s]: canvas=%dx%d, artworkRT=%dx%d, viewport=%dx%d, sysRes=%dx%d, dpiScale=%.3f, fullscreen=%d, pass=%d, grains=%d"),
+			Reason, CanvasSize.X, CanvasSize.Y, TargetSize.X, TargetSize.Y, ViewportSize.X, ViewportSize.Y,
+			GSystemResolution.ResX, GSystemResolution.ResY, DPIScale, bRequestedFullscreen ? 1 : 0, PigmentNow.Pass, PigmentNow.Count);
+		if (VP && FCString::Strcmp(Reason, TEXT("pass")) != 0)
+		{
+			ENQUEUE_RENDER_COMMAND(LogBackbufferSize)([VP, Reason](FRHICommandListImmediate&)
+			{
+				if (FRHITexture* BackBuffer = VP->GetRenderTargetTexture())
+				{
+					const FIntPoint BBSize = BackBuffer->GetSizeXY();
+					UE_LOG(LogTemp, Display, TEXT("Display backbuffer [%s]: backbuffer=%dx%d"), Reason, BBSize.X, BBSize.Y);
+				}
+			});
+		}
+		const bool bExpect4K = RequestedResX >= 3840 || RequestedResY >= 2160;
+		const bool bShortCanvas = CanvasSize.X < 3840 || CanvasSize.Y < 2160;
+		const bool bShortTarget = TargetSize.X < 3840 || TargetSize.Y < 2160;
+		const bool bShortViewport = ViewportSize.X > 0 && (ViewportSize.X < 3840 || ViewportSize.Y < 2160);
+		if (bExpect4K && (bShortCanvas || bShortTarget || bShortViewport))
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("4K resolution fallback detected [%s]: requested=%dx%d, canvas=%dx%d, artworkRT=%dx%d, viewport=%dx%d, dpiScale=%.3f"),
+				Reason, RequestedResX, RequestedResY, CanvasSize.X, CanvasSize.Y, TargetSize.X, TargetSize.Y, ViewportSize.X, ViewportSize.Y, DPIScale);
+		}
+		bLoggedStartupRes = true;
+		LastCanvasSize = CanvasSize;
+		LastTargetSize = TargetSize;
+		LastViewportSize = ViewportSize;
+		LastLoggedPass = PigmentNow.Pass;
+	}
 	// Fixed steps make seed comparisons independent of presentation rate.
-	const double Delta = bReview ? 2.0 / 60.0 : FMath::Min(0.1f, GetWorld()->GetDeltaSeconds()) * FMath::Clamp(CVarCurrentSpeed.GetValueOnGameThread(), 0.f, 3.f);
+	// In cadence capture, use live display delta during warm-up and exact display cadence during the PNG burst so disk I/O stalls do not inflate Delta.
+	const float SpeedNow = FMath::Clamp(CVarCurrentSpeed.GetValueOnGameThread(), 0.f, 3.f);
+	const bool bInCadenceBurst = bCadence && Frame >= CadenceWarmup && Frame < CadenceWarmup + CadenceCount;
+	const double WallDelta = bInCadenceBurst ? (1.0 / double(CadenceFps)) : double(FMath::Min(0.1f, GetWorld()->GetDeltaSeconds()));
+	const double Delta = bReview ? 2.0 / 60.0 : WallDelta * SpeedNow;
 	Accumulator += Delta * 60.0;
 	const uint32 Steps = FMath::Min(6, int32(Accumulator));
 	Accumulator = FMath::Min(1.0, Accumulator - Steps);
@@ -293,22 +351,25 @@ void ACurrentHUD::DrawHUD()
 		FVector4f{1.f/W, 1.f/H, CVarCurrentLight.GetValueOnGameThread(), CVarCurrentGlow.GetValueOnGameThread()},
 		FVector3f(CameraDistance, FocalRatio, float(Accumulator / 60.0)),
 		Persistence > 0 ? FMath::Exp(-float(Delta)/Persistence) : 0.f,
-		FLivingMatter::ReadControls(), FLiquidControls::Read(), FPigmentControls::Read(), float(Delta)
+		FLivingMatter::ReadControls(), FLiquidControls::Read(), PigmentNow, float(Delta)
 	};
 	const bool bLiquid = Params.Matter.Mode >= 4;
 	const bool bClip = bReview && bLiquid && FParse::Param(FCommandLine::Get(), TEXT("LiquidClip"));
 	const bool bLong = bReview && bLiquid && FParse::Param(FCommandLine::Get(), TEXT("LiquidLong"));
 	const bool bProbe = bReview && bLiquid && FParse::Param(FCommandLine::Get(), TEXT("LiquidProbe"));
+	const bool bSpot = bReview && bLiquid && FParse::Param(FCommandLine::Get(), TEXT("FocusSpot"));
 	const bool bCycle = bLong && Params.Matter.Mode == 7 && Params.Pigment.Pass >= 3;
-	if (bProfile && Frame == 120)
+	if ((bProfile || bCsvProfile) && Frame == 120)
 	{
-		UE_LOG(LogTemp, Display, TEXT("Artwork target %dx%d, pass %d, grains %d"), W, H, Params.Pigment.Pass, Params.Pigment.Count);
+		UE_LOG(LogTemp, Display, TEXT("Artwork target %dx%d, pass %d, grains %d, viewport %dx%d, dpiScale %.3f"),
+			W, H, Params.Pigment.Pass, Params.Pigment.Count, ViewportSize.X, ViewportSize.Y, DPIScale);
 	}
 	bool bCapture = false;
 	if (bReview)
 	{
 		++Frame;
 		bCapture = bProbe ? Frame >= 360 && Frame <= 365 :
+			bSpot ? Frame == 360 || Frame == 361 :
 			bClip ? Frame >= 240 && Frame < 540 :
 			Frame == 90 || Frame == 360 || Frame == 361 || Frame == 900 || Frame == 1800 ||
 			(bLiquid && Frame == 450) || (bLong && (Frame == 3600 || Frame == 5400 || Frame == 9000));
@@ -328,7 +389,28 @@ void ACurrentHUD::DrawHUD()
 		Keep->Render(Cmd, Resource->GetRenderTargetTexture(), Params);
 	});
 	DrawTexture(Image, 0, 0, W, H, 0, 0, 1, 1, FLinearColor::White, BLEND_Opaque);
-	if (bProfile && !bReview && ++Frame == 800) FPlatformMisc::RequestExit(false);
+	if (bProfile && !bReview && !bCadence && ++Frame == 800) FPlatformMisc::RequestExit(false);
+	if (bCsvProfile && !bProfile && !bReview && !bCadence) ++Frame;
+	if (bCadence && !bReview)
+	{
+		if (bInCadenceBurst)
+		{
+			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD") };
+			const TCHAR* Series = Params.Pigment.Pass >= 8 ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 3)] : TEXT("GeoD");
+			FString Name = FString::Printf(TEXT("Cadence_%s_%dfps"), Series, CadenceFps);
+			FString Tag;
+			if (FParse::Value(FCommandLine::Get(), TEXT("CaptureTag="), Tag) && !Tag.IsEmpty())
+			{
+				Name += TEXT("_") + Tag;
+			}
+			Name += FString::Printf(TEXT("_%dx%d_%04d.png"), W, H, Frame);
+			UE_LOG(LogTemp, Display, TEXT("Cadence frame %d: simDelta=%.6f, wallDelta=%.6f, pass=%d -> %s"),
+				Frame, Delta, WallDelta, Params.Pigment.Pass, *Name);
+			FScreenshotRequest::RequestScreenshot(Name, false, false);
+		}
+		++Frame;
+		if (Frame >= CadenceWarmup + CadenceCount + 6) FPlatformMisc::RequestExit(false);
+	}
 	if (bReview)
 	{
 		if (Frame == 420) ReviewStart = FPlatformTime::Seconds();
@@ -340,16 +422,33 @@ void ACurrentHUD::DrawHUD()
 		if (bCapture)
 		{
 			static const TCHAR* GeologyNames[] = { TEXT("GeoA"), TEXT("GeoB"), TEXT("GeoC"), TEXT("GeoD") };
-			const TCHAR* FluidName = Params.Matter.Mode == 7 ? (Params.Pigment.Pass >= 4 ? GeologyNames[Params.Pigment.Pass - 4] :
+			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD") };
+			const bool bNativeRef = Params.Matter.Mode == 7 && Params.Pigment.Pass == 7 && FParse::Param(FCommandLine::Get(), TEXT("NativeRef"));
+			const bool bCheckGeo = Params.Matter.Mode == 7 && Params.Pigment.Pass == 7 && FParse::Param(FCommandLine::Get(), TEXT("CheckGeo"));
+			const bool bFocus = Params.Matter.Mode == 7 && Params.Pigment.Pass >= 8;
+			const TCHAR* FluidName = Params.Matter.Mode == 7 ? (
+				bFocus ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 3)] :
+				bNativeRef ? TEXT("GeoDRef") :
+				bCheckGeo ? TEXT("GeoCheck") :
+				Params.Pigment.Pass >= 4 ? GeologyNames[Params.Pigment.Pass - 4] :
 				Params.Pigment.Pass == 3 ? (FParse::Param(FCommandLine::Get(), TEXT("CheckEarth")) ? TEXT("EarthCheck") : TEXT("Earth")) :
 				Params.Pigment.Pass == 2 ? TEXT("Earth2") : Params.Pigment.Pass == 1 ? TEXT("Earth1") :
 				FParse::Param(FCommandLine::Get(), TEXT("CheckBaseline")) ? TEXT("Baseline") : TEXT("Pigment")) :
 				Params.Matter.Mode == 6 ? TEXT("Cinematic") :
 				Params.Matter.Mode == 5 ? TEXT("Turbulence") : TEXT("Liquid");
-			const FString Name = bLiquid ? FString(FluidName) + (bClip ? TEXT("Clip") : bProbe ? TEXT("Probe") : TEXT("")) :
+			FString Name = bLiquid ? FString(FluidName) + (bClip ? TEXT("Clip") : bProbe ? TEXT("Probe") : TEXT("")) :
 				Params.Matter.Mode ? FString::Printf(TEXT("Matter%d"), Params.Matter.Mode) : TEXT("Current");
+			FString Tag;
+			if (FParse::Value(FCommandLine::Get(), TEXT("CaptureTag="), Tag) && !Tag.IsEmpty())
+			{
+				Name += TEXT("_") + Tag;
+			}
+			if (bFocus || bNativeRef)
+			{
+				Name += FString::Printf(TEXT("_%dx%d"), W, H);
+			}
 			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("%s_%04d.png"), *Name, Frame), false, false);
 		}
-		if (Frame == (bProbe ? 375 : bClip ? 550 : bCycle ? 16810 : bLong ? 9010 : 1810)) FPlatformMisc::RequestExit(false);
+		if (Frame == (bProbe ? 375 : bSpot ? 370 : bClip ? 550 : bCycle ? 16810 : bLong ? 9010 : 1810)) FPlatformMisc::RequestExit(false);
 	}
 }
