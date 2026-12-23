@@ -12,7 +12,11 @@
 
 namespace
 {
-TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D)."));
+TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010)."));
+TAutoConsoleVariable<float> StainVar(TEXT("om.Stain"), 1.f, TEXT("008 how strongly old pigment tints new currents (0-2). Zero is the memory-off comparison."));
+TAutoConsoleVariable<float> RecallVar(TEXT("om.Recall"), 1.f, TEXT("009 how closely an earlier silhouette re-forms (0-2)."));
+TAutoConsoleVariable<float> RecallPeriodVar(TEXT("om.RecallPeriod"), 240.f, TEXT("009 simulated seconds between recollections (40-2000)."));
+TAutoConsoleVariable<float> RestVar(TEXT("om.Rest"), 1.f, TEXT("010 depth of the quiet before a recollection (0-1)."));
 TAutoConsoleVariable<float> FocusResolveVar(TEXT("om.FocusResolve"), 0.15f, TEXT("006 spatial resolve smoothing blend (0-1)."));
 TAutoConsoleVariable<float> FocusFilmVar(TEXT("om.FocusFilm"), 0.55f, TEXT("006 surface film reconstruction strength (0-1)."));
 TAutoConsoleVariable<float> FocusStretchVar(TEXT("om.FocusStretch"), 1.0f, TEXT("006 resolution-proportional velocity stretch multiplier (0-2)."));
@@ -32,6 +36,7 @@ DECLARE_GPU_STAT(OMPigmentPressure);
 DECLARE_GPU_STAT(OMPigmentAdvect);
 DECLARE_GPU_STAT(OMPigmentDeposit);
 DECLARE_GPU_STAT(OMPigmentFilter);
+DECLARE_GPU_STAT(OMPigmentTrace);
 DECLARE_GPU_STAT(OMPigmentRaster);
 DECLARE_GPU_STAT(OMPigmentShade);
 DECLARE_GPU_STAT(OMPigmentResolve);
@@ -40,6 +45,7 @@ enum EPigmentStage
 {
 	PTransport, PRotation, PConfine, PDivergence, PJacobi, PProject,
 	PAdvect, PDeposit, PFilterX, PFilterY, PFilterZ, PShade, PResolve,
+	PTraceDeposit, PTraceBlend,
 	PStageCount
 };
 
@@ -96,6 +102,10 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, Variation)
 		SHADER_PARAMETER(FVector4f, Season)
 		SHADER_PARAMETER(FVector4f, FocusParams)
+		SHADER_PARAMETER(FVector4f, Memory)
+		SHADER_PARAMETER(FVector4f, Past)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, TraceIn)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, KeepsakeIn)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -107,6 +117,7 @@ class FPigmentVS : public FGlobalShader
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, ParticlesSRV)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Flow)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, DensityIn)
 		SHADER_PARAMETER_SAMPLER(SamplerState, LinearSampler)
 		SHADER_PARAMETER(int32, N)
 		SHADER_PARAMETER(int32, BiomeMode)
@@ -192,9 +203,28 @@ static void GeologyScore(FPigmentCS::FParameters& A)
 	A.Variation = Palette(K)*(1.f-Blend) + Palette(K+1)*Blend;
 }
 
+// Rise, hold and fall around a centre, with no corners at either end.
+static float Swell(double T, double Centre, double Rise, double Hold, double Fall)
+{
+	const double X = T - Centre;
+	return FMath::SmoothStep(0.f, 1.f, float((X + Rise + .5*Hold) / Rise)) * FMath::SmoothStep(0.f, 1.f, float((Fall + .5*Hold - X) / Fall));
+}
+
+// Each period keeps one silhouette and returns to it later, after a quiet.
+struct FRecollection
+{
+	double Centre, Kept;
+	FRecollection(int32 K, double Period, uint32 Seed)
+	{
+		FRandomStream Stream(int32((Seed + uint32(K + 1) * 7919u) * 0x9E3779B1u));
+		Centre = Period * (K + .75 + .10 * (Stream.FRand() - .5));
+		Kept = Centre - Period * (.50 + .12 * Stream.FRand());
+	}
+};
+
 FPigmentControls FPigmentControls::Read()
 {
-	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 4);
+	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 8);
 	const int32 Geology = FMath::Clamp(GeologyVar.GetValueOnGameThread(), 0, 4);
 	return {
 		Focus ? 7 + Focus : (Geology ? 3 + Geology : FMath::Clamp(EarthVar.GetValueOnGameThread(), 0, 3)),
@@ -208,7 +238,11 @@ FPigmentControls FPigmentControls::Read()
 		FMath::Clamp(FocusFilmVar.GetValueOnGameThread(), 0.f, 1.f),
 		FMath::Clamp(FocusStretchVar.GetValueOnGameThread(), 0.f, 2.f),
 		FMath::Clamp(FocusDustSizeVar.GetValueOnGameThread(), .1f, 1.5f),
-		FMath::Clamp(FocusHistoryVar.GetValueOnGameThread(), 0.f, 1.f)
+		FMath::Clamp(FocusHistoryVar.GetValueOnGameThread(), 0.f, 1.f),
+		FMath::Clamp(StainVar.GetValueOnGameThread(), 0.f, 2.f),
+		FMath::Clamp(RecallVar.GetValueOnGameThread(), 0.f, 2.f),
+		FMath::Clamp(RecallPeriodVar.GetValueOnGameThread(), 40.f, 2000.f),
+		FMath::Clamp(RestVar.GetValueOnGameThread(), 0.f, 1.f)
 	};
 }
 
@@ -263,6 +297,25 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	auto* LinearClamp = TStaticSamplerState<SF_Trilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 	const FIntPoint Size = Target->Desc.Extent;
 
+	// Older passes bind an empty volume here.
+	FRDGTextureRef Empty = nullptr;
+	if (Pass >= 9)
+	{
+		Empty = Graph.CreateTexture(FRDGTextureDesc::Create3D(FIntVector(1), PF_FloatRGBA, FClearValueBinding::None, TexCreate_ShaderResource | TexCreate_UAV), TEXT("Pigment.Empty"));
+		AddClearUAVPass(Graph, Graph.CreateUAV(Empty), 0.f);
+	}
+	FRDGTextureRef TraceTex = Trace ? Graph.RegisterExternalTexture(Trace) : Empty;
+	FRDGTextureRef KeepTex = Keepsake ? Graph.RegisterExternalTexture(Keepsake) : Empty;
+	auto SetMemory = [&](FPigmentCS::FParameters& A)
+	{
+		const FRecollection R(FMath::FloorToInt(A.Time / PC.RecallPeriod), PC.RecallPeriod, Seed);
+		const float Recall = Pass >= 14 && Keepsake ? Swell(A.Time, R.Centre, 13, 9, 15) : 0.f;
+		const float Rest = Pass >= 15 ? Swell(A.Time, R.Centre - 27, 11, 8, 13) : 0.f;
+		A.Memory = FVector4f(Pass >= 13 ? PC.Stain : 0.f, Pass >= 13 ? 1.f : 0.f, Recall * PC.Recall, Rest * PC.Rest);
+		// Remembered time, blend rate of the trace, tick index.
+		A.Past = FVector4f(float(R.Kept), float(FMath::Max(1.0 / (30.0 * 110.0), 1.0 / (Clock * 30.0 + 1.0))), float(FMath::RoundToInt(Clock * 30.0) & 3), 0);
+	};
+
 	// Sample the same score at a given simulation time regardless of presentation rate.
 	auto MakeParams = [&]()
 	{
@@ -295,6 +348,9 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		A->LinearSampler = LinearClamp;
 		A->Flow = V;
 		A->PressureField = P;
+		A->TraceIn = TraceTex;
+		A->KeepsakeIn = KeepTex;
+		SetMemory(*A);
 		return A;
 	};
 
@@ -400,6 +456,33 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 			RunStage(PAdvect, Adv, ParticleGroups);
 		}
 		if (Pass) BuildDensity(Pass >= 9 ? 0.f : float(Remainder));
+		if (Pass >= 13)
+		{
+			RDG_EVENT_SCOPE_STAT(Graph, OMPigmentTrace, "Pigment.Trace");
+			constexpr int32 TraceGrid = 64;
+			const FIntVector TraceGroups = FComputeShaderUtils::GetGroupCount(FIntVector(TraceGrid), FIntVector(8, 8, 4));
+			auto* Ink = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), 4 * TraceGrid * TraceGrid * TraceGrid), TEXT("Pigment.Ink"));
+			auto* Drop = MakeParams();
+			Drop->ParticlesSRV = Graph.CreateSRV(ParticleBuf);
+			Drop->MassOut = Graph.CreateUAV(Ink);
+			AddClearUAVPass(Graph, Drop->MassOut, 0u);
+			RunStage(PTraceDeposit, Drop, ParticleGroups);
+			auto* Soak = MakeParams();
+			Soak->MassIn = Graph.CreateSRV(Ink);
+			TraceTex = Volume(TraceGrid, PF_FloatRGBA, TEXT("Pigment.Trace"));
+			Soak->Result = Graph.CreateUAV(TraceTex);
+			RunStage(PTraceBlend, Soak, TraceGroups);
+		}
+		if (Pass >= 14)
+		{
+			const FRecollection R(FMath::FloorToInt(Clock / PC.RecallPeriod), PC.RecallPeriod, Seed);
+			if (Clock <= R.Kept && R.Kept < Clock + 1.0 / 30.0)
+			{
+				KeepTex = Density;
+				Graph.QueueTextureExtraction(Density, &Keepsake);
+				UE_LOG(LogTemp, Display, TEXT("Kept a silhouette at %.2f, returning at %.2f"), Clock, R.Centre);
+			}
+		}
 		Clock += 1.0 / 30.0;
 		Initial = false;
 	}
@@ -409,6 +492,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		if (Pass) Graph.QueueTextureExtraction(Density, &LastDensity);
 		Graph.QueueTextureExtraction(V, &Velocity);
 		Graph.QueueTextureExtraction(P, &Pressure);
+		if (Pass >= 13) Graph.QueueTextureExtraction(TraceTex, &Trace);
 	}
 
 	if (C.SkipImage)
@@ -419,6 +503,15 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 
 	// Light the grains where they are drawn. The simulation keeps its own tick density.
 	if (!Pass || Pass >= 9) BuildDensity(float(Remainder));
+
+	// Shift the sample point a fraction of a pixel each frame. The resolve averages these into soft grain edges.
+	FVector2f Jitter(0, 0);
+	if (Pass >= 12)
+	{
+		auto Radical = [](int32 I, int32 Base) { float R = 0, F = 1; for (; I > 0; I /= Base) { F /= Base; R += F * (I % Base); } return R; };
+		const int32 J = int32(DrawnFrames++ % 16u) + 1;
+		Jitter = FVector2f(Radical(J, 2) - .5f, Radical(J, 3) - .5f);
+	}
 
 	// Hardware depth-tested micro-grain G-Buffer rasterization.
 	auto* GBufferA = Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_FloatRGBA,
@@ -433,11 +526,12 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		auto* Draw = Graph.AllocParameters<FPigmentDrawParams>();
 		Draw->Vertex.ParticlesSRV = Graph.CreateSRV(ParticleBuf);
 		Draw->Vertex.Flow = V;
+		Draw->Vertex.DensityIn = Density;
 		Draw->Vertex.LinearSampler = LinearClamp;
 		Draw->Vertex.N = Grid;
 		Draw->Vertex.EarthPass = (Pass == 8) ? 7 : Pass;
 		Draw->Vertex.PrimaryCount = PC.Count;
-		Draw->Vertex.FocusVertex = FVector4f(PC.FocusStretch, PC.FocusDustSize, 0.f, 0.f);
+		Draw->Vertex.FocusVertex = FVector4f(PC.FocusStretch, PC.FocusDustSize, Jitter.X, Jitter.Y);
 		Draw->Vertex.BiomeMode = PC.Biome;
 		Draw->Vertex.BiomePeriod = PC.BiomePeriod;
 		Draw->Vertex.Fraction = float(Remainder);

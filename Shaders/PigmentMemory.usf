@@ -22,7 +22,11 @@ float4 Variation; // current, light, pigment temperature, scale
 float4 Season;
 #if EARTH_ENABLED == 3
 float4 FocusParams; // x=ResolveBlend, y=FilmStrength, z=HistoryScale, w=StretchScale
-float4 FocusVertex; // x=StretchScale, y=DustScale
+float4 FocusVertex; // x=StretchScale, y=DustScale, zw=subpixel jitter
+float4 Memory; // x=stain, y=trace pull, z=recollection, w=rest
+float4 Past;   // x=remembered time, y=trace blend rate, z=tick & 3
+Texture3D<float4> TraceIn;
+Texture3D<float4> KeepsakeIn;
 #endif
 #endif
 #endif
@@ -310,6 +314,8 @@ float3 sampleBiomePalette(int biome, float s, float grainVar)
     return col;
 }
 
+uint PrimaryPopulation() { return Population - Population/9u; }
+
 float3 velocity(float3 uv)
 {
     float h = 0.5 / float(N);
@@ -530,7 +536,7 @@ void spawnParticle(uint key, float t, out float3 uv, out float packedBiomeStratu
 // ============================================================================
 // Compute Stages (0..12)
 // ============================================================================
-#if PIGMENT_STAGE == 6 || PIGMENT_STAGE == 7
+#if PIGMENT_STAGE == 6 || PIGMENT_STAGE == 7 || PIGMENT_STAGE == 13
 [numthreads(128, 1, 1)]
 #elif PIGMENT_STAGE == 11 || PIGMENT_STAGE == 12
 [numthreads(8, 8, 1)]
@@ -637,7 +643,12 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
             uint gen = uint(Time * 30.0) * 17u + pid;
             float3 uvNew;
             float packedBS;
-            spawnParticle(MixBits(key ^ gen), Time, uvNew, packedBS);
+            float bornT = Time;
+#if EARTH_ENABLED == 3
+            // During a recollection most new grains are laid where the ribbon used to run.
+            if (EarthPass >= 14 && Rand(key ^ (gen + 77u)) < 0.80 * saturate(Memory.z)) bornT = Past.x;
+#endif
+            spawnParticle(MixBits(key ^ gen), bornT, uvNew, packedBS);
 #if EARTH_ENABLED == 3
             // Always start recycled/out-of-bounds particles at age 0 so they never pop in at full size.
             float newAge = (pa.w >= 1.0 && !outOfBounds) ? min(frac(pa.w), 0.01) : 0.0;
@@ -685,6 +696,32 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
                     v1 *= 1.0 - 0.94*Motion.x;
                 }
 #endif
+#if EARTH_ENABLED == 3
+                if (EarthPass >= 13 && !dust)
+                {
+                    // New water leans very slightly toward where old folds lay.
+                    float th = 1.6/64.0;
+                    float3 tg = float3(
+                        TraceIn.SampleLevel(LinearSampler, mid+th*X, 0).a - TraceIn.SampleLevel(LinearSampler, mid-th*X, 0).a,
+                        TraceIn.SampleLevel(LinearSampler, mid+th*Y, 0).a - TraceIn.SampleLevel(LinearSampler, mid-th*Y, 0).a,
+                        TraceIn.SampleLevel(LinearSampler, mid+th*Z, 0).a - TraceIn.SampleLevel(LinearSampler, mid-th*Z, 0).a);
+                    v1 += 0.0045 * Memory.y * tg * rsqrt(0.05 + dot(tg,tg));
+                }
+                if (EarthPass >= 14 && Memory.z > 0.001 && !dust)
+                {
+                    // Pull toward the kept silhouette from far and near, then let go.
+                    float3 kg = 0;
+                    [unroll] for (int kr = 0; kr < 2; ++kr)
+                    {
+                        float kh = kr == 0 ? 0.052 : 0.018;
+                        kg += float3(
+                            KeepsakeIn.SampleLevel(LinearSampler, mid+kh*X, 0).x - KeepsakeIn.SampleLevel(LinearSampler, mid-kh*X, 0).x,
+                            KeepsakeIn.SampleLevel(LinearSampler, mid+kh*Y, 0).x - KeepsakeIn.SampleLevel(LinearSampler, mid-kh*Y, 0).x,
+                            KeepsakeIn.SampleLevel(LinearSampler, mid+kh*Z, 0).x - KeepsakeIn.SampleLevel(LinearSampler, mid-kh*Z, 0).x);
+                    }
+                    v1 = v1*(1.0 - 0.55*saturate(Memory.z)) + 0.045*Memory.z*kg*rsqrt(0.08 + dot(kg,kg));
+                }
+#endif
             }
 #endif
 #if EARTH_ENABLED == 3
@@ -724,6 +761,36 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
         uint idx = uint(k.x) + uint(D) * (uint(k.y) + uint(D) * uint(k.z));
         InterlockedAdd(MassOut[idx], add);
     }
+
+#elif PIGMENT_STAGE == 13
+#if EARTH_ENABLED == 3
+    // A quarter of the grains leave their color behind on each tick.
+    uint pid = id.x;
+    if (pid >= PrimaryPopulation() || (pid & 3u) != uint(Past.z)) return;
+    float4 pa = ParticlesSRV[pid * 2u];
+    float4 va = ParticlesSRV[pid * 2u + 1u];
+    float w = smoothstep(0.0, 0.2, pa.w) * smoothstep(0.0, 0.2, 1.0 - pa.w);
+    if (w < 0.02) return;
+    uint3 k = uint3(clamp(int3(pa.xyz * 64.0), 0, 63));
+    uint slot = 4u * (k.x + 64u * (k.y + 64u * k.z));
+    float3 ink = sampleBiomePalette(int(floor(va.w)) % 6, frac(va.w), 0.5) * w;
+    InterlockedAdd(MassOut[slot], uint(256.0 * ink.r + 0.5));
+    InterlockedAdd(MassOut[slot + 1u], uint(256.0 * ink.g + 0.5));
+    InterlockedAdd(MassOut[slot + 2u], uint(256.0 * ink.b + 0.5));
+    InterlockedAdd(MassOut[slot + 3u], uint(256.0 * w + 0.5));
+#endif
+
+#elif PIGMENT_STAGE == 14
+#if EARTH_ENABLED == 3
+    int3 i = int3(id);
+    if (any(i >= 64)) return;
+    uint slot = 4u * (uint(i.x) + 64u * (uint(i.y) + 64u * uint(i.z)));
+    float4 ink = float4(MassIn[slot], MassIn[slot + 1u], MassIn[slot + 2u], MassIn[slot + 3u]) / 256.0;
+    ink *= 1400000.0 / max(float(PrimaryPopulation()), 1.0) / 8.0;
+    // Place does the remembering. The trace never moves; it only soaks in and fades.
+    float4 was = TraceIn.SampleLevel(LinearSampler, (float3(i) + 0.5) / 64.0, 0);
+    Result[i] = lerp(was, ink, Past.y);
+#endif
 
 #elif PIGMENT_STAGE == 8 || PIGMENT_STAGE == 9 || PIGMENT_STAGE == 10
     // 3-axis separable 5-tap Gaussian filter of 128^3 density grid
@@ -843,6 +910,27 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
             gA.rgb = (filmRgb / weight) * fillAlpha;
             rawZ = filmZ / weight;
         }
+        if (EarthPass >= 12 && GBufferA[px].a <= 0.0001)
+        {
+            // 007: Behind a loose sheet, lay a dim wash of its own pigment so gaps read as shade.
+            // Open water has too few hits to qualify and stays black.
+            float resScale = float(size.y) / 2160.0;
+            float3 under = 0; float underZ = 0, hits = 0;
+            [unroll] for (int u = 0; u < 20; ++u)
+            {
+                float ang = 2.39996 * u, rad = (2.5 + 1.05 * u) * resScale;
+                float4 nb = GBufferA[clamp(int2(px) + int2(round(rad * float2(cos(ang), sin(ang)))), 0, int2(size) - 1)];
+                if (nb.a > 0.0001 && nb.a < 1.5) { under += nb.rgb; underZ += nb.a; hits += 1.0; }
+            }
+            float enclosed = smoothstep(7.0, 16.0, hits);
+            if (enclosed > 0.001)
+            {
+                float3 wash = under / hits * enclosed * 0.40;
+                gA.rgb = max(gA.rgb * step(0.0001, rawZ), wash);
+                rawZ = max(rawZ, underZ / hits);
+                coverage = max(coverage, enclosed * 0.85);
+            }
+        }
     }
 #endif
 #if EARTH_ENABLED == 3
@@ -944,6 +1032,24 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
 
     // Pigment saturation + coherent sunlit ridge crest lift.
     float lum = dot(albedo, float3(0.2126, 0.7152, 0.0722));
+#if EARTH_ENABLED == 3
+    float focalSeam = 0.0;
+    if (Memory.x > 0.001)
+    {
+        // 008: What lay here before tints what passes through now, strongest along old tide lines.
+        float4 trace = TraceIn.SampleLevel(LinearSampler, uv, 0);
+        float3 old = trace.rgb / max(trace.a, 1e-4);
+        float oldLum = max(dot(old, float3(0.2126, 0.7152, 0.0722)), 1e-4);
+        float3 oldHue = max(0.0, lerp(1.0, old / oldLum, 1.35));
+        float3 newHue = albedo / max(lum, 1e-4);
+        float novelty = smoothstep(0.10, 0.62, 1.0 - dot(normalize(oldHue + 1e-4), normalize(newHue + 1e-4)));
+        float depthOfTrace = smoothstep(0.015, 0.30, trace.a);
+        float tideline = pow(0.5 + 0.5*cos(15.0*log2(1.0 + 9.0*trace.a)), 6.0);
+        float stain = saturate(Memory.x * novelty * depthOfTrace * (0.20 + 0.72*tideline));
+        albedo = lerp(albedo, oldHue * clamp(lum, 0.05, 0.5), stain);
+        lum = dot(albedo, float3(0.2126, 0.7152, 0.0722));
+    }
+#endif
     albedo = max(0.0, lerp(lum.xxx, albedo, lerp(0.92, 1.44, saturate(Medium.w * 0.75))));
     float crestFactor = smoothstep(0.22, 0.78, NdotL * shadow * ao) * smoothstep(0.58, 0.22, uvZ) * smoothstep(0.35, 1.8, localDensity);
 #if EARTH_ENABLED == 3
@@ -1050,6 +1156,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
             float seamBand = curvature * align * zGate * smoothstep(0.32, 1.35, localDensity) * shadow * (0.30 + 0.70 * ao);
             float focalRidge = smoothstep(0.06, 0.42, seamBand) * (0.45 + 0.55 * saturate(graze * 1.8 + silk * 1.4));
 
+            focalSeam = focalRidge;
             // Keep overall body calm and velvety so the single narrow ridge commands attention.
             color *= 0.80 + 0.08 * Variation.y;
             float3 ridgeTint = lerp(lerp(albedo, bp.crestColor, 0.55), bp.crestColor, 0.45 * focalRidge);
@@ -1101,6 +1208,10 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     float grainFadeGate = smoothstep(0.0004, 0.0045, max(gA.r, max(gA.g, gA.b)));
     color *= grainFadeGate;
 #endif
+#endif
+#if EARTH_ENABLED == 3
+    // 010: In the quiet the body goes dark and one seam stays lit.
+    if (Memory.w > 0.001) color *= lerp(1.0, 0.035 + 1.15*saturate(focalSeam*1.4) + 0.10*pow(1.0 - NdotV, 3.0)*shadow, Memory.w);
 #endif
     color *= depthFade * Grade.z;
 
@@ -1255,6 +1366,39 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
 #if EARTH_ENABLED == 3
     if (EarthPass >= 10)
     {
+        if (EarthPass >= 12 && FocusParams.z > 0.001)
+        {
+            // 007: Average the shifted samples along the motion of the nearest grain, gaps included,
+            // so an edge covers part of a pixel instead of switching it on and off.
+            float nearA = 1e6; int2 nearPx = int2(px);
+            float3 m1 = 0, m2 = 0;
+            [unroll] for (int jy = -1; jy <= 1; ++jy)
+            [unroll] for (int jx = -1; jx <= 1; ++jx)
+            {
+                int2 c = clamp(int2(px) + int2(jx, jy), 0, int2(size) - 1);
+                float a = GBufferA[c].a; float az = a > 1.5 ? a - 2.0 : a;
+                if (a > 0.0001 && az < nearA) { nearA = az; nearPx = c; }
+                float3 n = CurrentLit[c].rgb; m1 += n; m2 += n * n;
+            }
+            m1 /= 9.0; m2 /= 9.0;
+            if (dot(m2, 1.0) <= 1e-10) { OutputImage[px] = float4(0, 0, 0, 1); return; }
+            float2 back = (float2(px) + 0.5) * Grade.xy - (nearA < 1e5 ? GBufferB[nearPx].zw : 0.0);
+            if (any(back < 0.0) || any(back > 1.0)) { OutputImage[px] = float4(cur, 1.0); return; }
+            // Catmull-Rom history keeps slow grains from blurring as they are resampled.
+            float2 sp = back * float2(size), tc = floor(sp - 0.5) + 0.5, f = sp - tc;
+            float2 w0 = f*(-0.5 + f*(1.0 - 0.5*f)), w1 = 1.0 + f*f*(-2.5 + 1.5*f), w2 = f*(0.5 + f*(2.0 - 1.5*f)), w3 = f*f*(-0.5 + 0.5*f);
+            float2 w12 = w1 + w2, t0 = (tc - 1.0)*Grade.xy, t3 = (tc + 2.0)*Grade.xy, t12 = (tc + w2/w12)*Grade.xy;
+            float3 past = PrevLit.SampleLevel(LinearSampler, float2(t12.x, t0.y), 0).rgb * (w12.x*w0.y)
+                + PrevLit.SampleLevel(LinearSampler, float2(t0.x, t12.y), 0).rgb * (w0.x*w12.y)
+                + PrevLit.SampleLevel(LinearSampler, t12, 0).rgb * (w12.x*w12.y)
+                + PrevLit.SampleLevel(LinearSampler, float2(t3.x, t12.y), 0).rgb * (w3.x*w12.y)
+                + PrevLit.SampleLevel(LinearSampler, float2(t12.x, t3.y), 0).rgb * (w12.x*w3.y);
+            past /= w12.x*w0.y + w0.x*w12.y + w12.x*w12.y + w3.x*w12.y + w12.x*w3.y;
+            float3 dev = sqrt(max(0.0, m2 - m1*m1)) * 1.35;
+            past = clamp(past, max(0.0, m1 - dev), m1 + dev);
+            OutputImage[px] = float4(lerp(cur, past, 0.90), 1.0);
+            return;
+        }
         // 006C: Adaptive temporal resolve with depth/disocclusion rejection, variance clipping,
         // zero trails into newly uncovered black, and crisp trail-free dust.
         if (rawZ <= 0.0001 || FocusParams.z <= 0.001)
@@ -1439,6 +1583,13 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     // speedPx already scales with focal (and output resolution); avoid double-scaling by scale.
     float stretch = min(baseRadius * 1.18, speedPx * 0.0055 * FocusVertex.x);
     if (dust) stretch *= 0.45;
+    if (EarthPass >= 12 && !dust)
+    {
+        // 007: Grains in a thinning sheet spread to hold the surface; strays shrink to powder.
+        float held = DensityIn.SampleLevel(LinearSampler, uv, 0);
+        baseRadius *= lerp(0.72, 1.0, smoothstep(0.02, 0.22, held)) * (1.0 + 0.42*smoothstep(0.12, 0.5, held)*(1.0 - smoothstep(1.4, 3.2, held)));
+        baseRadius = max(baseRadius, minSafeRadius);
+    }
 #else
     float baseRadius = lerp(1.18, 1.88, rGrain * rGrain) * scale * GrainSize * bp.grainScale * fade;
     baseRadius *= clamp(4.2 / viewZ, 0.76, 1.32);
@@ -1468,6 +1619,9 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     // live sheets in Z so they never punch dark opaque dots into bright foreground folds.
     float birthDeathFade = smoothstep(0.0, 0.42, fade);
     ndcZ = saturate(ndcZ + (1.0 - birthDeathFade) * 0.16);
+#endif
+#if EARTH_ENABLED == 3
+    px += FocusVertex.zw;
 #endif
     o.Position = float4(2.0 * px / screenSize, ndcZ, 1.0);
     o.LocalUV = corner;

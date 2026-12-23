@@ -368,19 +368,30 @@ void ACurrentHUD::DrawHUD()
 	if (bReview)
 	{
 		++Frame;
-		bCapture = bProbe ? Frame >= 360 && Frame <= 365 :
-			bSpot ? Frame == 360 || Frame == 361 :
-			bClip ? Frame >= 240 && Frame < 540 :
-			Frame == 90 || Frame == 360 || Frame == 361 || Frame == 900 || Frame == 1800 ||
-			(bLiquid && Frame == 450) || (bLong && (Frame == 3600 || Frame == 5400 || Frame == 9000));
-		if (bCycle && (Frame == 6300 || Frame == 11700 || Frame == 14400 || Frame == 16800)) bCapture = true;
+		// -Every=N captures an even contact sheet through -Until=M.
+		int32 Every = 0;
+		FParse::Value(FCommandLine::Get(), TEXT("Every="), Every);
+		auto Captured = [&](int32 F)
+		{
+			if (Every > 0) return F % Every == 0;
+			return bProbe ? F >= 360 && F <= 365 :
+				bSpot ? F == 360 || F == 361 :
+				bClip ? F >= 240 && F < 540 :
+				F == 90 || F == 360 || F == 361 || F == 900 || F == 1800 ||
+				(bLiquid && F == 450) || (bLong && (F == 3600 || F == 5400 || F == 9000)) ||
+				(bCycle && (F == 6300 || F == 11700 || F == 14400 || F == 16800));
+		};
+		bCapture = Captured(Frame);
 		if (bProbe && Frame > 360)
 		{
 			Params.Delta = 0;
 			Params.Liquid.View = Frame - 360;
 			if (Frame == 364) Params.Matter.Samples = 256;
 		}
-		Params.Liquid.SkipImage = !bCapture;
+		// From 007 on, a still needs the frames before it, as live playback has.
+		bool bDraw = bCapture;
+		if (Params.Pigment.Pass >= 12) for (int32 Lead = 1; Lead <= 20 && !bDraw; ++Lead) bDraw = Captured(Frame + Lead);
+		Params.Liquid.SkipImage = !bDraw;
 	}
 	Elapsed += Steps / 60.0;
 	FTextureRenderTargetResource* Resource = Image->GameThread_GetRenderTargetResource();
@@ -395,8 +406,8 @@ void ACurrentHUD::DrawHUD()
 	{
 		if (bInCadenceBurst)
 		{
-			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD") };
-			const TCHAR* Series = Params.Pigment.Pass >= 8 ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 3)] : TEXT("GeoD");
+			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014") };
+			const TCHAR* Series = Params.Pigment.Pass >= 8 ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 11)] : TEXT("GeoD");
 			FString Name = FString::Printf(TEXT("Cadence_%s_%dfps"), Series, CadenceFps);
 			FString Tag;
 			if (FParse::Value(FCommandLine::Get(), TEXT("CaptureTag="), Tag) && !Tag.IsEmpty())
@@ -422,12 +433,12 @@ void ACurrentHUD::DrawHUD()
 		if (bCapture)
 		{
 			static const TCHAR* GeologyNames[] = { TEXT("GeoA"), TEXT("GeoB"), TEXT("GeoC"), TEXT("GeoD") };
-			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD") };
+			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014") };
 			const bool bNativeRef = Params.Matter.Mode == 7 && Params.Pigment.Pass == 7 && FParse::Param(FCommandLine::Get(), TEXT("NativeRef"));
 			const bool bCheckGeo = Params.Matter.Mode == 7 && Params.Pigment.Pass == 7 && FParse::Param(FCommandLine::Get(), TEXT("CheckGeo"));
 			const bool bFocus = Params.Matter.Mode == 7 && Params.Pigment.Pass >= 8;
 			const TCHAR* FluidName = Params.Matter.Mode == 7 ? (
-				bFocus ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 3)] :
+				bFocus ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 11)] :
 				bNativeRef ? TEXT("GeoDRef") :
 				bCheckGeo ? TEXT("GeoCheck") :
 				Params.Pigment.Pass >= 4 ? GeologyNames[Params.Pigment.Pass - 4] :
@@ -449,6 +460,8 @@ void ACurrentHUD::DrawHUD()
 			}
 			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("%s_%04d.png"), *Name, Frame), false, false);
 		}
-		if (Frame == (bProbe ? 375 : bSpot ? 370 : bClip ? 550 : bCycle ? 16810 : bLong ? 9010 : 1810)) FPlatformMisc::RequestExit(false);
+		int32 Until = 0;
+		FParse::Value(FCommandLine::Get(), TEXT("Until="), Until);
+		if (Frame == (Until > 0 ? Until + 10 : bProbe ? 375 : bSpot ? 370 : bClip ? 550 : bCycle ? 16810 : bLong ? 9010 : 1810)) FPlatformMisc::RequestExit(false);
 	}
 }
