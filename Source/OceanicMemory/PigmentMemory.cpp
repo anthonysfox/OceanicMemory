@@ -12,10 +12,12 @@
 
 namespace
 {
-TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010)."));
+TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010), 9 surge (011), 10 contours (012), 11 apparitions (013), 12 the full score (014)."));
 TAutoConsoleVariable<float> StainVar(TEXT("om.Stain"), 1.f, TEXT("008 how strongly old pigment tints new currents (0-2). Zero is the memory-off comparison."));
 TAutoConsoleVariable<float> RecallVar(TEXT("om.Recall"), 1.f, TEXT("009 how closely an earlier silhouette re-forms (0-2)."));
 TAutoConsoleVariable<float> RecallPeriodVar(TEXT("om.RecallPeriod"), 240.f, TEXT("009 simulated seconds between recollections (40-2000)."));
+TAutoConsoleVariable<int32> ActVar(TEXT("om.Act"), -1, TEXT("-1 seeded order, 0 none, 1 surge, 2 contours, 3 shell, 4 medusa, 5 bloom, 6 ray, 7 ribs. A chosen act repeats every slot."));
+TAutoConsoleVariable<float> ActPeriodVar(TEXT("om.ActPeriod"), 42.f, TEXT("Simulated seconds between acts (32-400)."));
 TAutoConsoleVariable<float> RestVar(TEXT("om.Rest"), 1.f, TEXT("010 depth of the quiet before a recollection (0-1)."));
 TAutoConsoleVariable<float> FocusResolveVar(TEXT("om.FocusResolve"), 0.15f, TEXT("006 spatial resolve smoothing blend (0-1)."));
 TAutoConsoleVariable<float> FocusFilmVar(TEXT("om.FocusFilm"), 0.55f, TEXT("006 surface film reconstruction strength (0-1)."));
@@ -104,6 +106,8 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, FocusParams)
 		SHADER_PARAMETER(FVector4f, Memory)
 		SHADER_PARAMETER(FVector4f, Past)
+		SHADER_PARAMETER(FVector4f, Act)
+		SHADER_PARAMETER(FVector4f, Stage)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, TraceIn)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, KeepsakeIn)
 	END_SHADER_PARAMETER_STRUCT()
@@ -130,6 +134,8 @@ class FPigmentVS : public FGlobalShader
 		SHADER_PARAMETER(int32, EarthPass)
 		SHADER_PARAMETER(uint32, PrimaryCount)
 		SHADER_PARAMETER(FVector4f, FocusVertex)
+		SHADER_PARAMETER(FVector4f, Act)
+		SHADER_PARAMETER(FVector4f, Stage)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -222,9 +228,47 @@ struct FRecollection
 	}
 };
 
+// One act per slot. Every act is seen before any repeats, and none follows itself.
+struct FAct
+{
+	int32 Kind = 0;
+	float Surge = 0, Contour = 0, Figure = 0;
+	FVector4f Stage = FVector4f(0, 0, 1, 0);
+	static int32 Choose(int32 Slot, int32 Pass, uint32 Seed)
+	{
+		const int32 Count = Pass >= 18 ? 7 : Pass >= 17 ? 2 : 1;
+		auto Deal = [&](int32 Round, int32* Bag)
+		{
+			FRandomStream Stream(int32((Seed + uint32(Round + 1) * 6151u) * 0x9E3779B1u));
+			for (int32 I = 0; I < Count; ++I) Bag[I] = I + 1;
+			for (int32 I = Count - 1; I > 0; --I) Swap(Bag[I], Bag[Stream.RandRange(0, I)]);
+		};
+		int32 Bag[7], Last[7];
+		Deal(Slot / Count, Bag);
+		if (Count > 2 && Slot >= Count)
+		{
+			Deal(Slot / Count - 1, Last);
+			if (Bag[0] == Last[Count - 1]) Swap(Bag[0], Bag[Count - 1]);
+		}
+		return Bag[Slot % Count];
+	}
+	FAct(double T, const FPigmentControls& PC, uint32 Seed)
+	{
+		if (PC.Pass < 16 || PC.Act == 0) return;
+		const int32 Slot = FMath::Max(0, FMath::FloorToInt(T / PC.ActPeriod));
+		Kind = PC.Act > 0 ? PC.Act : Choose(Slot, PC.Pass, Seed);
+		FRandomStream Stream(int32((Seed + uint32(Slot + 1) * 3571u) * 0x9E3779B1u));
+		const double Centre = PC.ActPeriod * (Slot + .56);
+		const float Rise = 8.f + 3.f * Stream.FRand();
+		const float Env = Swell(T, Centre, Rise, 8, 10);
+		(Kind == 1 ? Surge : Kind == 2 ? Contour : Figure) = Env;
+		Stage = FVector4f(1.1f * (Stream.FRand() - .5f), .55f * (Stream.FRand() - .5f), .86f + .3f * Stream.FRand(), 100.f * Stream.FRand());
+	}
+};
+
 FPigmentControls FPigmentControls::Read()
 {
-	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 8);
+	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 12);
 	const int32 Geology = FMath::Clamp(GeologyVar.GetValueOnGameThread(), 0, 4);
 	return {
 		Focus ? 7 + Focus : (Geology ? 3 + Geology : FMath::Clamp(EarthVar.GetValueOnGameThread(), 0, 3)),
@@ -242,7 +286,9 @@ FPigmentControls FPigmentControls::Read()
 		FMath::Clamp(StainVar.GetValueOnGameThread(), 0.f, 2.f),
 		FMath::Clamp(RecallVar.GetValueOnGameThread(), 0.f, 2.f),
 		FMath::Clamp(RecallPeriodVar.GetValueOnGameThread(), 40.f, 2000.f),
-		FMath::Clamp(RestVar.GetValueOnGameThread(), 0.f, 1.f)
+		FMath::Clamp(RestVar.GetValueOnGameThread(), 0.f, 1.f),
+		FMath::Clamp(ActVar.GetValueOnGameThread(), -1, 7),
+		FMath::Clamp(ActPeriodVar.GetValueOnGameThread(), 32.f, 400.f)
 	};
 }
 
@@ -312,6 +358,11 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		const float Recall = Pass >= 14 && Keepsake ? Swell(A.Time, R.Centre, 13, 9, 15) : 0.f;
 		const float Rest = Pass >= 15 ? Swell(A.Time, R.Centre - 27, 11, 8, 13) : 0.f;
 		A.Memory = FVector4f(Pass >= 13 ? PC.Stain : 0.f, Pass >= 13 ? 1.f : 0.f, Recall * PC.Recall, Rest * PC.Rest);
+		// Acts give way to the quiet and to a returning shape.
+		const FAct Now(A.Time, PC, Seed);
+		const float Room = (1.f - FMath::Clamp(Rest, 0.f, 1.f)) * (1.f - FMath::Clamp(Recall, 0.f, 1.f));
+		A.Act = FVector4f(Now.Surge * Room, Now.Contour * Room, Now.Figure * Room, float(Now.Kind - 3));
+		A.Stage = Now.Stage;
 		// Remembered time, blend rate of the trace, tick index.
 		A.Past = FVector4f(float(R.Kept), float(FMath::Max(1.0 / (30.0 * 110.0), 1.0 / (Clock * 30.0 + 1.0))), float(FMath::RoundToInt(Clock * 30.0) & 3), 0);
 	};
@@ -540,6 +591,17 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		Draw->Vertex.Grade = Grade;
 		Draw->Vertex.Camera = Camera;
 		if (Pass) Draw->Vertex.Camera.Z = Delta;
+		{
+			auto* Score = MakeParams();
+			Score->Time = float(Clock + Remainder / 30.0);
+			SetMemory(*Score);
+			Draw->Vertex.Act = Score->Act;
+			Draw->Vertex.Stage = Score->Stage;
+			// The surge moves the image itself, so motion vectors need its previous height.
+			Score->Time = FMath::Max(0.f, Score->Time - Delta);
+			SetMemory(*Score);
+			Draw->Vertex.Act.Y = Score->Act.X;
+		}
 		Draw->RenderTargets[0] = FRenderTargetBinding(GBufferA, ERenderTargetLoadAction::EClear);
 		Draw->RenderTargets[1] = FRenderTargetBinding(GBufferB, ERenderTargetLoadAction::EClear);
 		Draw->RenderTargets.DepthStencil = FDepthStencilBinding(
@@ -579,6 +641,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		{
 			Shade->Time = float(Clock + Remainder / 30.0);
 			if (Pass >= 6) GeologyScore(*Shade);
+			SetMemory(*Shade);
 		}
 		Shade->DensityIn = Density;
 		Shade->GBufferA = GBufferA;

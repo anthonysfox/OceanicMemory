@@ -22,6 +22,8 @@ struct FPigmentControls
 	float Recall;
 	float RecallPeriod;
 	float Rest;
+	int32 Act;
+	float ActPeriod;
 	static FPigmentControls Read();
 };
 
