@@ -1,10 +1,10 @@
 # Oceanic Memory
 
-A generative artwork that runs in real time in Unreal Engine 5.9. About 1.4 million grains of pigment drift through a simulated current against black. The water remembers some of the shapes it makes and later gathers itself back into them. A solo piano piece is composed as it plays, from the same clock and the same memories.
+A personal generative artwork, made in Unreal Engine 5.9. About 1.4 million grains of pigment drift through a simulated current against black. The water remembers some of the shapes it makes and later gathers itself back into them. A solo piano piece is composed as it plays, from the same clock and the same memories.
 
 ![A current of teal and violet grains parting around a dark hollow](Docs/readme-parting.jpg)
 
-There are no video files, samples or trained models. Everything you see and hear is computed on your own machine from a seed, and each date has its own sequence. The starting point was the pull of sitting with Refik Anadol's *Unsupervised* at MoMA.
+It runs live at 4K. There are no video files, samples or trained models behind it, and each date has its own sequence. The starting point was the pull of sitting with Refik Anadol's *Unsupervised* at MoMA.
 
 ## What happens
 
@@ -12,63 +12,31 @@ The water moves slowly through six landscapes: ocean, ice, desert, volcano, wood
 
 ![Blue ocean folds beside a gold whirlpool in the desert](Docs/readme-ocean-desert.jpg)
 
-While this goes on, the program looks for clear shapes in the current and keeps a few of them. About a minute in, the water thins and goes nearly dark. Then the grains gather into one of the kept shapes, in whatever colors are there now. It drifts into a second shape and lets go. What came back replaces part of the memory, so a shape is a little different every time it returns.
+About a minute in, the water thins and goes nearly dark. Then the grains gather into a shape the current made earlier, in whatever colors are there now. It drifts into a second shape and lets go. The first return comes at about two minutes, and the later ones are a little over four minutes apart.
 
 ![A desert current on the left, and the same shape returning later on the right](Docs/evolution/018-return.jpg)
 
-The piano follows along. Each kept shape has its own phrase. The music settles before the dark, asks a short question near the end of it, and answers when the shape returns with its phrase slightly changed.
+The piano follows along. Each remembered shape has its own phrase. The music settles before the dark, asks a short question near the end of it, and answers when the shape returns with its phrase slightly changed.
 
-The first return is at about two minutes. After that they come roughly every four and a quarter minutes, so give it at least ten.
+![About four minutes of simulated time, from ocean through ice to desert](Docs/evolution/018-sequence.jpg)
 
-## Running it
+## How it works
 
-You need:
+**The water.** A fluid simulation on the graphics card carries every grain. The grains are lit and shaded by how densely they gather, which is what makes loose powder read as folds of cloth or stone. Each landscape changes the forces as well as the palette, so ice steps apart and dunes lean into the wind.
 
-- Windows 11 and a DirectX 12 graphics card. I've only run it on an RTX 3080 with 12 GB, where it holds 60 fps at 4K.
-- Unreal Engine 5.9.
-- Visual Studio with the C++ tools for Unreal. The Visual Studio Installer can import the list from [.vsconfig](.vsconfig).
+**The memory.** Once a second during certain stretches, the program looks at a small silhouette of the current and scores what it sees. It favors clear outlines, hooks and hollows, and anything unlike the shapes it already has. It holds five shapes at a time, stored as real grains with their positions and pigment.
 
-In PowerShell, from the project folder:
+**The return.** As the water thins, grains fall asleep. They wake up inside the remembered shape, with part of it always missing and the current still pulling at it. When the shape is at its fullest, the program records it again, and that replaces 42% of the memory. A shape is a little different every time it comes back.
 
-```powershell
-# Only if Unreal isn't in D:\UE_5.9
-$env:UE_ROOT = "C:\Program Files\Epic Games\UE_5.9"
+**The music.** The piano is written one bar at a time and synthesized as it plays, with felt, key and pedal sounds. The landscape sets the key. The same schedule that brings a shape back tells the music when to settle, go quiet and answer, so the picture and the piano stay together. It can also send its notes over the network to Logic on a Mac, to be played by a sampled piano. I haven't tried that with the real Mac yet.
 
-.\LivingCurrent.cmd build
-.\LivingCurrent.cmd 024
-```
+**The sequence.** Everything comes from one number, the seed, which is normally today's date. The light also follows the time of day.
 
-Close the Unreal editor before you build. The build cache takes about 3 GB.
+The simulation and rendering are in [Shaders](Shaders). The memory's schedule is in [Remembrance.h](Source/OceanicMemory/Remembrance.h) and the music is in [Nocturne.cpp](Source/OceanicMemory/Nocturne.cpp).
 
-| Command | What it does |
-| --- | --- |
-| `.\LivingCurrent.cmd 024` | The newest version, fullscreen 4K at 60 fps, with sound |
-| `.\LivingCurrent.cmd 024-120` | The same at up to 120 fps |
-| `.\LivingCurrent.cmd remember1080` | An earlier version with strings and glass, in a 1080p window |
-| `.\LivingCurrent.cmd score024 600` | Writes ten minutes of the piano to `Saved\Score024.wav` and `.mid` |
+## How it got here
 
-Alt+F4 closes it.
-
-### Settings
-
-Press the backtick key while it runs and type one of these.
-
-| Setting | Effect |
-| --- | --- |
-| `om.Speed 0.35` | How fast the water moves |
-| `om.Sound 0.8` | Volume, from 0 to 1 |
-| `om.Seed 5` | A different sequence |
-| `om.ReturnPeriod 110` | A longer wait between returns. The default is 66 |
-| `om.Recall 0.6` | How firmly a shape comes back |
-| `om.Rest 0.5` | How dark the quiet gets |
-
-### Playing it through Logic on a Mac
-
-The artwork can send its piano over your network to a Mac as live MIDI, so Logic can play it with a better instrument. Nothing extra needs installing on either computer. I've tested this against another program on the same PC and not yet with a real Mac. The steps are in [EVOLUTION.md](EVOLUTION.md#played-live-by-logic).
-
-## Versions
-
-Every step of the project can still be launched.
+The project has moved in small numbered versions, and I've kept all of them.
 
 | Versions | What changed |
 | --- | --- |
@@ -76,26 +44,8 @@ Every step of the project can still be launched.
 | 007 to 017 | Velvet edges, color memory, near darkness, and figures that almost form, such as a shell or a ribcage |
 | 018 | The figures are gone. The water only returns to shapes it made itself |
 | 019 to 022 | Music, first for a small group of instruments |
-| 023 and 024 | Solo piano |
+| 023 and 024 | Solo piano, then longer passages with more than one voice |
 
-Versions 007 onward launch as `007`, `008` and so on. The earlier ones have names, listed in [TECHNICAL.md](TECHNICAL.md).
+![A medusa becoming ribs, then coming apart, from version 014](Docs/evolution/014.jpg)
 
-![About four minutes of simulated time, from ocean through ice to desert](Docs/evolution/018-sequence.jpg)
-
-## How it works
-
-The simulation and rendering are compute shaders in [Shaders](Shaders), driven by a small C++ module in [Source/OceanicMemory](Source/OceanicMemory). There are no levels or assets to open, and the project runs in an empty map.
-
-- [Remembrance.h](Source/OceanicMemory/Remembrance.h) decides when a shape leaves or returns. The picture and the music both read it, which keeps them together.
-- [DeepMemory.usf](Shaders/DeepMemory.usf) moves and draws the grains, and handles keeping a shape and coming back to it.
-- [Nocturne.cpp](Source/OceanicMemory/Nocturne.cpp) writes the music one bar at a time and synthesizes the piano.
-- [LiveKeys.cpp](Source/OceanicMemory/LiveKeys.cpp) sends the notes to a Mac.
-
-With [uv](https://docs.astral.sh/uv/) installed, `uv run Tests/check.py` runs sixteen checks on the picture, the music and the frame timing. Close Unreal first. A few compare against images rendered on my RTX 3080, so they may fail on other hardware.
-
-## More to read
-
-- [EVOLUTION.md](EVOLUTION.md) covers each version from 007 on, with what to watch and listen for.
-- [ART_DIRECTION.md](ART_DIRECTION.md) says what the piece should feel like.
-- [TECHNICAL.md](TECHNICAL.md) has the rendering, the settings and every command.
-- [PROGRESS.md](PROGRESS.md) is the working log, with measurements and what hasn't been tested.
+[EVOLUTION.md](EVOLUTION.md) goes through the later versions one by one, [ART_DIRECTION.md](ART_DIRECTION.md) says what the piece should feel like, and [PROGRESS.md](PROGRESS.md) is the working log.
