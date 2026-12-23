@@ -1,3 +1,15 @@
+# Prototype 022 — Taking Turns
+
+Run `.\LivingCurrent.cmd 022`. Same picture. Level, sparse music with a MIDI file for Logic.
+
+- **Built:** piano, cello and pad take turns over a four-chord loop at a fixed 54 bpm. Muffled piano, pedal sounds, faint hiss. `score022` also writes `Saved\Score022.mid`.
+- **Checked:** three seeds of 760 s, 12 quiets, no faults, 7–11 dB below the return. The piano rests in at least 41% of bars, plays 31 s at most, and has at most 27 notes a minute. The loudest passage is 4.6 dB over the middle. The MIDI file parses, and every note on has its note off.
+- **Corrected along the way:** the first version was too soft overall, its quiets barely dropped, and one stretch had 58 s of piano.
+- **Unchanged:** 019, 020 and 021 wrote identical test samples. Two 1080p stills match 020.
+- **Suite:** all thirteen checks pass on this build.
+- **Unjudged:** nobody has heard 022, and the MIDI file has not been opened in Logic.
+- **Next, if wanted:** Spitfire through Logic from the MIDI file, then a live network link to the Mac, then the public domain Knight upright from VCSL so the piece can play without the Mac.
+
 # Prototype 021 — One Theme
 
 Run `.\LivingCurrent.cmd 021`. Same picture, music in a modern neoclassical manner, at Anthony's suggestion.
@@ -7,7 +19,7 @@ Run `.\LivingCurrent.cmd 021`. Same picture, music in a modern neoclassical mann
 - **Corrected along the way:** two tunes overlapped in the first minute, and some chords bent the sigh out of shape.
 - **Unchanged:** 019 and 020 wrote identical samples in the 180 s and 760 s tests. Two 1080p stills match 020.
 - **Suite:** all twelve checks pass on this build.
-- **Unjudged:** nobody has heard 021. The exposed piano is the likeliest weakness.
+- **Heard:** Anthony found the constant piano tiring.
 
 # Prototype 020 — The Music Finishes Its Sentence
 

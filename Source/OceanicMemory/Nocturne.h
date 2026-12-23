@@ -18,8 +18,12 @@ struct FScoreInput
 	float Volume = 1;
 	bool bCadence = false;    // 020: the music settles before each quiet and is answered after it
 	bool bTheme = false;      // 021: one theme, a flowing left hand and a slow build
+	bool bSpare = false;      // 022: few notes, a level voice, and instruments that take turns
 	int32 Returning = 0;      // 020: the landscape at the next return
 };
+
+// One note for a music program to play. Tracks: 0 piano, 1 cello, 2 the held note, 3 pad.
+struct FScoreNote { double At; int32 Track, Note; float Velocity, Length; };
 
 // Writes one piece of music as it plays it: felt piano, strings, a low voice, glass and air in one room.
 class FNocturne
@@ -29,6 +33,7 @@ public:
 	~FNocturne();
 	void Render(float* Stereo, int32 Frames, const FScoreInput& In);
 	TArray<FString> Log;      // every note, when bLog is set
+	TArray<FScoreNote> Notes; // the same, for a MIDI file
 	bool bLog = false;
 private:
 	struct FImpl;

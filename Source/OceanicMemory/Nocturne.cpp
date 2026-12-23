@@ -222,7 +222,8 @@ struct FNocturne::FImpl
 	FBowed Thread;                // 020: the one note held through the quiet
 	bool bAsked = false;
 	TArray<FSung> Sung;           // 021: phrases under way, given out a bar at a time
-	int32 LastBass = 41, CelloNote = 53;
+	int32 LastBass = 41, CelloNote = 53, Role = 0, LastLead = 1;
+	bool bPianoLast = false;
 	double Broad = 1;             // 020: bars lengthen as the music settles
 	double VoiceOff = 0;
 	float StringsLevel = 0, StringsGoal = 0, Cutoff = 900, CutoffGoal = 900;
@@ -233,6 +234,11 @@ struct FNocturne::FImpl
 	FLine Pre[2], Diff[2][3], Tank[8];
 	float Damp[8] = {}, Lfo = 0, HighL = 0, HighR = 0, WasL = 0, WasR = 0, Limit = 1;
 	TArray<FString>* Log = nullptr;
+	TArray<FScoreNote>* Notes = nullptr;
+	int32 PadNote[4] = { -1, -1, -1, -1 };  // where each held pad note sits in Notes
+	int32 ThreadNote = -1;
+	bool bMuffled = false;
+	float Hiss = 0;
 
 	explicit FImpl(double InRate) : Rate(InRate), Dt(1.0 / InRate)
 	{
@@ -280,6 +286,7 @@ struct FNocturne::FImpl
 				float Amp = Level * FMath::Exp(-F / Hard) / FMath::Pow(float(N), .55f) * (.25f + .75f * FMath::Abs(FMath::Sin(N * PI / 7.6f)));
 				if (N == 1) Amp *= 1.15f * FMath::GetMappedRangeValueClamped(FVector2f(40.f, 110.f), FVector2f(.35f, 1.f), F0);
 				if (bClose) Amp *= .72f + .56f * Wood.FRand();
+				if (bMuffled) Amp *= 1.12f * FMath::Exp(-F / 2100.f);
 				const float T = T0 / (1.f + .16f * (N - 1) + F * F * 6e-8f);
 				const float Split = F * (.00016f + .00022f * R.FRand());
 				Ring(F - Split, Amp * .62f, T * .42f);
@@ -292,6 +299,13 @@ struct FNocturne::FImpl
 			S.DampRate = FMath::Exp(-6.9f * float(Dt) / FMath::GetMappedRangeValueClamped(FVector2f(36.f, 84.f), FVector2f(1.5f, .7f), Note));
 			S.Send = .34f;
 			if (bClose) { S.Send = .22f; S.Knock = .010f + .034f * Velocity; S.KnockDecay = FMath::Exp(-6.9f * float(Dt) / .045f); S.Rise = int32(FMath::Lerp(.009f, .003f, Velocity) * Rate); }
+		}
+		else if (VoiceKind == 4)
+		{
+			// The pedal: a soft wooden sound with no pitch.
+			S.Knock = .06f * Velocity;
+			S.KnockDecay = FMath::Exp(-6.9f * float(Dt) / .16f);
+			S.Rise = int32(.012f * Rate); S.Off = .3; S.Send = .15f;
 		}
 		else
 		{
@@ -350,6 +364,8 @@ struct FNocturne::FImpl
 	void Play(double At, int32 VoiceKind, float Note, float Velocity, float Length, float Pan, const TCHAR* Why)
 	{
 		Queue.Add({ At, VoiceKind, Note, FMath::Clamp(Velocity, .02f, 1.f), Length, Pan });
+		if (VoiceKind == 4) return;
+		if (Notes && VoiceKind != 1) Notes->Add({ At, VoiceKind == 2 ? 1 : 0, int32(Note), Velocity, Length });
 		if (Log) Log->Add(FString::Printf(TEXT("%.3f,%s,%d,%.3f,%.2f,%s"), At, VoiceKind == 0 || VoiceKind == 3 ? TEXT("piano") : VoiceKind == 1 ? TEXT("glass") : TEXT("low voice"), int32(Note), Velocity, Length, Why));
 	}
 
@@ -400,7 +416,30 @@ struct FNocturne::FImpl
 	{
 		if (Note > 0) { Thread.Note = Note; Thread.Goal = Hz(float(Note)); if (Thread.Level < .01f) Thread.Freq = Thread.Goal; }
 		Thread.Target = Note > 0 ? 1.f : 0.f;
+		if (Notes && ThreadNote >= 0) { (*Notes)[ThreadNote].Length = float(At - (*Notes)[ThreadNote].At); ThreadNote = -1; }
+		if (Notes && Note > 0) ThreadNote = Notes->Add({ At, 2, Note, .22f, 30.f });
 		if (Log) Log->Add(FString::Printf(TEXT("%.3f,strings,%d,%.3f,0,%s"), At, Thread.Note, Thread.Target, Note > 0 ? TEXT("thread begins") : TEXT("thread ends")));
+	}
+
+	void GiveOut(double At, double Stretch, int32 Chord, FRandomStream& R)
+	{
+		// Give out this bar of every phrase under way.
+		for (int32 L = Sung.Num() - 1; L >= 0; --L)
+		{
+			const FSung& G = Sung[L];
+			const float First = float((Bar - G.From) * BarBeats + G.FirstBeat);
+			for (int32 I = 0; I < G.Notes.Num(); ++I)
+			{
+				const FTone& N = G.Notes[I];
+				if (N.Start < First - .01f || N.Start >= First + BarBeats - .01f) continue;
+				const float Arc = .82f + .26f * FMath::Sin(PI * (I + .6f) / (G.Notes.Num() + .4f)) - (I == G.Notes.Num() - 1 ? .12f : 0.f);
+				// The sigh always falls by one step, onto whatever the harmony allows.
+				const int32 Step = I == G.Notes.Num() - 2 ? Settled(G.Notes.Last(), Chord) + 1 : Settled(N, Chord);
+				Play(At + (N.Start - First) * Beat * Stretch + .018 + .014 * R.FRand(), G.Voice, SungPitch(Step) + G.Shift, G.Velocity * Arc * (.95f + .1f * R.FRand()),
+					float(N.Length * Beat * Stretch + .55), .06f + .012f * N.Step, G.Why);
+			}
+			if (First + BarBeats >= 16) Sung.RemoveAt(L);
+		}
 	}
 
 	// ---- 021: one theme, a left hand that flows with the water, and a slow build ----
@@ -585,23 +624,7 @@ struct FNocturne::FImpl
 		if (Now != 1 && Now != 2 && Now != 5 && Thread.Target > 0) HoldThread(At, 0);
 		if (Ebb > .3f || (S.Event == 1 && Event > .4f)) bCello = true;
 
-		// Give out this bar of every phrase under way.
-		for (int32 L = Sung.Num() - 1; L >= 0; --L)
-		{
-			const FSung& G = Sung[L];
-			const float First = float((Bar - G.From) * BarBeats + G.FirstBeat);
-			for (int32 I = 0; I < G.Notes.Num(); ++I)
-			{
-				const FTone& N = G.Notes[I];
-				if (N.Start < First - .01f || N.Start >= First + BarBeats - .01f) continue;
-				const float Arc = .82f + .26f * FMath::Sin(PI * (I + .6f) / (G.Notes.Num() + .4f)) - (I == G.Notes.Num() - 1 ? .12f : 0.f);
-				// The sigh always falls by one step, onto whatever the harmony allows.
-				const int32 Step = I == G.Notes.Num() - 2 ? Settled(G.Notes.Last(), Here.Chord) + 1 : Settled(N, Here.Chord);
-				Play(At + (N.Start - First) * Beat * Stretch + .018 + .014 * R.FRand(), G.Voice, SungPitch(Step) + G.Shift, G.Velocity * Arc * (.95f + .1f * R.FRand()),
-					float(N.Length * Beat * Stretch + .55), .06f + .012f * N.Step, G.Why);
-			}
-			if (First + BarBeats >= 16) Sung.RemoveAt(L);
-		}
+		GiveOut(At, Stretch, Here.Chord, R);
 		// The cello moves as little as it can, a sixth or so beneath the tune.
 		if (bCello)
 		{
@@ -617,6 +640,160 @@ struct FNocturne::FImpl
 			Play(At + .05, 2, float(Best), Now == 3 ? .34f : .24f, float(Long + .7), 0, TEXT("cello"));
 		}
 		++Bar; ++PhraseBar; ++SectionBar;
+	}
+
+	// ---- 022: a short loop, few notes, and instruments that take turns ----
+
+	void Pad(double At, int32 Chord, bool bOn)
+	{
+		if (bOn) Voice4(Chord);
+		for (int32 I = 0; I < 4; ++I)
+		{
+			FBowed& A = Strings[I]; FBowed& B = Strings[I + 4];
+			FBowed& Held = A.Target > 0 ? A : B; FBowed& Free = A.Target > 0 ? B : A;
+			if (bOn && Held.Note == Voicing[I] && Held.Target > 0) continue;
+			Held.Target = 0;
+			if (Notes && PadNote[I] >= 0) { (*Notes)[PadNote[I]].Length = float(At - (*Notes)[PadNote[I]].At); PadNote[I] = -1; }
+			if (!bOn) continue;
+			Free.Note = Voicing[I]; Free.Freq = Free.Goal = Hz(float(Voicing[I])); Free.Target = I == 0 ? 1.f : .82f;
+			if (Notes) PadNote[I] = Notes->Add({ At, 3, Voicing[I], .22f, 9.f });
+		}
+	}
+
+	void ComposeSpare(const FScoreInput& In)
+	{
+		const double T = In.Time + .5 * BarBeats * Beat * In.Speed;
+		const FRemembrance S(T, In.Period, In.Seed, In.Act);
+		const double X = S.X, At = NextBar, BarTime = FMath::Max(.01, BarBeats * Beat * In.Speed);
+		auto R = Draws(In.Seed, 160000u + uint32(Bar));
+		bMuffled = true;
+
+		// Sections as in 021. The pulse never changes.
+		const double ToDark = X < -17 ? (-17 - X) / BarTime : 1e6;
+		int32 Now = X < -17 ? 0 : X < -7.5 ? 1 : X < 1.5 ? 2 : X < 9 ? 3 : 0;
+		if (Section == 5 && SectionBar < 4 && X < -11) Now = 5;
+		else if (Section >= 0 && Section != 1 && SectionBar % 2) Now = Section;
+		else if (Now == 0 && ToDark <= 4 && ToDark > 1) Now = 5;
+		if (Now != Section)
+		{
+			Section = Now; SectionBar = 0;
+			// The key changes only in the dark. Four chords go round until the next one.
+			if (KeyNow < 0 || Bar == 0) KeyNow = FMath::Clamp(In.Landscape, 0, 5);
+			if (Now == 1) KeyNow = FMath::Clamp(In.Returning, 0, 5);
+			Progression = Now == 1 ? 4 : Now == 5 ? 3 : Now == 0 && S.Cycle % 2 ? 1 : 0;
+		}
+		const FStep Here = Walk(Progression, SectionBar & 3);
+		Broad = 1;
+
+		// Who plays. 0 piano with the tune, 1 cello, 2 pad and room, 3 piano figure alone.
+		static const int32 Orders[3][6] = { { 0, 1, 2, 3, 1, 2 }, { 2, 0, 1, 2, 3, 1 }, { 1, 2, 3, 1, 2, 0 } };
+		auto Times = [&](int32 Number) { return FRemembrance::TimesReturned(Number, S.Cycle, In.Seed); };
+		auto Begin = [&](const FPhrase& P, int32 FirstBeat, float Velocity, int32 Kind, const TCHAR* Why) { Sung.Add({ P, Bar, FirstBeat, Velocity, Kind, Kind == 2 ? -12 : 0, Why }); };
+		if (Now == 0 && SectionBar % 4 == 0)
+		{
+			const int32 Block = SectionBar / 4;
+			// After a return this stretch still belongs to the cycle that is ending.
+			Role = Orders[Bar == Block * 4 ? 0 : 1 + (X > 0 ? S.Cycle : S.Cycle - 1) % 2][Block % 6];
+			const int32 Choosing = S.Cycle == 0 && X < 0 ? FMath::Min(Block, 1) : S.Choosing(T);
+			// A shape's phrase is always heard before the shape can return.
+			if (Choosing >= 0 && LastHeard != Choosing && Role > 1) Role = LastLead == 0 ? 1 : 0;
+			// The piano never takes two turns running.
+			if (bPianoLast && (Role == 0 || Role == 3)) Role = 1;
+			bPianoLast = Role == 0 || Role == 3;
+			if (Role < 2 && ToDark > 6)
+			{
+				FPhrase Answer = Reply();
+				Answer[5].Step = 2; Answer[6].Step = 3; Answer[7].Step = 5;   // climbs back over the third chord of the loop
+				const bool bNew = Choosing >= 0 && LastHeard != Choosing;
+				Begin(bNew ? Variation(Choosing, 0, In.Seed) : Answer, 0, Role ? .25f : .29f, Role ? 2 : 3, bNew ? TEXT("first heard") : TEXT("reply"));
+				if (bNew) LastHeard = Choosing;
+				LastLead = Role;
+			}
+		}
+		int32 Low1 = Pitch(Here.Bass + 7) % 12 + 36;
+		if (Low1 - LastBass > 6 && Low1 - 12 >= 33) Low1 -= 12;
+		if (Now != 1) LastBass = Low1;
+
+		const FPhrase From = Variation(S.From, Times(S.From) + 1, In.Seed);
+		// How much the left hand plays: 0 nothing, 1 the bass, 2 the bass and one answer, 3 the figure.
+		int32 Hand = 0;
+		bool bPad = false;
+		float PadLevel = .24f;
+		if (Now == 0) { Hand = Role == 0 ? 2 : Role == 3 ? 3 : 0; bPad = Role != 0; PadLevel = Role == 2 ? .34f : Role == 1 ? .22f : .16f; }
+		else if (Now == 5)
+		{
+			// Coming to rest, one note to a bar.
+			static const int32 Falls[2][4] = { { 7, 5, 4, 2 }, { 5, 3, 1, 0 } };
+			Hand = SectionBar < 3 ? 2 : 1;
+			const int32 Note = Falls[Draws(In.Seed, 90000u + uint32(S.Cycle)).RandRange(0, 1)][FMath::Min(SectionBar, 3)];
+			Play(At + (SectionBar == 3 ? .30 : .02), 3, SungPitch(Note), .28f - .025f * SectionBar, SectionBar == 3 ? 9.f : 4.2f, .1f, TEXT("settling"));
+			if (SectionBar == 3) { HoldThread(At, CommonTone(FMath::Clamp(In.Returning, 0, 5))); bAsked = false; }
+		}
+		else if (Now == 1)
+		{
+			if (Thread.Target <= 0) { HoldThread(At, CommonTone(KeyNow)); bAsked = false; }
+			if (!bAsked && (-7.5 - X) / BarTime <= 3.1)
+			{
+				bAsked = true;
+				int32 Count = 0; float Top = 0;
+				auto Pitched = [&](const FTone& N) { return SungPitch(Settled(N, Walk(0, int32(N.Start) / 4).Chord)); };
+				while (Count < From.Num() && From[Count].Start <= 4.01f) Top = FMath::Max(Top, Pitched(From[Count++]));
+				for (int32 I = 0; I < Count; ++I)
+					Play(At + From[I].Start * Beat + .015 * R.FRand(), 3, Pitched(From[I]) - (Top > 74 ? 12 : 0), .15f - .008f * I, float(From[I].Length * Beat + (I == Count - 1 ? 3.0 : .8)), .05f, TEXT("question"));
+			}
+		}
+		else if (Now == 2)
+		{
+			// The piano answers. Then it leaves the end of the phrase to the cello.
+			if (SectionBar == 0) Begin(From, 0, .31f, 3, TEXT("returning"));
+			if (SectionBar == 4) { Begin(From, 8, .25f, 2, TEXT("returning, again")); HoldThread(At, 0); }
+			Hand = SectionBar < 4 ? (SectionBar ? 2 : 1) : 0;
+			bPad = SectionBar >= 4;
+		}
+		else
+		{
+			// One shape becoming another: the cello carries both halves over the piano's figure. Nothing swells.
+			if (SectionBar == 0)
+			{
+				FPhrase P;
+				for (const FTone& N : From) if (N.Start < 8) P.Add(N);
+				for (const FTone& N : Variation(S.Into, Times(S.Into) + 1, In.Seed)) if (N.Start >= 8) P.Add(N);
+				Begin(P, 0, .27f, 2, TEXT("one becoming another"));
+			}
+			Hand = 3; bPad = true;
+		}
+		if ((Now == 0 || Now == 3) && Thread.Target > 0) HoldThread(At, 0);
+
+		if (Hand)
+		{
+			TArray<int32> Set; Tones(Here.Chord, Set);
+			// Bass, a fifth or so above it, the third of the chord, and the note that colours it.
+			auto Next = [&](int32 Above, int32 Pc) { int32 N = Above; while (N % 12 != Pc) ++N; return N; };
+			const int32 Rung[4] = { Low1, Next(Low1 + 7, Set[Low1 % 12 == Set[2] ? 0 : 2]), Next(52, Set[1]), Next(57, Set[3]) };
+			struct FHit { float When; int32 Rung; };
+			static const FHit Figures[3][4] = {
+				{ { 0, 0 }, { 1, 1 }, { 5 * Third, 2 }, { 3, 3 } },
+				{ { 0, 0 }, { 5 * Third, 1 }, { 2, 2 }, { 8 * Third, 3 } },
+				{ { 0, 0 }, { 2 * Third, 1 }, { 2, 3 }, { 3, 2 } } };
+			// One figure for a whole cycle, so it becomes familiar. The fourth bar leaves its end open.
+			const FHit* Figure = Figures[Draws(In.Seed, 170000u + uint32(S.Cycle)).RandRange(0, 2)];
+			const float Long = float(BarBeats * Beat);
+			Play(At, 3, float(Rung[0]), .20f, Long + .3f, -.3f, TEXT("bass"));
+			if (Hand == 2) Play(At + 2 * Beat + .012 * R.FRand(), 3, float(Rung[2]), .13f, 2.f * float(Beat) + .3f, -.1f, TEXT("figure"));
+			if (Hand == 3) for (int32 I = 1; I < ((SectionBar & 3) == 3 ? 2 : 4); ++I)
+				Play(At + Figure[I].When * Beat + .016 * R.FRand(), 3, float(Rung[Figure[I].Rung]), .135f + .02f * R.FRand(), Long - Figure[I].When * float(Beat) + .3f, -.25f + .12f * Figure[I].Rung, TEXT("figure"));
+			// The foot changes the pedal with each chord.
+			Play(FMath::Max(0.0, At + .05), 4, 0, .55f + .35f * R.FRand(), .3f, -.1f, TEXT(""));
+		}
+
+		Pad(At, Here.Chord, bPad);
+		StringsGoal = bPad ? PadLevel : 0.f;
+		CutoffGoal = FMath::Lerp(420.f, 760.f, Key().Bright);
+		SubGoal = Now == 1 ? .02f : .05f;
+		SubFreqGoal = Hz(float(Low1 > 40 ? Low1 - 12 : Low1));
+		AirGoal = .16f;
+		GiveOut(At, 1.0, Here.Chord, R);
+		++Bar; ++SectionBar;
 	}
 
 	void Compose(const FScoreInput& In)
@@ -889,7 +1066,8 @@ struct FNocturne::FImpl
 		float DL[Max] = {}, DR[Max] = {}, WL[Max] = {}, WR[Max] = {}, T[Max];
 		if (Clock >= NextBar)
 		{
-			if (In.bTheme) { ComposeTheme(In); NextBar += BarBeats * Beat * Broad * (1.0 + .04 * In.Night); }
+			if (In.bSpare) { ComposeSpare(In); NextBar += BarBeats * Beat; }
+			else if (In.bTheme) { ComposeTheme(In); NextBar += BarBeats * Beat * Broad * (1.0 + .04 * In.Night); }
 			else
 			{
 			Compose(In);
@@ -957,7 +1135,7 @@ struct FNocturne::FImpl
 		}
 		float VL[Max] = {}, VR[Max] = {};
 		Voice.Pan = -.15f;
-		Bow(Thread, VL, VR, N, .022f, 420.f, float(Dt / 2.2), .0014f);
+		Bow(Thread, VL, VR, N, In.bSpare ? .010f : .022f, 420.f, float(Dt / 2.2), .0014f);
 		Bow(Voice, VL, VR, N, .055f, 640.f + 260.f * Voice.Level, float(Dt / .28), .0032f);
 
 		const float SubWas = SubLevel, AirWas = AirLevel;
@@ -977,6 +1155,8 @@ struct FNocturne::FImpl
 				Air1[C] += .055f * (Noise() - Air1[C]); Air2[C] += .055f * (Air1[C] - Air2[C]); Air3[C] += .012f * (Air2[C] - Air3[C]);
 				(C ? DR : DL)[I] += (Air2[C] - Air3[C]) * Air * 4.f;
 			}
+			// 022: a little tape.
+			if (In.bSpare) { const float W = Noise(); Hiss += .5f * (W - Hiss); DL[I] += .0004f * Hiss; DR[I] += .0004f * (.6f * Hiss + .4f * W); }
 		}
 
 		// One room for everything: eight delay lines feeding each other, about six seconds long.
@@ -1004,7 +1184,7 @@ struct FNocturne::FImpl
 			// Remove any offset, keep a ceiling, and let it saturate before it could ever clip.
 			HighL = L - WasL + .9992f * HighL; WasL = L; HighR = R - WasR + .9992f * HighR; WasR = R;
 			Volume += (In.Volume - Volume) * float(Dt / .8);
-			const float G = 2.9f * Volume;
+			const float G = (In.bSpare ? 5.4f : 2.9f) * Volume;
 			Out[2 * I] = .89f * FMath::Tanh(HighL * G); Out[2 * I + 1] = .89f * FMath::Tanh(HighR * G);
 		}
 		Clock += N * Dt;
@@ -1017,8 +1197,51 @@ FNocturne::~FNocturne() = default;
 void FNocturne::Render(float* Stereo, int32 Frames, const FScoreInput& In)
 {
 	Impl->Log = bLog ? &Log : nullptr;
+	Impl->Notes = bLog ? &Notes : nullptr;
 	// Always the same block size, so what is played does not depend on the audio device.
 	for (int32 I = 0; I < Frames; I += 128) Impl->Block(Stereo + 2 * I, FMath::Min(128, Frames - I), In);
+}
+
+// A plain MIDI file at the piece's own tempo, one track to an instrument.
+static bool WriteMidi(const FString& Path, const TArray<FScoreNote>& Notes, double Seconds)
+{
+	constexpr int32 Ppq = 480;
+	static const char* Names[4] = { "Piano", "Cello", "Held note", "Pad" };
+	TArray<uint8> File;
+	auto Big = [](TArray<uint8>& Out, uint32 V, int32 Bytes) { while (Bytes--) Out.Add(uint8(V >> (8 * Bytes))); };
+	auto Wait = [](TArray<uint8>& Out, uint32 V) { for (int32 Shift = 21; Shift > 0; Shift -= 7) if (V >> Shift) Out.Add(uint8(0x80 | ((V >> Shift) & 127))); Out.Add(uint8(V & 127)); };
+	auto Text = [&](TArray<uint8>& Out, uint8 Kind, const char* S) { Out.Append({ 0, 0xFF, Kind, uint8(FCStringAnsi::Strlen(S)) }); Out.Append(reinterpret_cast<const uint8*>(S), FCStringAnsi::Strlen(S)); };
+	auto Chunk = [&](TArray<uint8>& Track) { Track.Append({ 0, 0xFF, 0x2F, 0 }); File.Append({ 'M', 'T', 'r', 'k' }); Big(File, Track.Num(), 4); File.Append(Track); };
+	File.Append({ 'M', 'T', 'h', 'd' }); Big(File, 6, 4); Big(File, 1, 2); Big(File, 5, 2); Big(File, Ppq, 2);
+	TArray<uint8> Head;
+	Text(Head, 3, "Oceanic Memory");
+	Head.Append({ 0, 0xFF, 0x51, 3 }); Big(Head, uint32(FMath::RoundToInt(Beat * 1e6)), 3);
+	Head.Append({ 0, 0xFF, 0x58, 4, 4, 2, 24, 8 });
+	Chunk(Head);
+	for (int32 T = 0; T < 4; ++T)
+	{
+		struct FEvent { int32 Tick, Note, Velocity; };
+		TArray<FScoreNote> Mine = Notes.FilterByPredicate([&](const FScoreNote& N) { return N.Track == T && N.At < Seconds; });
+		Mine.StableSort([](const FScoreNote& A, const FScoreNote& B) { return A.At < B.At; });
+		TArray<FEvent> Events;
+		for (int32 I = 0; I < Mine.Num(); ++I)
+		{
+			// A key has to come up before it can be struck again. The cello plays one note at a time.
+			double End = FMath::Min(Seconds, Mine[I].At + Mine[I].Length);
+			for (int32 J = I + 1; J < Mine.Num() && Mine[J].At < End; ++J) if (Mine[J].Note == Mine[I].Note || T == 1) { End = Mine[J].At + (Mine[J].Note != Mine[I].Note ? .04 : -.02); break; }
+			const int32 On = int32(FMath::RoundToInt(FMath::Max(0.0, Mine[I].At) / Beat * Ppq));
+			Events.Add({ On, Mine[I].Note, FMath::Clamp(FMath::RoundToInt(Mine[I].Velocity * 190.f), 18, 100) });
+			const int32 Up = FMath::Max(On + 10, int32(FMath::RoundToInt(End / Beat * Ppq)));
+			Events.Add({ Up, Mine[I].Note, 0 });
+		}
+		Events.StableSort([](const FEvent& A, const FEvent& B) { return A.Tick != B.Tick ? A.Tick < B.Tick : A.Velocity < B.Velocity; });
+		TArray<uint8> Track;
+		Text(Track, 3, Names[T]);
+		int32 Was = 0;
+		for (const FEvent& E : Events) { Wait(Track, E.Tick - Was); Was = E.Tick; Track.Append({ uint8((E.Velocity ? 0x90 : 0x80) | T), uint8(E.Note), uint8(E.Velocity) }); }
+		Chunk(Track);
+	}
+	return FFileHelper::SaveArrayToFile(File, *Path);
 }
 
 bool WriteScore(const FString& Path, double Seconds, double StartTime, TFunctionRef<FScoreInput(double)> At)
@@ -1036,6 +1259,7 @@ bool WriteScore(const FString& Path, double Seconds, double StartTime, TFunction
 		for (float V : Buffer) Pcm.Add(int16(FMath::RoundToInt(FMath::Clamp(V, -1.f, 1.f) * 32767.f)));
 	}
 	UE_LOG(LogTemp, Display, TEXT("Score: %.1f s of music in %.2f s"), Seconds, FPlatformTime::Seconds() - Began);
+	if (At(StartTime).bSpare) WriteMidi(FPaths::ChangeExtension(Path, TEXT("mid")), Music.Notes, Seconds);
 	TArray<uint8> File;
 	auto Put = [&](const void* Data, int32 Size) { File.Append(static_cast<const uint8*>(Data), Size); };
 	auto Word = [&](uint32 V) { Put(&V, 4); };

@@ -1,6 +1,20 @@
+# 022: Instruments that take turns
+
+**Start here:** `.\LivingCurrent.cmd 022`, or `022-120`. Same picture. `.\LivingCurrent.cmd score022 600` writes `Saved\Score022.wav` and `Saved\Score022.mid`.
+
+You said 021's constant piano was tiring, and asked for something stripped down, level and intimate.
+
+- **The piano rests.** Piano, cello and pad take turns of about 18 seconds. The piano never takes two turns running and is silent in about 40% of bars.
+- **Few notes.** About 27 piano notes a minute. One short figure is kept for a whole cycle so it becomes familiar.
+- **Level.** A steady 54 beats a minute, four chords going round, no swells. The key changes only in the dark.
+- **Human sounds.** A muffled piano with key thuds, a soft pedal at each chord, and faint tape hiss.
+- **Kept:** the settling, now one note to a bar, the held note, the question and the answer.
+
+**In Logic:** open `Score022.mid`, or drag it into an empty project and accept its tempo of 54. It has four tracks: Piano, Cello, Held note and Pad. Put a felt or soft piano, a solo cello, the same or a second cello, and a quiet string or synth pad on them. Leave the notes unquantized. The small timing differences are deliberate.
+
 # 021: One theme over a flowing left hand
 
-**Start here:** `.\LivingCurrent.cmd 021`, or `021-120`. The picture is the same as 019 and 020. `.\LivingCurrent.cmd score021 600` writes ten minutes of music to `Saved\Score021.wav`.
+**Launch:** `.\LivingCurrent.cmd 021`, or `021-120`. The picture is the same as 019 and 020. `.\LivingCurrent.cmd score021 600` writes ten minutes of music to `Saved\Score021.wav`.
 
 This is the modern neoclassical direction: close felt piano, a few strings, simple patterns that build.
 

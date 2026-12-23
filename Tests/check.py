@@ -128,7 +128,7 @@ def music():
     return bool(good), f"peak {20 * np.log10(peak):.1f} dB, largest step {jump:.3f}, quiet {drop:.0f} dB below the return, phrase {first} returns as {back}"
 
 
-def quiets(focus, tag):
+def quiets(focus, tag, fall_notes=7, contrast=7):
     """Before every quiet the music comes to rest, one note is held through it, and the return completes the question."""
     with ThreadPoolExecutor(3) as pool:
         runs = list(pool.map(lambda x: score(tag + x[0], x[1], 760, focus), (("A", 71), ("B", 5), ("C", 137))))
@@ -143,7 +143,7 @@ def quiets(focus, tag):
             fall = [n for t, v, n, why in notes if why == "settling" and t0 - 32 < t < t0 + 1]
             ask = [n for t, v, n, why in notes if why == "question" and t0 < t < t1]
             answer = [(t, n) for t, v, n, why in notes if why == "returning" and v == "piano" and t0 < t < t1]
-            if len(fall) != 7 or fall[0] <= fall[-1]: faults.append(where + f"close {fall}")
+            if len(fall) != fall_notes or fall[0] <= fall[-1]: faults.append(where + f"close {fall}")
             shift = {n - a for (_, n), a in zip(answer, ask)}
             if not 3 <= len(ask) <= 5 or max(ask) > 77 or len(answer) <= len(ask) or shift not in ({0}, {12}): faults.append(where + f"question {ask}, answer {answer}")
             if not answer: continue
@@ -152,7 +152,7 @@ def quiets(focus, tag):
             level = lambda a, b: 20 * np.log10(sound[int(a * 48000):int(b * 48000)].std() + 1e-9)
             quiet = [level(t, t + 1) for t in np.arange(t0 + 6, answer[0][0] - 1)]
             floors.append(min(quiet)); drops.append(level(t1, t1 + 20) - np.median(quiet))
-    good = not faults and seen >= 10 and min(floors) > -62 and min(drops) > 7 and max(np.abs(s).max() for s, _ in runs) < .9
+    good = not faults and seen >= 10 and min(floors) > -62 and min(drops) > contrast and max(np.abs(s).max() for s, _ in runs) < .9
     return bool(good), f"{seen} quiets, {len(faults)} faults, held note never under {min(floors):.0f} dB, {min(drops):.0f}-{max(drops):.0f} dB below the return" + "".join("; " + f for f in faults[:4]), runs
 
 
@@ -179,6 +179,26 @@ def music021():
                 sighs += -3 <= g[-1][1] - g[-2][1] < 0 if len(g) > 1 else 0
     steady = max(gaps) < 6 and np.median(gaps) < .8 and phrases >= 30 and sighs / phrases > .95 and not crossed
     return bool(good and steady), f"{detail}; left hand every {np.median(gaps):.2f} s, longest gap {max(gaps):.1f} s; {sighs} of {phrases} phrases end with the sigh, {crossed} notes of one tune cross another"
+
+
+def music022():
+    """The quiets again, plus few notes, real rests for the piano, a level voice, and a MIDI file that matches."""
+    good, detail, runs = quiets(20, "TScore022", 4, 4)
+    away, longest, busy, spread = [], 0, [], []
+    for sound, notes in runs:
+        piano = np.array(sorted(t for t, v, n, why in notes if v == "piano"))
+        bars = np.histogram(piano, np.arange(0, 760, 40 / 9))[0]
+        away.append((bars == 0).mean()); busy.append(len(piano) / 760 * 60)
+        stretch = 0
+        for b in bars:
+            stretch = stretch + 1 if b else 0
+            longest = max(longest, stretch * 40 / 9)
+        dark = [t for t, v, n, why in notes if why == "thread begins"]
+        loud = [20 * np.log10(sound[int(t * 48000):int((t + 9) * 48000)].std() + 1e-9) for t in np.arange(5, 750, 9) if not any(d - 12 < t < d + 30 for d in dark)]
+        spread.append(max(loud) - np.median(loud))
+    midi = (ROOT / "Saved/TScore022A.mid").read_bytes()
+    level = min(away) > .3 and longest < 50 and max(busy) < 50 and max(spread) < 6 and midi[:4] == b"MThd" and midi.count(b"MTrk") == 5
+    return bool(good and level), f"{detail}; piano rests {min(away):.0%} of bars, plays at most {longest:.0f} s, {max(busy):.0f} notes a minute; loudest passage {max(spread):.1f} dB over the middle"
 
 
 def bookmark():
@@ -219,7 +239,7 @@ def exposure():
         f"{len(shots)} frames, mean {min(mean):.1f}-{max(mean):.1f}, most white {white:.2%}, least black {black:.1%}"
 
 
-CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, music020, music021, steady, steady018)}
+CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, music020, music021, music022, steady, steady018)}
 
 
 def run(name):
