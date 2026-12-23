@@ -1,3 +1,9 @@
+# Prototype 005 — Living Geology
+
+Follow a pearl edge from a dark velvet face into suspended powder. Let the edge catch color as the light turns. Hold the camera still. Preserve true black between folds and let isolated grains settle before the next swell.
+
+Compare 004 with 005A for material continuity, then 005A with 005B for the traveling light. Watch the spray for repeated patterns on adjacent frames. With C and D, look for changes of pace, scale and silhouette. At the second cycle a new landscape can enter through the old color.
+
 # Prototype 004 — The Breathing Earth
 
 Hold the camera still. Give the eye a pearl ridge to follow and a dark hollow to rest in. Let the fold gather, open and settle at several different speeds. Keep a few old colors visible as each landscape changes. The ocean rolls, ice steps apart, dunes lean into the wind, magma pushes through crust, woodland clusters branch and the aurora hangs in curtains.

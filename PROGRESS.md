@@ -1,3 +1,28 @@
+# Prototype 005 — Living Geology
+
+On `prototype-005-living-geology`, run `.\LivingCurrent.cmd geology` for 4K60 or `.\LivingCurrent.cmd geology120` for 4K120. [Compare the captures](Compare.html) or [select individual passes](TECHNICAL.md). The 004 branch remains at c88fe2a, and `earth` still launches it from this build.
+
+## Visual review
+
+Rebuilt UE 5.9 Win64 Development Editor with Unreal closed. The six separate EarthCheck PNGs matched the original Earth files byte for byte. Tested 178 viewer selections against the local files.
+
+Inspected seed 71 at 1920 × 1080. In the final 12 and 12.033 s pair, a turquoise tip curves across the black channel and the pale ridge on the lower right stays connected. Reduced the diagonal spread of the resolve filter after the first test left tiny crosses in the spray. Some speckling still breaks up the brightest crests.
+
+Compared reduced views of A–D at 12 and 30 s. B lifts the upper left fold. C opens a channel and D shifts the lower right crest. Inspected D in reduced views at 3, 15, 30, 60, 120, 180, 210, 300, 390, 480 and 560 s. Turquoise persists inside ochre at 210 s. An amber curl stands out against green at 390 s. Gold enters the lavender at 560 s while 004 returns to blue. These fixed-step captures skip rendering between samples.
+
+## Native 4K performance
+
+RTX 3080 12 GB, DX12 SM6, 3840 × 2160 windowed, VSync off, 1.4M primary grains and 175,000 dust grains. Both caps use the same quality. CSV filenames begin with Profile(20261223_. Timings are in milliseconds. Excluded 120 startup frames and the incomplete last frame.
+
+| CSV suffix | Test | Cap | Mean fps | Mean frame | p95 frame | Mean GPU | p95 GPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 011946 | Ocean opening | 60 | 59.98 | 16.673 | 16.968 | 5.640 | 7.209 |
+| 012012 | Ocean opening | 120 | 120.01 | 8.333 | 8.596 | 4.803 | 4.858 |
+| 011925 | Aurora locked | 120 | 119.96 | 8.336 | 8.665 | 4.223 | 4.344 |
+| 012044 | Accelerated cycle | 60 | 59.95 | 16.680 | 16.876 | 6.091 | 7.027 |
+
+The first three runs each sample 599 frames at speed 0.35. The accelerated run samples 4,079 frames at speed 1 and a 10 s biome period. Its p99 frame was 17.046 ms. Three frames exceeded 20 ms with a maximum of 82.809 ms. The cause of this hitch is unknown. The profiles measure engine timing. Sustained fullscreen playback and actual display refresh remain unverified.
+
 # Prototype 004 — The Breathing Earth
 
 Branch `prototype-004-breathing-earth` starts from `main` at dadbc0a. Run `.\LivingCurrent.cmd earth` for 4K60 or `.\LivingCurrent.cmd earth120` for 4K120. [Compare 003 and 004](Compare.html) or see [controls and profiling](TECHNICAL.md). The earlier branch notes below describe 003.

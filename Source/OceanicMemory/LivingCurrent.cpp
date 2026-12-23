@@ -299,7 +299,7 @@ void ACurrentHUD::DrawHUD()
 	const bool bClip = bReview && bLiquid && FParse::Param(FCommandLine::Get(), TEXT("LiquidClip"));
 	const bool bLong = bReview && bLiquid && FParse::Param(FCommandLine::Get(), TEXT("LiquidLong"));
 	const bool bProbe = bReview && bLiquid && FParse::Param(FCommandLine::Get(), TEXT("LiquidProbe"));
-	const bool bCycle = bLong && Params.Matter.Mode == 7 && Params.Pigment.Pass == 3;
+	const bool bCycle = bLong && Params.Matter.Mode == 7 && Params.Pigment.Pass >= 3;
 	if (bProfile && Frame == 120)
 	{
 		UE_LOG(LogTemp, Display, TEXT("Artwork target %dx%d, pass %d, grains %d"), W, H, Params.Pigment.Pass, Params.Pigment.Count);
@@ -339,7 +339,9 @@ void ACurrentHUD::DrawHUD()
 		}
 		if (bCapture)
 		{
-			const TCHAR* FluidName = Params.Matter.Mode == 7 ? (Params.Pigment.Pass == 3 ? TEXT("Earth") :
+			static const TCHAR* GeologyNames[] = { TEXT("GeoA"), TEXT("GeoB"), TEXT("GeoC"), TEXT("GeoD") };
+			const TCHAR* FluidName = Params.Matter.Mode == 7 ? (Params.Pigment.Pass >= 4 ? GeologyNames[Params.Pigment.Pass - 4] :
+				Params.Pigment.Pass == 3 ? (FParse::Param(FCommandLine::Get(), TEXT("CheckEarth")) ? TEXT("EarthCheck") : TEXT("Earth")) :
 				Params.Pigment.Pass == 2 ? TEXT("Earth2") : Params.Pigment.Pass == 1 ? TEXT("Earth1") :
 				FParse::Param(FCommandLine::Get(), TEXT("CheckBaseline")) ? TEXT("Baseline") : TEXT("Pigment")) :
 				Params.Matter.Mode == 6 ? TEXT("Cinematic") :

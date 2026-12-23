@@ -2,6 +2,39 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
+## Prototype 005 — Living Geology
+
+Use `.\LivingCurrent.cmd geology` for fullscreen 3840 × 2160 at the 60 fps cap or `.\LivingCurrent.cmd geology120` for 120. Use `.\LivingCurrent.cmd geology1080` for a 1080p window. The presets keep the 004 speed, biome period, grain size, depth of field and separate temporal resolve. Both 4K presets use the same shading quality with VSync off.
+
+| Cumulative pass | Console | What changes |
+| --- | --- | --- |
+| 005A · Material | `om.Geology 1` | Eight depth comparisons estimate surface coverage, retaining loose grains at thin edges. Dense folds acquire velvet, silk and mineral highlights. One dust grain per eight primary grains drifts independently, lifts and settles. Dust contributes no mass to the density grid. |
+| 005B · Light | `om.Geology 2` | A traveling pool of light, wider shadow samples, grazing iridescence, backlighting and a nearby screen-space pigment sample for reflected color. |
+| 005C · Choreography | `om.Geology 3` | Seeded motion blends between drift, stillness, bloom, convergence and release. Each landscape changes the ribbon cross-section. Flow scale varies slowly. |
+| 005D · Living Geology | `om.Geology 4` | The first six landscapes follow 004's order. Later cycles choose a seeded starting point and direction. Current, light, color temperature, scale, timing and rare events vary with the seed. |
+
+In mode 7, `om.Geology 0` restores the selected `om.Earth` setting. The 005 presets set `om.Earth 3` underneath, so 0 restores 004. Changing pass resets the simulation. For a particular pass at startup, use `.\LivingCurrent.cmd geology 7 "om.Geology 2"`. The default is D. The 1,400,000 primary grains and 175,000 dust grains share the particle buffer.
+
+### Comparing versions
+
+Open [Compare.html](Compare.html) to slide between 004 and 005D at 13 simulated times through 560 seconds. Passes A–C have six times through 60 seconds. At equal times the two versions may be in different landscapes. Captures live in the ignored Saved/Screenshots/WindowsEditor directory. To reproduce the comparison on a fresh checkout use these commands in order.
+
+```powershell
+.\LivingCurrent.cmd earthlong
+.\LivingCurrent.cmd geolong
+.\LivingCurrent.cmd geologyreview 7 "om.Geology 1"
+.\LivingCurrent.cmd geologyreview 7 "om.Geology 2"
+.\LivingCurrent.cmd geologyreview 7 "om.Geology 3"
+```
+
+Use `earthcheck` for a six-frame recheck of 004 under EarthCheck filenames. Use `geologyreview` to regenerate just the six short GeoD frames. Keep OM_4K unset for the viewer.
+
+### Measuring performance
+
+Run `.\LivingCurrent.cmd geologyprofile 60` and `.\LivingCurrent.cmd geologyprofile 120` separately, then `.\EarthProfile.ps1 -Series Geology`. The script reads Saved/Logs/Geology60.log and Geology120.log and requires the 4K target and final D pass. Its default Earth series still reads the 004 logs. For a single biome use e.g. `.\LivingCurrent.cmd geologyprofile 120 "om.Biome 5"`. This replaces the most recent 120 log.
+
+For a heavier 4K60 test, run `.\LivingCurrent.cmd geostress`, then `.\EarthProfile.ps1 -Stress`. This captures 4,200 frames with speed 1 and a 10-second biome period so all landscapes enter the frame during the run. It uses a separate GeologyStress log. The test accelerates the simulation and shortens the transitions. Use the normal presets to judge pacing.
+
 ## Prototype 004 — The Breathing Earth
 
 Run from the project root. The default launcher and `pigment` presets retain the earlier modes.
@@ -19,7 +52,7 @@ Run from the project root. The default launcher and `pigment` presets retain the
 
 After both profile runs, `.\EarthProfile.ps1` summarizes the two most recent logs. Use `.\EarthProfile.ps1 -Cap 60` to read only the last 60 fps run. The script reads the CSV path from each log and excludes the first 120 and last frame.
 
-Use [Compare.html](Compare.html) for the wipe. Run `.\LivingCurrent.cmd review 7` to generate Pigment on a fresh checkout. Late Earth frames are shown individually. Live presets use mode 7, speed 0.35, 90 simulated seconds per biome before timing variation, grain size 0.85, DoF 1.25 and 1.4 million grains. VSync and the underlying scene's AA are disabled for Earth. The pigment has its own temporal filter. Playback above 60 Hz requires a suitable display and Windows refresh rate.
+Use [Compare.html](Compare.html) for the wipe. Run `.\LivingCurrent.cmd review 7` to generate Pigment on a fresh checkout. Late Earth frames can be compared with 005D. Live presets use mode 7, speed 0.35, 90 simulated seconds per biome before timing variation, grain size 0.85, DoF 1.25 and 1.4 million grains. VSync and the underlying scene's AA are disabled for Earth. The pigment has its own temporal filter. Playback above 60 Hz requires a suitable display and Windows refresh rate.
 
 `om.Earth` defaults to 0 for 003. Switching pass resets the simulation. The Earth presets set 3. To isolate pass differences use the same Earth launch command with a final override, for example `.\LivingCurrent.cmd earth 7 "om.Earth 2"`.
 

@@ -12,8 +12,8 @@ if /i "%~1"=="galaxyoled" set "RES=-fullscreen -ResX=3840 -ResY=2160"
 if /i "%~1"=="void4k" set "RES=-fullscreen -ResX=3840 -ResY=2160"
 if /i "%~1"=="voidoled" set "RES=-fullscreen -ResX=3840 -ResY=2160"
 if /i "%~1"=="galaxyvoid" set "RES=-fullscreen -ResX=3840 -ResY=2160"
-for %%P in (earth earth120 earth60) do if /i "%~1"=="%%P" set "RES=-fullscreen -ResX=3840 -ResY=2160"
-if /i "%~1"=="earthprofile" set "RES=-windowed -ResX=3840 -ResY=2160"
+for %%P in (earth earth120 earth60 geology geology60 geology120) do if /i "%~1"=="%%P" set "RES=-fullscreen -ResX=3840 -ResY=2160"
+for %%P in (earthprofile geologyprofile geostress) do if /i "%~1"=="%%P" set "RES=-windowed -ResX=3840 -ResY=2160"
 if /i "%OM_4K%"=="1" set "RES=-windowed -ResX=3840 -ResY=2160"
 set "VIEW=-game %RES% -ForceRes -NoSplash -NoSound -NoScreenMessages -NoLiveCoding"
 if /i "%~1"=="build" (
@@ -23,6 +23,10 @@ if /i "%~1"=="build" (
 set "MODE=0"
 set "EARTH="
 for %%P in (earth earth60 earth120 earth1080 earthprofile earthreview earthlong) do if /i "%~1"=="%%P" set "EARTH=1"
+set "GEOLOGY="
+for %%P in (geology geology60 geology120 geology1080 geologyprofile geologyreview geolong geostress) do if /i "%~1"=="%%P" set "GEOLOGY=1"
+if defined GEOLOGY set "EARTH=1"
+if /i "%~1"=="earthcheck" set "EARTH=1"
 if defined EARTH set "MODE=7"
 if /i "%~1"=="baseline" set "MODE=7"
 if /i "%~1"=="matter" set "MODE=1"
@@ -45,7 +49,8 @@ if /i "%~1"=="long" set "MODE=4"
 if /i "%~1"=="probe" set "MODE=4"
 for %%M in (0 1 2 3 4 5 6 7) do if "%~2"=="%%M" set "MODE=%%M"
 set "FPS=60"
-if /i "%~1"=="earth120" set "FPS=120"
+for %%P in (earth120 geology120) do if /i "%~1"=="%%P" set "FPS=120"
+if /i "%~1"=="geologyprofile" if "%~2"=="120" set "FPS=120"
 if /i "%~1"=="earthprofile" if "%~2"=="120" set "FPS=120"
 if "%MODE%"=="6" set "FPS=30"
 if /i "%~1"=="pigmentoled" set "FPS=120"
@@ -64,6 +69,8 @@ if /i "%~1"=="void4k" set "CONTROLS=%CONTROLS%,om.Box 0,om.Glass 0"
 if /i "%~1"=="voidoled" set "CONTROLS=%CONTROLS%,%HDR_CVARS%,om.Box 0,om.Glass 0,om.PigmentCount 3500000"
 if /i "%~1"=="galaxyvoid" set "CONTROLS=%CONTROLS%,om.Biome 6,%HDR_CVARS%,om.Box 0,om.Glass 0,om.PigmentCount 3500000"
 if defined EARTH set "CONTROLS=om.Mode 7,om.Earth 3,om.Speed 0.35,om.BiomePeriod 90,om.GrainSize 0.85,om.DoF 1.25,r.VSync 0,r.AntiAliasingMethod 0"
+if defined GEOLOGY set "CONTROLS=%CONTROLS%,om.Geology 4"
+if /i "%~1"=="geostress" set "CONTROLS=%CONTROLS%,om.Speed 1,om.BiomePeriod 10,om.PigmentCount 1400000"
 if not "%~3"=="" set "CONTROLS=%CONTROLS%,%~3"
 set "CAPTURE="
 if /i "%~1"=="probe" set "CAPTURE=LiquidProbe"
@@ -72,6 +79,9 @@ if /i "%~1"=="long" set "CAPTURE=LiquidLong"
 if /i "%~1"=="earthlong" set "CAPTURE=LiquidLong"
 if /i "%~1"=="earthreview" set "CAPTURE=EarthReview"
 if /i "%~1"=="baseline" set "CAPTURE=CheckBaseline"
+if /i "%~1"=="geologyreview" set "CAPTURE=GeologyReview"
+if /i "%~1"=="geolong" set "CAPTURE=LiquidLong"
+if /i "%~1"=="earthcheck" set "CAPTURE=CheckEarth"
 if defined CAPTURE (
     "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" %VIEW% -CurrentReview -%CAPTURE% -RenderOffscreen -NoVSync -unattended -NoCrashDialog -NoAnalytics -ExecCmds="%CONTROLS%" -AbsLog="%~dp0Saved\Logs\%CAPTURE%.log"
     exit /b
@@ -80,8 +90,15 @@ if /i "%~1"=="review" (
     "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" %VIEW% -CurrentReview -RenderOffscreen -NoVSync -unattended -NoCrashDialog -NoAnalytics -ExecCmds="%CONTROLS%" -AbsLog="%~dp0Saved\Logs\CurrentReview.log"
     exit /b
 )
-if /i "%~1"=="earthprofile" (
-    "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" %VIEW% -NoVSync -CurrentProfile -csvCaptureFrames=720 -csvCompression=0 -unattended -NoAnalytics -ExecCmds="t.MaxFPS %FPS%,r.GPUCsvStatsEnabled 1,%CONTROLS%" -AbsLog="%~dp0Saved\Logs\Earth%FPS%.log"
+if /i "%~1"=="geostress" (
+    "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" %VIEW% -NoVSync -csvCaptureFrames=4200 -csvCompression=0 -ExitAfterCsvProfiling -unattended -NoAnalytics -ExecCmds="t.MaxFPS 60,r.GPUCsvStatsEnabled 1,%CONTROLS%" -AbsLog="%~dp0Saved\Logs\GeologyStress.log"
+    exit /b
+)
+set "PROFILE_NAME="
+if /i "%~1"=="earthprofile" set "PROFILE_NAME=Earth"
+if /i "%~1"=="geologyprofile" set "PROFILE_NAME=Geology"
+if defined PROFILE_NAME (
+    "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" %VIEW% -NoVSync -CurrentProfile -csvCaptureFrames=720 -csvCompression=0 -unattended -NoAnalytics -ExecCmds="t.MaxFPS %FPS%,r.GPUCsvStatsEnabled 1,%CONTROLS%" -AbsLog="%~dp0Saved\Logs\%PROFILE_NAME%%FPS%.log"
     exit /b
 )
 set "PROFILE="

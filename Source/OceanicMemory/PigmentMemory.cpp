@@ -12,6 +12,7 @@
 
 namespace
 {
+TAutoConsoleVariable<int32> GeologyVar(TEXT("om.Geology"), 0, TEXT("0 off, 1 material, 2 light, 3 choreography, 4 evolving landscapes."));
 TAutoConsoleVariable<int32> EarthVar(TEXT("om.Earth"), 0, TEXT("0 original, 1 cohesion, 2 breathing landscapes, 3 memory and events."));
 TAutoConsoleVariable<int32> PigmentCountVar(TEXT("om.PigmentCount"), 1400000, TEXT("Granular particle count for mode 7, 100000-2500000."));
 TAutoConsoleVariable<int32> BiomeVar(TEXT("om.Biome"), -1, TEXT("-1 auto metamorphosis cycle, 0 Ocean, 1 Icelandic, 2 Desert, 3 Volcanic, 4 Woodlands, 5 Aurora."));
@@ -37,7 +38,7 @@ enum EPigmentStage
 };
 
 // Compile the original arithmetic separately to avoid numerical drift in long seeded comparisons.
-class FEarthEnabled : SHADER_PERMUTATION_BOOL("EARTH_ENABLED");
+class FEarthEnabled : SHADER_PERMUTATION_INT("EARTH_ENABLED", 3);
 
 class FPigmentCS : public FGlobalShader
 {
@@ -83,6 +84,9 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, CurrentLit)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, PrevLit)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutputImage)
+		SHADER_PARAMETER(FVector4f, Motion)
+		SHADER_PARAMETER(FVector4f, Variation)
+		SHADER_PARAMETER(FVector4f, Season)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -104,6 +108,7 @@ class FPigmentVS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, Grade)
 		SHADER_PARAMETER(FVector3f, Camera)
 		SHADER_PARAMETER(int32, EarthPass)
+		SHADER_PARAMETER(uint32, PrimaryCount)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -125,10 +130,63 @@ IMPLEMENT_GLOBAL_SHADER(FPigmentVS, "/Project/PigmentMemory.usf", "PigmentVS", S
 IMPLEMENT_GLOBAL_SHADER(FPigmentPS, "/Project/PigmentMemory.usf", "PigmentPS", SF_Pixel);
 }
 
+// A seeded, stateless score. Rest, bloom, convergence and release fade through drift.
+static void GeologyScore(FPigmentCS::FParameters& A)
+{
+	const float T = A.Time;
+	// Adjacent seeds have correlated first draws in FRandomStream.
+	auto StreamFor = [&](uint32 Key)
+	{
+		uint32 X = A.RandomSeed + Key;
+		X = (X ^ (X >> 16)) * 0x7feb352du;
+		X = (X ^ (X >> 15)) * 0x846ca68bu;
+		return FRandomStream(int32(X ^ (X >> 16)));
+	};
+	auto Pose = [&](int32 Index)
+	{
+		auto Stream = StreamFor(15838u * (2u + uint32(Index)));
+		const float R = Stream.FRand();
+		return FVector4f(R < .25f, R >= .65f && R < .8f, R >= .8f && R < .9f, R >= .9f);
+	};
+	const float Beat = T / 33.f + .18f * FMath::Sin(T * .042f);
+	const int32 I = FMath::FloorToInt(Beat);
+	const float Fade = FMath::SmoothStep(.23f, .94f, Beat - I);
+	A.Motion = Pose(I) * (1.f - Fade) + Pose(I + 1) * Fade;
+	if (A.EarthPass < 7) return;
+
+	// Warp time monotonically. Visit all six in the first cycle, then choose a
+	// seeded starting point and direction each cycle without repeating a boundary.
+	const float U = T / A.BiomePeriod;
+	const float P = A.Phase;
+	const float Score = U + .12f*(FMath::Sin(1.43f*U+P)-FMath::Sin(P)) + .07f*FMath::Sin(2.79f*U);
+	const int32 K = FMath::FloorToInt(Score);
+	auto Landscape = [&](int32 Step)
+	{
+		const int32 Cycle = Step / 6;
+		if (!Cycle) return Step % 6;
+		auto Stream = StreamFor(104729u * uint32(Cycle));
+		// Alternate even starts and odd endings. A cycle always visits six distinct biomes.
+		const int32 Start = 2 * Stream.RandRange(0, 2);
+		const int32 Stride = Stream.FRand() < .5f ? 1 : 5;
+		return (Start + Stride * (Step % 6)) % 6;
+	};
+	A.Season = FVector4f(float(Landscape(K)), float(Landscape(K+1)), FMath::SmoothStep(.56f, 1.f, Score-K), 0);
+	auto Palette = [&](int32 Index)
+	{
+		auto S = StreamFor(65537u * uint32(Index));
+		FVector4f V;
+		for (int32 J = 0; J < 4; ++J) V[J] = 2.f*S.FRand()-1.f;
+		return V;
+	};
+	const float Blend = FMath::SmoothStep(.12f, .98f, Score-K);
+	A.Variation = Palette(K)*(1.f-Blend) + Palette(K+1)*Blend;
+}
+
 FPigmentControls FPigmentControls::Read()
 {
+	const int32 Geology = FMath::Clamp(GeologyVar.GetValueOnGameThread(), 0, 4);
 	return {
-		FMath::Clamp(EarthVar.GetValueOnGameThread(), 0, 3),
+		Geology ? 3 + Geology : FMath::Clamp(EarthVar.GetValueOnGameThread(), 0, 3),
 		FMath::Clamp(PigmentCountVar.GetValueOnGameThread(), 100000, 2500000),
 		FMath::Clamp(BiomeVar.GetValueOnGameThread(), -1, 5),
 		FMath::Clamp(BiomePeriodVar.GetValueOnGameThread(), 10.f, 600.f),
@@ -142,7 +200,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	const FLivingMatter& M, const FPigmentControls& PC, uint32 RandomSeed, float Delta, FVector3f Camera, FVector4f Grade)
 {
 	constexpr int32 DensityGrid = 128;
-	const uint32 Count = uint32(PC.Count);
+	const uint32 Count = uint32(PC.Count) + (PC.Pass >= 4 ? uint32(PC.Count / 8) : 0u);
 	const bool Reset = PC.Pass != Pass || !Velocity || !Particles || RandomSeed != Seed || Grid != C.Grid || Population != Count;
 	if (Reset)
 	{
@@ -189,6 +247,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	auto* LinearClamp = TStaticSamplerState<SF_Trilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 	const FIntPoint Size = Target->Desc.Extent;
 
+	// Sample the same score at a given simulation time regardless of presentation rate.
 	auto MakeParams = [&]()
 	{
 		auto* A = Graph.AllocParameters<FPigmentCS::FParameters>();
@@ -201,7 +260,11 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		A->BiomeMode = PC.Biome;
 		A->BiomePeriod = PC.BiomePeriod;
 		A->Time = float(Clock);
+		A->Motion = FVector4f(0, 0, 0, 0);
+		A->Variation = FVector4f(0, 0, 0, 0);
+		A->Season = FVector4f(0, 0, 0, 0);
 		A->Phase = float(Seed % 65521u) * .137f;
+		if (Pass >= 6) GeologyScore(*A);
 		A->Fraction = float(Remainder);
 		A->GrainSize = PC.GrainSize;
 		A->Relief = PC.Relief;
@@ -222,7 +285,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	{
 		FPigmentCS::FPermutationDomain Perm;
 		Perm.Set<FPigmentCS::FStage>(Stage);
-		Perm.Set<FEarthEnabled>(Pass != 0);
+		Perm.Set<FEarthEnabled>(Pass >= 4 ? 2 : int32(Pass != 0));
 		FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Pigment %d", int32(Stage)),
 			TShaderMapRef<FPigmentCS>(Shaders, Perm), A, Groups);
 	};
@@ -354,6 +417,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		Draw->Vertex.LinearSampler = LinearClamp;
 		Draw->Vertex.N = Grid;
 		Draw->Vertex.EarthPass = Pass;
+		Draw->Vertex.PrimaryCount = PC.Count;
 		Draw->Vertex.BiomeMode = PC.Biome;
 		Draw->Vertex.BiomePeriod = PC.BiomePeriod;
 		Draw->Vertex.Fraction = float(Remainder);
@@ -371,7 +435,8 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		[Draw, Size, Shaders, Count](FRHICommandList& RHICmdList)
 		{
 			FPigmentVS::FPermutationDomain Perm;
-			Perm.Set<FEarthEnabled>(Draw->Vertex.EarthPass != 0);
+			const int32 Variant = Draw->Vertex.EarthPass;
+			Perm.Set<FEarthEnabled>(Variant >= 4 ? 2 : int32(Variant != 0));
 			TShaderMapRef<FPigmentVS> VS(Shaders, Perm);
 			TShaderMapRef<FPigmentPS> PS(Shaders);
 			FGraphicsPipelineStateInitializer Pipeline;
