@@ -1197,6 +1197,44 @@ struct FNocturne::FImpl
 		++Bar; PhraseBar += Now == 5 ? 2 : 1; ++SectionBar;
 	}
 
+	// ---- 023 on another instrument ----
+
+	double KeyOn[128] = {}, KeyOff[128] = {};
+	bool bKeyDown[128] = {}, bFootDown = false;
+	TArray<TPair<double, uint8>> Foot;
+
+	// Moves time on without making a sound. The notes and the pedal match those of WriteMidi.
+	void Advance(double Seconds, const FScoreInput& In, TArray<FPianoKey>& Out)
+	{
+		if (Clock >= NextBar)
+		{
+			const double Start = NextBar, Long = BarBeats * Beat;
+			ComposeSolo(In);
+			NextBar += Long;
+			double First = 1e9;
+			for (const FPending& Q : Queue) if (Q.Voice == 3 && Q.At >= Start - .001 && Q.At < NextBar - .001) First = FMath::Min(First, Q.At);
+			const bool bPlays = First < 1e9;
+			if (bFootDown) Foot.Add({ Start + (bPlays ? 0.0 : .6 * Long), 0 });
+			if (bPlays) Foot.Add({ First + .16, 127 });
+			bFootDown = bPlays;
+		}
+		Queue.StableSort([](const FPending& A, const FPending& B) { return A.At < B.At; });
+		for (int32 N = 0; N < 128; ++N) if (bKeyDown[N] && Clock >= KeyOff[N]) { bKeyDown[N] = false; Out.Add({ 0x80, uint8(N), 0 }); }
+		while (Foot.Num() && Foot[0].Key <= Clock) { Out.Add({ 0xB0, 64, Foot[0].Value }); Foot.RemoveAt(0); }
+		while (Queue.Num() && Queue[0].At <= Clock)
+		{
+			const FPending Q = Queue[0];
+			Queue.RemoveAt(0);
+			const int32 N = int32(Q.Note);
+			if (Q.Voice != 3 || N < 0 || N > 127) continue;
+			if (bKeyDown[N] && Q.At < KeyOn[N] + .2) { KeyOff[N] = FMath::Max(KeyOff[N], Q.At + Q.Length); continue; }
+			if (bKeyDown[N]) Out.Add({ 0x80, uint8(N), 0 });
+			bKeyDown[N] = true; KeyOn[N] = Q.At; KeyOff[N] = Q.At + Q.Length;
+			Out.Add({ 0x90, uint8(N), uint8(FMath::Clamp(FMath::RoundToInt(Q.Velocity * 190.f), 18, 100)) });
+		}
+		Clock += Seconds;
+	}
+
 	// ---- The instruments and the room ----
 
 	void Bow(FBowed& V, float* L, float* R, int32 N, float Gain, float Cut, float AttackRate, float Vibrato)
@@ -1462,6 +1500,8 @@ static bool WriteMidi(const FString& Path, const TArray<FScoreNote>& Notes, doub
 	}
 	return FFileHelper::SaveArrayToFile(File, *Path);
 }
+
+void FNocturne::Advance(double Seconds, const FScoreInput& In, TArray<FPianoKey>& Out) { Impl->Advance(Seconds, In, Out); }
 
 bool WriteScore(const FString& Path, double Seconds, double StartTime, TFunctionRef<FScoreInput(double)> At)
 {

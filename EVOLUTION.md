@@ -1,3 +1,21 @@
+# 023 played live by Logic
+
+The picture runs on this PC and sends each key and pedal over the home network to a Mac, where Logic plays them. Nothing is installed on either computer, and no sound comes from the PC.
+
+**On the Mac, once**
+
+1. Open Audio MIDI Setup. Choose Window, Show MIDI Studio, then Configure Network Driver (a globe on some versions).
+2. Under My Sessions click +. If it asks for a type, choose RTP. Enable the session and note its port. If it is not 5004, add it to the address, like `192.168.1.20:5006`.
+3. Set "Who may connect to me" to Anyone.
+4. In Logic, make a software instrument track with Una Corda and select it.
+
+**On the PC**
+
+1. `.\LivingCurrent.cmd logictest 192.168.1.20`, with the Mac's own address, plays four soft chords without starting the artwork. The address is remembered.
+2. `.\LivingCurrent.cmd logic` starts the piece at 4K60. `logic120` and `logic1080` also work.
+
+Keep the Mac awake, and set the session's connection policy back when you are done if others share the network. If the Mac drops out, the piece goes on and the piano rejoins when it returns.
+
 # 023: One piano
 
 **Start here:** `.\LivingCurrent.cmd 023`, or `023-120`. Same picture. `.\LivingCurrent.cmd score023 600` writes `Saved\Score023.wav` and `Saved\Score023.mid`, a single piano track with the pedal, at 54 beats a minute.

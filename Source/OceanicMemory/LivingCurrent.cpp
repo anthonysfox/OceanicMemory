@@ -2,6 +2,7 @@
 #include "LivingMatter.h"
 #include "LiquidMemory.h"
 #include "PigmentMemory.h"
+#include "LiveKeys.h"
 #include "Nocturne.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -304,6 +305,7 @@ static FScoreInput Score(const FPigmentControls& P, double Time, float Speed, ui
 
 void ACurrentHUD::EndPlay(const EEndPlayReason::Type Reason)
 {
+	Keys.Reset();
 	ENQUEUE_RENDER_COMMAND(ReleaseCurrent)([Keep = MoveTemp(State)](FRHICommandListImmediate&) mutable { Keep.Reset(); });
 	Super::EndPlay(Reason);
 }
@@ -405,7 +407,15 @@ void ACurrentHUD::DrawHUD()
 			MusicTime = 0;
 			if (Music) { Music->Stop(); Music->DestroyComponent(); }
 			Music = nullptr;
-			if (!bReview && !bProfile && !bCsvProfile && !bCadence)
+			// -Logic=name sends 023 to that Mac instead of playing it here.
+			FString Mac;
+			const bool bLive = !bReview && !bProfile && !bCsvProfile && !bCadence;
+			if (bLive && PigmentNow.Pass >= 28 && FParse::Value(FCommandLine::Get(), TEXT("Logic="), Mac) && !Mac.IsEmpty())
+			{
+				if (Keys) Keys->Restart(); else Keys = MakeShared<FLiveKeys>(Mac);
+			}
+			else Keys.Reset();
+			if (bLive && !Keys)
 			{
 				Music = NewObject<UNocturneComponent>(this);
 				Music->RegisterComponent();
@@ -414,12 +424,16 @@ void ACurrentHUD::DrawHUD()
 			}
 		}
 		MusicTime += Delta;
+		if (Keys) Keys->Tell(Score(PigmentNow, MusicTime, SpeedNow, Params.RandomSeed));
+		// -LogicSeconds=n closes after that long, for the check.
+		float LogicSeconds = 0;
+		if (Keys && FParse::Value(FCommandLine::Get(), TEXT("LogicSeconds="), LogicSeconds) && MusicTime > LogicSeconds * SpeedNow) FPlatformMisc::RequestExit(false);
 		if (Music) Music->Tell(Score(PigmentNow, MusicTime, SpeedNow, Params.RandomSeed));
 	}
-	else if (Music)
+	else if (Music || Keys)
 	{
-		Music->Stop();
-		Music->DestroyComponent();
+		Keys.Reset();
+		if (Music) { Music->Stop(); Music->DestroyComponent(); }
 		Music = nullptr;
 		MusicFor = FIntVector(0, 0, 0);
 	}
@@ -476,6 +490,8 @@ void ACurrentHUD::DrawHUD()
 		Keep->Render(Cmd, Resource->GetRenderTargetTexture(), Params);
 	});
 	DrawTexture(Image, 0, 0, W, H, 0, 0, 1, 1, FLinearColor::White, BLEND_Opaque);
+	if (Keys && !Keys->HasConnected() && MusicTime > 5 * SpeedNow)
+		DrawText(TEXT("Looking for Logic on the Mac. To test the link, close this and run:  LivingCurrent.cmd logictest"), FLinearColor(.45f, .5f, .5f), W * .03f, H * .95f, GEngine->GetMediumFont(), H / 1080.f);
 	if (bProfile && !bReview && !bCadence && ++Frame == 800) FPlatformMisc::RequestExit(false);
 	if (bCsvProfile && !bProfile && !bReview && !bCadence && !bSkipping) ++Frame;
 	if (bCadence && !bReview && !bSkipping)

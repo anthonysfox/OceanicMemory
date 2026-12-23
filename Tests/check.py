@@ -1,5 +1,5 @@
 # /// script
-# dependencies = ["numpy", "pillow"]
+# dependencies = ["numpy", "pillow", "mido", "pymidi"]
 # ///
 """Capture and check Oceanic Memory offscreen. Close Unreal first.
 
@@ -258,6 +258,61 @@ def music023():
     return bool(good), f"{seen} quiets, {len(faults)} faults, {min(drops):.0f}-{max(drops):.0f} dB below the return; at least {min(rests)} rests, never over {max(stretch):.0f} s without one, {max(busy):.0f} notes a minute; loudest passage {max(spread):.1f} dB over the middle" + "".join("; " + f for f in faults[:4])
 
 
+def logic():
+    """What 023 sends to a Mac is what its MIDI file says, heard by someone else's receiver, and it lets go of every key at the end."""
+    import mido, pymidi.server, pymidi.packets, threading, time
+    heard, joined = [], []
+
+    class Mac(pymidi.server.Handler):
+        def on_peer_connected(self, peer): joined.append(time.perf_counter())
+        def on_midi_commands(self, peer, commands):
+            for c in commands:
+                if c.command == "control_mode_change": heard.append((time.perf_counter(), "pedal" if c.params.controller == 64 else "all off", int(c.params.value)))
+                else: heard.append((time.perf_counter(), str(c.command), int(c.params.key)))
+
+    server = pymidi.server.Server.from_bind_addrs(["127.0.0.1:5104"])
+    server.add_handler(Mac())
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    score("TLogic", 5, 80, 21)
+    game = subprocess.Popen([str(EDITOR), str(ROOT / "OceanicMemory.uproject"), "-game", "-windowed", "-ResX=640", "-ResY=360", "-NoSplash", "-NoSound",
+        "-NoLiveCoding", "-RenderOffscreen", "-unattended", "-NoCrashDialog", "-NoAnalytics", "-Logic=127.0.0.1:5104", "-LogicSeconds=62", f"-AbsLog={LOGS / 'TLogic2.log'}",
+        f"-ExecCmds={BASE},om.Focus 21,om.Hour 12,om.Seed 5"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        end = time.time() + 60
+        while not joined and time.time() < end: time.sleep(.2)
+        game.wait(120)
+    finally:
+        game.kill()
+    time.sleep(.5)
+    seconds, want = 0, []
+    for m in mido.MidiFile(ROOT / "Saved/TLogic.mid"):
+        seconds += m.time
+        if m.type == "note_on": want.append((seconds, "note_on", m.note))
+        if m.type == "note_off": want.append((seconds, "note_off", m.note))
+        if m.type == "control_change": want.append((seconds, "pedal", m.value))
+    begin = next(t for t, kind, _ in heard if kind == "note_on")
+    # Before the first note and after the last, the pedal is lifted and every key let go.
+    opening = [h for h in heard if h[0] < begin + .1 and h[1:] == ("pedal", 0)]
+    heard = [h for h in heard if h not in opening]
+    closed = [k for _, k, _ in heard[-4:]] == ["pedal", "all off"] * 2
+    parts, worst = [], 0
+    for kind in ("note_on", "note_off", "pedal"):
+        got = [(t - begin, v) for t, k, v in heard if k == kind and t >= begin - .01]
+        # Releases are sent twice in case one is lost.
+        if kind != "note_on": got = [g for i, g in enumerate(got) if not any(g[1] == b[1] and g[0] - b[0] < .2 for b in got[:i])]
+        first = next(t for t, k, _ in want if k == "note_on")
+        due = [(t - first, v) for t, k, v in want if k == kind and t - first < 55]
+        got.sort(key=lambda g: g[0])
+        left, miss = list(got), 0
+        for t, v in due:
+            near = [g for g in left if g[1] == v and abs(g[0] - t) < .15]
+            if not near: miss += 1; continue
+            g = min(near, key=lambda g: abs(g[0] - t)); left.remove(g); worst = max(worst, abs(g[0] - t))
+        parts.append((len(due), miss, sum(g[0] < 54 for g in left)))
+    good = closed and all(n > 10 and miss == 0 and extra == 0 for n, miss, extra in parts) and worst < .06
+    return bool(good), f"{parts[0][0]} notes, {parts[1][0]} releases and {parts[2][0]} pedal moves; {sum(p[1] for p in parts)} missing, {sum(p[2] for p in parts)} extra; at most {worst * 1000:.0f} ms from the file; {"closes silently" if closed else "DOES NOT let go at the end"}"
+
+
 def bookmark():
     """006 must still look as it did at the tag last-seen-006."""
     shots, _ = capture("TBookmark", 4, "-CurrentReview -Until=460")
@@ -296,7 +351,7 @@ def exposure():
         f"{len(shots)} frames, mean {min(mean):.1f}-{max(mean):.1f}, most white {white:.2%}, least black {black:.1%}"
 
 
-CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, music020, music021, music022, music023, steady, steady018)}
+CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, music020, music021, music022, music023, logic, steady, steady018)}
 
 
 def run(name):

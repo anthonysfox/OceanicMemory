@@ -28,6 +28,7 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<class UNocturneComponent> Music;
+	TSharedPtr<class FLiveKeys> Keys;   // 023 played by another computer
 	FIntVector MusicFor = FIntVector(0, 0, 0);
 	double MusicTime = 0;
 	double SkipTo = 0, Skipped = 0;

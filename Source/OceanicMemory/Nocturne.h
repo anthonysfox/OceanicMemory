@@ -26,6 +26,9 @@ struct FScoreInput
 // One note for a music program to play. Tracks: 0 piano, 1 cello, 2 the held note, 3 pad.
 struct FScoreNote { double At; int32 Track, Note; float Velocity, Length; };
 
+// One MIDI message for an instrument that is listening now.
+struct FPianoKey { uint8 Status, A, B; };
+
 // Writes one piece of music as it plays it: felt piano, strings, a low voice, glass and air in one room.
 class FNocturne
 {
@@ -33,6 +36,7 @@ public:
 	explicit FNocturne(double InRate);
 	~FNocturne();
 	void Render(float* Stereo, int32 Frames, const FScoreInput& In);
+	void Advance(double Seconds, const FScoreInput& In, TArray<FPianoKey>& Out); // 023 without the sound, for another instrument to play
 	TArray<FString> Log;      // every note, when bLog is set
 	TArray<FScoreNote> Notes; // the same, for a MIDI file
 	bool bLog = false;

@@ -1,3 +1,12 @@
+# Live Link to Logic
+
+`.\LivingCurrent.cmd logictest <Mac address>`, then `.\LivingCurrent.cmd logic`. [EVOLUTION.md](EVOLUTION.md) has the Mac setup.
+
+- **Built:** 023 can be played by Logic on a Mac over the network, with no software to install on either side.
+- **Checked on this PC:** an independent receiver (the pymidi library) heard 44 notes, 40 releases and 19 pedal moves, none missing or extra, within 3 ms of the MIDI file. The piece lets go of every key when it closes. After a stand-in Mac ended the session it rejoined and went on.
+- **Suite:** all fifteen checks pass on this build.
+- **Untested:** a real Mac, Logic, Wi-Fi and long sittings.
+
 # Prototype 023 — One Piano
 
 Run `.\LivingCurrent.cmd 023`. Same picture, solo felt piano, at Anthony's request.
