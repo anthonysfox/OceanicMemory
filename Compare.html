@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oceanic Memory · Seed 71</title>
+<style>
+  :root {color-scheme:dark; --sea:#7fe1d5; --split:50%}
+  body {margin:0; background:black; color:#dce9eb; font:15px system-ui; accent-color:var(--sea)}
+  main {width:min(100%, 1920px, max(720px, (100dvh - 154px)*16/9)); margin:auto}
+  header,footer {display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:16px}
+  strong {font-weight:500; letter-spacing:.05em}
+  small {color:#91adbb; margin-right:auto}
+  button,select {font:inherit; color:inherit; border:1px solid #304046; background:#0a1216; padding:7px 10px; border-radius:5px}
+  button:hover,select:hover {border-color:var(--sea);cursor:pointer}
+  figure {position:relative; margin:0; aspect-ratio:16/9; touch-action:none; cursor:ew-resize}
+  img {position:absolute; width:100%; height:100%; user-select:none}
+  #after {clip-path:inset(0 0 0 var(--split))}
+  #line {position:absolute; inset:0 auto 0 var(--split); width:1px; background:#dbfffe99}
+  input {flex:1; min-width:64px; cursor:ew-resize}
+  #warn {text-align:center; color:var(--sea)}
+</style>
+<main>
+  <header>
+    <strong>Oceanic Memory</strong><small>Seed 71 · 1920 × 1080</small>
+    <select id="time" aria-label="Simulation time">
+      <option value="0090">3 s</option><option value="0360">12 s</option>
+      <option value="0361">12.033 s</option><option value="0450" selected>15 s</option><option value="0900">30 s</option>
+      <option value="1800">60 s</option>
+      <option value="3600">120 s</option><option value="5400">180 s</option><option value="9000">300 s</option>
+    </select>
+    <select id="base" aria-label="Left image">
+      <option value="Current">Current</option><option value="Matter1">Living Matter</option>
+      <option value="Liquid" selected>Liquid Memory</option><option value="Turbulence">Oceanic Turbulence</option><option value="Pigment">Granular Pigment</option>
+    </select>
+    <select id="mode" aria-label="Right image">
+      <option value="Matter1">Living Matter</option><option value="Matter2">Indigo</option><option value="Matter3">Nacre</option>
+      <option value="Liquid">Liquid Memory</option>
+      <option value="Turbulence">Oceanic Turbulence</option><option value="Cinematic">Cinematic</option>
+      <option value="Pigment" selected>Granular Pigment</option>
+    </select>
+  </header>
+  <figure id="stage">
+    <img id="before" draggable="false" alt="The Living Current">
+    <img id="after" draggable="false" alt="Volumetric reconstruction">
+    <div id="line"></div>
+  </figure>
+  <footer>
+    <button id="original">Current</button>
+    <input type="range" min="0" max="100" value="50" step=".1" id="wipe" aria-label="Percent of original visible">
+    <button id="volume">Living Matter</button>
+  </footer>
+  <div id="warn" role="status"></div>
+</main>
+<script>
+  const get = id => document.getElementById(id)
+  const stage = get('stage'), mode = get('mode'), wipe = get('wipe')
+  function loadPair() {
+    const path = 'Saved/Screenshots/WindowsEditor/'
+    const fluid = select => ['Liquid','Turbulence','Cinematic','Pigment'].includes(select.value)
+    for (const option of get('time').options) {
+      option.disabled = (option.value === '0450' || +option.value > 1800) && !(fluid(get('base')) && fluid(mode))
+    }
+    if (get('time').selectedOptions[0].disabled) get('time').value = '0360'
+    const suffix = '_' + get('time').value + '.png'
+    get('warn').textContent = ''
+    const base = get('base')
+    get('before').src = path + base.value + suffix
+    get('original').textContent = get('before').alt = base.selectedOptions[0].text
+    get('after').src = path + mode.value + suffix
+    get('volume').textContent = get('after').alt = mode.selectedOptions[0].text
+  }
+  function reveal(percent) {
+    wipe.value = percent
+    stage.style.setProperty('--split', wipe.value + '%')
+    get('line').hidden = +wipe.value === 0 || +wipe.value === 100
+  }
+  function drag(e) {
+    const rect = stage.getBoundingClientRect()
+    reveal(100 * (e.clientX - rect.left) / rect.width)
+  }
+  stage.onpointerdown = e => { stage.setPointerCapture(e.pointerId); drag(e) }
+  stage.onpointermove = e => { if (stage.hasPointerCapture(e.pointerId)) drag(e) }
+  get('original').onclick = () => reveal(100)
+  get('volume').onclick = () => reveal(0)
+  wipe.oninput = () => reveal(wipe.value)
+  get('base').onchange = get('time').onchange = mode.onchange = loadPair
+  get('before').onerror = get('after').onerror = () => {
+    get('warn').textContent = 'Missing capture. See the review and long commands in TECHNICAL.md.'
+  }
+  loadPair()
+</script>
+</html>

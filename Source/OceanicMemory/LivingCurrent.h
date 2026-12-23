@@ -1,0 +1,38 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/GameModeBase.h"
+#include "GameFramework/HUD.h"
+#include "LivingCurrent.generated.h"
+
+UCLASS()
+class ACurrentGameMode : public AGameModeBase
+{
+	GENERATED_BODY()
+public:
+	ACurrentGameMode();
+};
+
+UCLASS()
+class ACurrentHUD : public AHUD
+{
+	GENERATED_BODY()
+public:
+	virtual void BeginPlay() override;
+	virtual void DrawHUD() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+private:
+	UPROPERTY(Transient)
+	TObjectPtr<class UTextureRenderTarget2D> Image;
+
+	TSharedPtr<struct FCurrentState, ESPMode::ThreadSafe> State;
+	double Elapsed = 0;
+	double Accumulator = 0;
+	double ReviewStart = 0;
+	float FocalRatio = 0;
+	float CameraDistance = 0;
+	int32 Frame = 0;
+	bool bReview = false;
+	bool bProfile = false;
+};

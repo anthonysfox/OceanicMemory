@@ -1,0 +1,402 @@
+#include "/Engine/Public/Platform.ush"
+
+// Unit cube, 30 Hz. Flow.xyz stores flux on the three positive faces.
+// Positive Y is up, positive Z away from the viewer.
+#if INSPECT
+int DiagnosticView;
+#else
+#define DiagnosticView 0
+#endif
+float Filaments;
+Texture2D<uint> ThreadsMap;
+int N;
+int D;
+int RaySteps;
+float Time;
+float Phase;
+float Fraction;
+uint Initial;
+float4 Dynamics;
+float4 Medium;
+float4 Sun;
+float4 Grade;
+float3 Camera;
+Texture3D<float4> Flow;
+Texture3D<float4> SpinField;
+Texture3D<float4> Pigments;
+Texture3D<float4> Estimate;
+Texture3D<float4> Material;
+Texture3D<float2> Extra;
+Texture3D<float2> ExtraEstimate;
+Texture3D<float> PressureField;
+Texture3D<float> DivField;
+SamplerState LinearSampler;
+RWTexture3D<float4> Result;
+RWTexture3D<float2> ExtraResult;
+RWTexture3D<float> Scalar;
+RWTexture2D<float4> OutputImage;
+
+static const float dt = 1./30.;
+static const int3 X = int3(1,0,0);
+static const int3 Y = int3(0,1,0);
+static const int3 Z = int3(0,0,1);
+
+float3 velocity(float3 uv)
+{
+    float h = .5/N;
+    return float3(Flow.SampleLevel(LinearSampler,uv-h*X,0).x,
+                  Flow.SampleLevel(LinearSampler,uv-h*Y,0).y,
+                  Flow.SampleLevel(LinearSampler,uv-h*Z,0).z);
+}
+
+float activity()
+{
+    return smoothstep(-1.2,1.4,sin(.31*Time+Phase)+.72*sin(.133*Time+1.7)+.32*cos(.527*Time));
+}
+
+// Oscillating transverse waves and a migrating shear layer. Strain stretches
+// one axis as another contracts. Projection removes the compressible part.
+float3 tide(float3 p)
+{
+    float t = Time, a = activity();
+    float3 q = p + .064*sin(p.yzx*11 + t*float3(.29,-.35,.19) + Phase);
+    float3 u = sin(q.yzx*float3(8,10,7)+t*float3(.25,-.38,.33)+Phase);
+    u += .7*cos(q.zxy*float3(11,9,12)+t*float3(-.27,.41,.23)+Phase*.37);
+    u += (.28+a*.65)*sin(23*q.zxy+2*cos(q.yzx*13-t*.43)+t*.61);
+    u += (.28+a*.48)*cos(57*q.yzx+sin(29*q.zxy+t*.73)+Phase);
+#if OCEAN
+    float shear = sin(13*q.y+7*q.z+.37*t)+.7*cos(16*q.x-.23*t+Phase);
+    float active = exp(-2.7*shear*shear);
+    u += active*(.86*sin(q.zxy*43+q.yzx*11+.43*t)
+                +.44*cos(q.yzx*86+sin(q.zxy*36+.32*t)-.55*t));
+    u.xy += float2(-p.y,p.x)*4.2*sin(.174*t+Phase);
+#endif
+    u.xy += float2(-p.y,p.x)*float2(3.3,6)*sin(t*.24+1.8);
+    u += float3(p.x,-p.y,0)*3.1*cos(.39*t+Phase);
+    return u*float3(.041,.064,.058)*(.58+.65*a)*Dynamics.x;
+}
+
+float mass(float3 uv) { return Extra.SampleLevel(LinearSampler,uv,0).y; }
+
+#if OCEAN
+#include "/Project/Ocean.ush"
+#endif
+
+// Cubic B-spline reconstruction using two hardware-filtered taps per axis.
+// Confine the expensive reconstruction to pigment-bearing ray segments.
+float4 reconstruct(Texture3D<float4> field, float3 uv)
+{
+    if (DiagnosticView == 2) return field.SampleLevel(LinearSampler,uv,0);
+    float3 p = uv*D-.5;
+    float3 f = frac(p), r = 1-f;
+    float3 w0 = r*r*r/6, w3 = f*f*f/6;
+    float3 w1 = (4-6*f*f+3*f*f*f)/6;
+    float3 w2 = 1-w0-w1-w3;
+    float3 a = (floor(p)-.5+w1/(w0+w1))/D;
+    float3 b = (floor(p)+1.5+w3/(w2+w3))/D;
+    float3 w = w2+w3;
+    float4 v = 0;
+    [unroll] for (int j=0;j<8;j++)
+    {
+        float3 k = float3(j&1,(j>>1)&1,j>>2);
+        float3 weight = lerp(1-w,w,k);
+        v += field.SampleLevel(LinearSampler,lerp(a,b,k),0)*weight.x*weight.y*weight.z;
+    }
+    return v;
+}
+
+void inject(float3 p, float t, float weight, inout float4 ink, inout float c)
+{
+    float3 q = p;
+    q.y -= .117*sin(8*p.x+.39*t+Phase)+.061*cos(15*p.x-.27*t+1.2);
+    q.z -= .092*sin(11*p.x-.32*t+2.7);
+    float angle = 7.2*p.x+.86*cos(13*p.x+.38*t)+.53*t+.7*sin(19*p.z-.33*t);
+    float2 r = float2(dot(q.yz,float2(cos(angle),sin(angle))),
+                      dot(q.yz,float2(-sin(angle),cos(angle))));
+    float b = r.x+.068*sin(18*r.y+12*q.x+.43*t)+.025*sin(33*q.x-21*r.y-.27*t);
+    float gate = 1-smoothstep(.31,.48,length(float2(p.x,r.y*2.03)));
+    float tideMask = .5+.5*sin(12*q.x+1.2*sin(17*r.y+.42*t)-.51*t);
+    float pulse = .5+.5*cos(.43*t+1.1*sin(.21*t+Phase));
+    float deposit = Initial ? 0.8 : dt*(.43+1.47*pulse)*(.045+.91*tideMask*tideMask*tideMask);
+    float4 dist = (b-float4(-.056,.008,.073,.034))/float4(.025,.015,.016,.009);
+    float4 source = exp(-dist*dist)*float4(1.1,1.05,1.4,1.24);
+    source.z *= .5+.5*sin(14*p.x+.32*t+1.2);
+    source.w *= pow(saturate(.5+.5*cos(22*r.y-9*p.x-.57*t)),2);
+    source *= .72+.28*sin(41*r.y+21*q.x+3*cos(23*q.x+.42*t)+float4(0,2,4,5));
+    ink += weight*deposit*gate*source;
+    c += weight*deposit*gate*.42*exp(-pow(abs(b+.023)/.016,2));
+}
+
+#if FLUID_STAGE >= 10
+[numthreads(64,1,1)]
+#elif FLUID_STAGE == 9
+[numthreads(8,8,1)]
+#else
+[numthreads(8,8,4)]
+#endif
+void Liquid(uint3 id : SV_DispatchThreadID)
+{
+    int3 i = int3(id);
+#if FLUID_STAGE < 6
+    if (any(i>=N)) return;
+    float3 uv = (i+.5)/N;
+#elif FLUID_STAGE < 9
+    if (any(i>=D)) return;
+    float3 uv = (i+.5)/D;
+#endif
+
+#if FLUID_STAGE == 0
+    float3 p = uv-.5;
+    // Trace each face from its own staggered position.
+    float h = .5/N;
+    float3 advected;
+    advected.x = Flow.SampleLevel(LinearSampler,uv-dt*velocity(uv+h*X),0).x;
+    advected.y = Flow.SampleLevel(LinearSampler,uv-dt*velocity(uv+h*Y),0).y;
+    advected.z = Flow.SampleLevel(LinearSampler,uv-dt*velocity(uv+h*Z),0).z;
+    float3 driven = lerp(advected,tide(p),Initial ? .76 : .028);
+    float3 wall = smoothstep(.38,.5,abs(p));
+    Result[i] = float4(driven*(1-.17*wall),0);
+#elif FLUID_STAGE == 1
+    float3 dx = Flow[min(i+X,N-1)].xyz-Flow[max(i-X,0)].xyz;
+    float3 dy = Flow[min(i+Y,N-1)].xyz-Flow[max(i-Y,0)].xyz;
+    float3 dz = Flow[min(i+Z,N-1)].xyz-Flow[max(i-Z,0)].xyz;
+    float3 w = .5*float3(dy.z-dz.y,dz.x-dx.z,dx.y-dy.x);
+    Result[i] = float4(w,length(w));
+#elif FLUID_STAGE == 2
+    float3 g = float3(SpinField[i+X].w-SpinField[i-X].w,
+                      SpinField[i+Y].w-SpinField[i-Y].w,
+                      SpinField[i+Z].w-SpinField[i-Z].w);
+    float3 v = Flow[i].xyz + (.024+.038*activity())*Dynamics.y*
+               cross(g*rsqrt(dot(g,g)+.000013),SpinField[i].xyz);
+#if OCEAN
+    float strength = smoothstep(.002,.012,SpinField[i].w)*(1-smoothstep(.018,.05,SpinField[i].w));
+    v += Dynamics.y*.058*strength*cross(g*rsqrt(dot(g,g)+.000006),SpinField[i].xyz);
+#endif
+    Result[i] = float4(clamp(v,-.24,.24)*float3(i<N-1),0);
+#elif FLUID_STAGE == 3
+    // Out-of-domain loads are zero on DX12. Closed faces carry no flux.
+    Scalar[i] = dot(Flow[i].xyz,1)-Flow[i-X].x-Flow[i-Y].y-Flow[i-Z].z;
+#elif FLUID_STAGE == 4
+    float sum = PressureField[min(i+X,N-1)]+PressureField[max(i-X,0)]
+              + PressureField[min(i+Y,N-1)]+PressureField[max(i-Y,0)]
+              + PressureField[min(i+Z,N-1)]+PressureField[max(i-Z,0)];
+    Scalar[i] = lerp(PressureField[i],(sum-DivField[i])/6,.86);
+#elif FLUID_STAGE == 5
+    float3 grad = float3(PressureField[i+X],PressureField[i+Y],PressureField[i+Z])-PressureField[i];
+    Result[i] = float4((Flow[i].xyz-grad)*float3(i<N-1),0);
+#elif FLUID_STAGE == 6
+    float3 src = uv-dt*velocity(uv);
+    Result[i] = Pigments.SampleLevel(LinearSampler,src,0);
+    ExtraResult[i] = Extra.SampleLevel(LinearSampler,src,0);
+#elif FLUID_STAGE == 7
+    // Reverse the predictor, then bound each corrected dye by the eight
+    // donor cells. A partial correction leaves controllable numerical diffusion.
+    float3 shift = dt*velocity(uv);
+#if OCEAN
+    float correction = saturate(Dynamics.w*1.11);
+#else
+    float correction = Dynamics.w;
+#endif
+    float4 ink = Estimate[i]+.5*correction*(Pigments[i]-Estimate.SampleLevel(LinearSampler,uv+shift,0));
+    float c = ExtraEstimate[i].x+.5*correction*(Extra[i].x-ExtraEstimate.SampleLevel(LinearSampler,uv+shift,0).x);
+    int3 base = floor((uv-shift)*D-.5);
+    float4 lo = 1e3, hi = 0;
+    float cLo = 1e3, cHi = 0;
+    [unroll] for (int j=0;j<8;j++)
+    {
+        int3 k = clamp(base+int3(j&1,(j>>1)&1,j>>2),0,D-1);
+        float4 f = Pigments[k];
+        float e = Extra[k].x;
+        lo = min(lo,f); hi = max(hi,f);
+        cLo = min(cLo,e); cHi = max(cHi,e);
+    }
+    ink = clamp(ink,lo,hi);
+    c = clamp(c,cLo,cHi);
+
+    float t = Time;
+    float3 p = uv-.5;
+#if OCEAN
+    float pulse = .5+.5*cos(.43*t+1.1*sin(.21*t+Phase));
+    oceanSource(p,t,pulse,ink,c);
+#else
+    float3 q = p;
+    q.y -= .117*sin(8*p.x+.39*t+Phase)+.061*cos(15*p.x-.27*t+1.2);
+    q.z -= .092*sin(11*p.x-.32*t+2.7);
+    float angle = 7.2*p.x+.86*cos(13*p.x+.38*t)+.53*t+.7*sin(19*p.z-.33*t);
+    float2 r = float2(dot(q.yz,float2(cos(angle),sin(angle))),
+                      dot(q.yz,float2(-sin(angle),cos(angle))));
+    float b = r.x+.068*sin(18*r.y+12*q.x+.43*t)+.025*sin(33*q.x-21*r.y-.27*t);
+    float gate = 1-smoothstep(.31,.48,length(float2(p.x,r.y*2.03)));
+    float tideMask = .5+.5*sin(12*q.x+1.2*sin(17*r.y+.42*t)-.51*t);
+    float pulse = .5+.5*cos(.43*t+1.1*sin(.21*t+Phase));
+    float deposit = Initial ? 0.8 : dt*(.43+1.47*pulse)*(.045+.91*tideMask*tideMask*tideMask);
+    float4 dist = (b-float4(-.056,.008,.073,.034))/float4(.025,.015,.016,.009);
+    float4 source = exp(-dist*dist)*float4(1.1,1.05,1.4,1.24);
+    source.z *= .5+.5*sin(14*p.x+.32*t+1.2);
+    source.w *= pow(saturate(.5+.5*cos(22*r.y-9*p.x-.57*t)),2);
+    source *= .72+.28*sin(41*r.y+21*q.x+3*cos(23*q.x+.42*t)+float4(0,2,4,5));
+    ink += deposit*gate*source;
+    c += deposit*gate*.42*exp(-pow(abs(b+.023)/.016,2));
+
+#endif
+    float edge = length(p*float3(1,1.06,.95));
+    float keep = exp(-dt*(Dynamics.z*(.21+.13*(1-pulse))+5*smoothstep(.37,.54,edge)));
+    keep *= 1-smoothstep(.45,.5,max(abs(p.x),max(abs(p.y),abs(p.z))));
+    float total = dot(ink,1)+c;
+    keep *= min(1,2.6/max(total,.001));
+    Result[i] = ink*keep;
+    ExtraResult[i] = float2(c,total)*keep;
+#elif FLUID_STAGE == 8
+    uv -= Fraction*dt*velocity(uv);
+    float2 aux = Extra.SampleLevel(LinearSampler,uv,0);
+    float m = aux.y;
+    if (m < .028) { Result[i] = 0; return; }
+    float3 L = Sun.xyz*float3(.5625,1,1);
+    float shadow = 0;
+    [unroll] for (int j=1;j<=14;j++)
+        shadow += max(0,mass(uv+L*(.004*j+.0016*j*j))-.09)*(.0024+.0032*j);
+#if OCEAN
+    float key = exp(-76*Sun.w*shadow);
+#else
+    float key = exp(-49*Sun.w*shadow);
+#endif
+    float4 ink = Pigments.SampleLevel(LinearSampler,uv,0);
+    // Weight the outer skin by local dye purity, bringing individual
+    // streams forward and parting the more diluted interstices.
+    float4 f = ink/max(m,.001);
+    float purity = dot(f,f);
+    float skin = m*(.5+.86*purity+.55*f.w+.44*f.z);
+#if OCEAN
+    // Cache the change in marbling phase per cell along the view axis.
+    // Measuring this in the volume avoids a first-sample discontinuity.
+    float4 nearDye = Pigments.SampleLevel(LinearSampler,uv-float3(Z)/D,0);
+    float4 farDye = Pigments.SampleLevel(LinearSampler,uv+float3(Z)/D,0);
+    float nearMass = mass(uv-float3(Z)/D), farMass = mass(uv+float3(Z)/D);
+    float4 deltaRatio = farDye/max(.001,farMass)-nearDye/max(.001,nearMass);
+    float bandwidth = .5*abs(dot(deltaRatio,float4(.53,-.70,.14,-1.12)));
+    skin = m*(.47+.91*purity+.86*f.w+.38*f.z+.62*aux.x/m);
+    Result[i] = float4(key,aux.x,bandwidth,skin);
+#else
+    Result[i] = float4(key,aux.x,0,skin);
+#endif
+#elif FLUID_STAGE == 9
+    float2 size = round(1./Grade.xy);
+    if (any(i.xy>=size)) return;
+    float focal = min(size.x,size.y*(16./9.))*Camera.y;
+    float3 ray = float3((i.xy+.5-.5*size)*float2(1,-1)/focal,1);
+    float3 box = float3(3.67,2.06,2.06);
+    float3 origin = .5+(ray*(Camera.x-.5*box.z)-float3(0,0,Camera.x))/box;
+    int samples = RaySteps*3;
+    float3 stepUV = ray*box.z/(box*samples);
+    float3 light = 0;
+    float tr = 1;
+    float last = 0;
+    // Fixed screen-space phase avoids coherent slice bands without temporal noise.
+    float phase = frac(52.982*frac(dot(float2(i.xy),float2(.06711056,.00583715))));
+#if OCEAN
+    uint mark = ThreadsMap[i.xy];
+    float strandDepth = (mark&65535u)/65535.;
+    float strand = Filaments*(mark>>16)/65535.;
+    phase = .5+.42*(phase-.5);
+#endif
+    [loop] for (int j=0;j<samples && tr>.004;)
+    {
+        float3 at = origin+(j+.24+.52*phase)*stepUV;
+        float4 s = Material.SampleLevel(LinearSampler,at,0);
+        if (s.a*Medium.x<.047 && last<.047)
+        {
+            j += 3;
+            last = 0;
+            continue;
+        }
+        ++j;
+        s = reconstruct(Material,at);
+        float m = s.a*Medium.x;
+        // Integrate a thin reflective interface over each rising interval.
+        // Interpolate crossings inside a ray step to avoid terracing.
+        float low = .156, high = .222;
+#if OCEAN
+        low = .137;
+        high = .258;
+#endif
+        float skin = max(0,smoothstep(low,high,m)-smoothstep(low,high,last));
+        float body = saturate((m-.126)*5);
+        if (DiagnosticView == 3) skin = 0;
+#if OCEAN
+        float depth = (skin*1.48+body*27/samples)*(.74*Medium.y+.26*Medium.z);
+#else
+        float depth = (skin*2.28+body*32/samples)*(.74*Medium.y+.26*Medium.z);
+#endif
+        float fracStep = saturate((.5*(max(last,low)+min(m,high))-last)/max(.00001,m-last));
+        last = m;
+        [branch] if (depth>.00001)
+        {
+#if !OCEAN
+            at -= (1-fracStep)*saturate(skin*22)*stepUV;
+            s = reconstruct(Material,at);
+#endif
+            float3 h = float3(1.75,1.75,1.75)/D;
+            float3 g = float3(Material.SampleLevel(LinearSampler,at-h*X,0).a-Material.SampleLevel(LinearSampler,at+h*X,0).a,
+                              Material.SampleLevel(LinearSampler,at-h*Y,0).a-Material.SampleLevel(LinearSampler,at+h*Y,0).a,
+                              Material.SampleLevel(LinearSampler,at-h*Z,0).a-Material.SampleLevel(LinearSampler,at+h*Z,0).a);
+            g.x *= .5625;
+            float3 n = g*rsqrt(dot(g,g)+.000004);
+            float facing = saturate(dot(n,Sun.xyz));
+            float view = saturate(-dot(n,normalize(ray)));
+            float gloss = saturate(dot(n,normalize(Sun.xyz-1.001*normalize(ray))));
+            float key = s.x;
+            float3 pos = at-Fraction*dt*velocity(at);
+            float4 ink = reconstruct(Pigments,pos);
+            float c = s.y;
+            float inv = rcp(max(.0001,dot(ink,1)+c));
+            float4 ratio = saturate(ink*inv);
+            float4 f = pow(ratio,1+1.05*Medium.w);
+            c = pow(saturate(c*inv),1.9);
+            float3 color = (f.x*float3(.001,.019,.125)+f.y*float3(.001,.31,.35)
+                          + f.z*float3(.001,.239,.105)+f.w*float3(.72,.81,.72)
+                          + c*float3(.018,.58,.94))/max(.001,dot(f,1)+c);
+            float3 unlit = color;
+#if OCEAN
+            float ridge = smoothstep(.10,.58,length(g));
+            float nacre = saturate(2.6*ratio.w+.32*ridge);
+            float grazing = pow(1-view,2);
+            float mixEdge = saturate(2.2*(1-dot(ratio,ratio)-pow(saturate(s.y*inv),2)));
+            float path = dot(ratio,float4(1,-.23,.61,-.65))+.47*s.y*inv;
+            // Suppress seams narrower than a ray interval. Keep the slowly
+            // varying dye color where the fine interference would alias.
+            float resolved = 1-smoothstep(.011,.068,s.z*D/samples);
+            float lamina = path*42+3.8*sin(13*path+ratio.z*9)+11*ratio.y;
+            float crest = pow(.5+.5*cos(lamina),6)*mixEdge*resolved;
+            float rough = saturate(.25+.44*ridge+.39*nacre+.22*m-.24*mixEdge);
+            float3 tint = .77+.23*cos(9*view+5*path+float3(1.3,0,-1.2));
+            float sheen = pow(gloss,lerp(112,12,rough))*lerp(.78,.115,rough);
+            float fiber = strand*exp(-pow(abs(at.z-strandDepth)*85,2));
+            color *= .67+.33*resolved*sin(lamina*.52+ratio.z*3);
+            color = lerp(color,float3(.47,.96,.88),saturate(crest*(.086+.4*nacre+.14*ridge)+.38*fiber));
+            float3 radiance = color*(float3(.009,.037,.114)+key*(.064+1.84*facing));
+            radiance *= float3(.76,1,1.05);
+            radiance += tint*key*(sheen+(.036+.31*nacre+.19*crest)*grazing*(.13+facing));
+#else
+            float vein = dot(ratio,float4(1,0,.47,-.73));
+            float band = .5+.5*sin(vein*30+3*sin(vein*10)+ratio.y*11+ratio.z*19);
+            float thread = pow(band,18)*smoothstep(.03,.19,ratio.y+ratio.z+ratio.w);
+            color = color*(.55+.45*band)+float3(.19,.32,.28)*thread;
+            float3 pearl = float3(.79,.98,1)*(.054*pow(gloss,10)+2.04*pow(gloss,108)
+                         + .48*pow(1-view,3)*facing);
+            float3 radiance = color*(float3(.025,.073,.16)+key*(.065+1.45*facing));
+            radiance += pearl*key;
+#endif
+            if (DiagnosticView == 1) radiance = unlit;
+            if (DiagnosticView == 5) radiance = .5+.5*n;
+            float absorb = 1-exp(-depth);
+            light += tr*absorb*radiance*Medium.z;
+            tr *= 1-absorb;
+        }
+    }
+    OutputImage[i.xy] = float4(1-exp(-max(0,Grade.z)*light*1.64),1);
+#elif FLUID_STAGE == 10
+    drift(id.x);
+#elif FLUID_STAGE == 11
+    drawChain(id.x);
+#endif
+}

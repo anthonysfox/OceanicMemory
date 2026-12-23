@@ -1,0 +1,196 @@
+#include "/Engine/Public/Platform.ush"
+
+// Same coordinates as the tracer buffer. +y is up, +z is into the picture.
+static const float3 Box = float3(3.84, 2.16, 2.16);
+int Grid;
+StructuredBuffer<float4> Tracers;
+uint Population;
+float OffsetTime;
+RWStructuredBuffer<uint2> Deposits;
+
+uint Address(int3 p)
+{
+    return p.x + Grid*(p.y + Grid*p.z);
+}
+
+[numthreads(128,1,1)]
+void Deposit(uint id : SV_DispatchThreadID)
+{
+    if (id >= Population) return;
+    float4 pa = Tracers[2*id];
+    float3 v = Tracers[2*id+1].xyz;
+    float3 p = pa.xyz + OffsetTime*v;
+    float fade = smoothstep(0,.14,pa.w)*smoothstep(0,.17,1-pa.w);
+    fade *= smoothstep(0,.38,1.84-abs(p.x))*smoothstep(0,.29,1.02-abs(p.y))*smoothstep(0,.18,1.04-abs(p.z));
+    if (fade <= 0) return;
+    float hue = smoothstep(.14,1.06,.33+.42*sin(3.6*p.x-4*p.y+1.7*p.z)-.46*p.z+.46*length(v));
+    float3 cell = (p/Box+.5)*Grid-.5;
+    int3 base = int3(floor(cell));
+    float3 f = frac(cell);
+    // Integer accumulation keeps both moments deterministic. Even 2M coincident
+    // tracers at full weight fit in each uint. Filter the wider footprint later.
+    [unroll] for (uint i=0; i<8; ++i)
+    {
+        int3 corner = int3(i&1, (i>>1)&1, i>>2);
+        int3 q = base+corner;
+        float3 w = lerp(1-f,f,float3(corner));
+        uint mass = uint(1024*fade*w.x*w.y*w.z+.5);
+        if (mass && all(q>=0) && all(q<Grid))
+        {
+            InterlockedAdd(Deposits[Address(q)].x, mass);
+            InterlockedAdd(Deposits[Address(q)].y, uint(mass*hue+.5));
+        }
+    }
+}
+
+StructuredBuffer<uint2> Mass;
+Texture3D<float2> Field;
+RWTexture3D<float2> Filtered;
+float3 Kernel;
+SamplerState LinearSampler;
+
+#ifdef AXIS
+float2 ReadCell(int3 q)
+{
+#if AXIS == 0
+    if (q.x<0 || q.x>=Grid) return 0;
+    return float2(Mass[Address(q)]) / 1024.0;
+#else
+    return Field.Load(int4(q,0));
+#endif
+}
+
+[numthreads(8,8,4)]
+void FilterMatter(int3 cell : SV_DispatchThreadID)
+{
+    if (any(cell>=Grid)) return;
+    int3 axis = int3(AXIS==0, AXIS==1, AXIS==2);
+    Filtered[cell] = Kernel.x*ReadCell(cell)
+        + Kernel.y*(ReadCell(cell-axis)+ReadCell(cell+axis))
+        + Kernel.z*(ReadCell(cell-2*axis)+ReadCell(cell+2*axis));
+}
+#endif
+
+RWTexture3D<float4> Lit;
+float Smoothing;
+float4 Medium;
+float4 Sun;
+float2 Detail;
+
+[numthreads(8,8,4)]
+void ShadeMatter(int3 cell : SV_DispatchThreadID)
+{
+    if (any(cell>=Grid)) return;
+    float3 uvw = (cell+.5)/Grid;
+    float2 d = Field.Load(int4(cell,0));
+    float2 xm = Field.Load(int4(cell-int3(1,0,0),0));
+    float2 xp = Field.Load(int4(cell+int3(1,0,0),0));
+    float2 ym = Field.Load(int4(cell-int3(0,1,0),0));
+    float2 yp = Field.Load(int4(cell+int3(0,1,0),0));
+    float2 zm = Field.Load(int4(cell-int3(0,0,1),0));
+    float2 zp = Field.Load(int4(cell+int3(0,0,1),0));
+    d = lerp(d, (xm+xp+ym+yp+zm+zp)/6, Smoothing);
+    float scale = pow(Grid/128.0,3);
+    if (d.x*scale < .002) { Lit[cell] = 0; return; }
+    float concentration = d.x*scale;
+    float hue = saturate(d.y/d.x);
+    float3 gradient = float3(xm.x-xp.x,ym.x-yp.x,zm.x-zp.x)/Box;
+    float3 normal = gradient * rsqrt(dot(gradient,gradient)+.003*d.x*d.x);
+
+    // Single scattering. Integrate optical depth towards a distant key once
+    // per occupied voxel, with shorter intervals near the current sheet.
+    float scatter = 5.6*Medium.z;
+    float extinction = (scatter + 2.7*Medium.y)*Medium.x;
+    float depth = 0, dist = 0, ds = .016;
+    [unroll] for (int i=0; i<12; ++i)
+    {
+        depth += ds*Field.SampleLevel(LinearSampler,uvw+Sun.xyz*(dist+.5*ds)/Box,0).x;
+        dist += ds;
+        ds *= 1.29;
+    }
+    float visibility = exp(-depth*scale*extinction*Sun.w*.72);
+    float facing = saturate(.34+.66*dot(normal,Sun.xyz));
+    float3 navy = float3(.003,.052,.26);
+    float3 jade = float3(.007,.62,.42);
+    float3 dye = lerp(navy,jade,smoothstep(.06,.9,hue));
+    dye = pow(dye, .45+.55*Medium.w);
+    float3 key = dye*(.12+3.1*facing);
+    float pearl = smoothstep(.48,3.8,concentration)*pow(facing,3);
+    key += float3(.4,.89,1)*pearl*.78;
+    float3 light = dye*float3(.024,.064,.21)+key*visibility;
+    float3 glow = float3(.003,.12,.17)*Detail.y*hue*smoothstep(.6,3,concentration);
+    // Store source per unit distance, premultiplied for trilinear filtering.
+    Lit[cell] = concentration*float4(Medium.x*(light*scatter+glow), extinction);
+}
+
+Texture3D<float4> Volume;
+Texture2D<float4> Film;
+RWTexture2D<float4> OutputImage;
+float3 Camera;
+float4 Grade;
+int RaySteps;
+
+[numthreads(8,8,1)]
+void MarchMatter(uint2 pixel : SV_DispatchThreadID)
+{
+    float2 size = round(1.0/Grade.xy);
+    if (any(pixel>=size)) return;
+    float focal = min(size.x, size.y*(16.0/9.0))*Camera.y;
+    float2 slope = (pixel+.5-.5*size)*float2(1,-1)/focal;
+    float3 ray = float3(slope,1);
+    float stepZ = Box.z/RaySteps;
+    float ds = length(ray)*stepZ;
+    float3 start = (ray*(Camera.x-.5*Box.z)-float3(0,0,Camera.x))/Box+.5;
+    float3 delta = ray*stepZ/Box;
+    float3 radiance = 0;
+    float trans = 1;
+    [loop] for (int i=0; i<RaySteps && trans>.005; ++i)
+    {
+        float4 s = Volume.SampleLevel(LinearSampler,start+(i+.5)*delta,0);
+        float tau = ds*s.a;
+        float through = exp(-tau);
+        float integral = tau<.001 ? ds : (1-through)/max(s.a,.00001);
+        radiance += trans*s.rgb*integral;
+        trans *= through;
+    }
+    // The same particles resolve sub-voxel folds in the projected exposure.
+    // Use local coverage to cut back the coarse footprint along sparse edges.
+    float2 uv = (pixel+.5)*Grade.xy;
+    float4 film = Film.Load(int3(pixel,0));
+    float2 dir = float2(1,0);
+    float3 mean = 0;
+    float3 dx = 0, dy = 0;
+    [unroll] for (int j=0; j<24; ++j)
+    {
+        float r = j<8 ? 8 : (j<16 ? 18 : 32);
+        float3 v = Film.SampleLevel(LinearSampler,uv+dir*Grade.xy*r,j<8 ? 3 : 4).xyz;
+        mean += v/24;
+        dx += dir.x*v/12;
+        dy -= dir.y*v/12;
+        dir = .70710678*float2(dir.x-dir.y,dir.x+dir.y);
+    }
+    // Differentiate the weighted mean z and the local thickness separately.
+    float z = mean.y/max(mean.x,.0001);
+    float2 tilt = (float2(dx.y,dy.y)-z*float2(dx.x,dy.x))/(mean.x+.08);
+    float2 rise = float2(dx.z,dy.z)/(mean.z+.16);
+    float3 n = normalize(float3(4*tilt-1.15*rise,-1));
+    float facing = saturate(dot(n,Sun.xyz));
+    float gloss = pow(saturate(dot(n,normalize(Sun.xyz-float3(0,0,1.001)))),13);
+    float3 soft = Film.SampleLevel(LinearSampler,uv,2).xyz;
+    float mass = lerp(film.z,soft.z,.58);
+    float coverage = smoothstep(.012,.36,.65*mass+.35*mean.z);
+    float fold = smoothstep(.6,4.2,mass);
+    float ridge = clamp((mass+.18)/(mean.z+.18),.25,2.2);
+    float thread = saturate(6*film.w/(film.x+.42))*smoothstep(.14,1.85,mass+.2*mean.z);
+    float3 highlight = float3(.76,1,.97)*gloss*(.026+.85*fold);
+    float light = dot(radiance,float3(.25,1,.6));
+    // A thin, brighter lip where a near sheet folds over deeper pigment.
+    float front = (lerp(film.x,soft.x,.6)+.18)/(mean.x+.18);
+    float lip = smoothstep(1.15,2.55,front)*smoothstep(.7,3.4,mass);
+    float veil = smoothstep(.25,1.1,front);
+    radiance = radiance*(.23+2.15*facing)*(.68+.68*fold) + highlight*saturate(4*light);
+    radiance *= coverage*pow(ridge,.48)*lerp(.72,1.09,veil);
+    radiance += lip*float3(.65,1,.94)*(.34+1.65*facing)*saturate(5*light);
+    radiance += Detail.x*thread*(.55*radiance+.11*light*float3(.4,.93,1));
+    OutputImage[pixel] = float4(1-exp(-max(0,Grade.z)*radiance),1);
+}

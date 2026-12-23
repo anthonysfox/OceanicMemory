@@ -1,0 +1,30 @@
+# Unreal Engine generated directories
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+
+# IDE & build solution files
+.vs/
+.vscode/
+.idea/
+*.sln
+*.slnx
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+*.csproj
+*.csproj.user
+
+# OS & temporary files
+Thumbs.db
+Desktop.ini
+*.log
+*.tmp
+
+# Local media exports & screenshot archives
+Study/
+*.mp4
+*.zip

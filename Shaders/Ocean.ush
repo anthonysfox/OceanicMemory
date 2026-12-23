@@ -1,0 +1,116 @@
+// Moving, tilted source coordinates. Narrow nested seams feed the same
+// five conservative-limit dye channels as Liquid Memory.
+void oceanSource(float3 p, float t, float pulse, inout float4 ink, inout float cyan)
+{
+    float tilt = 1.14*sin(.137*t+Phase)+.52*cos(.219*t+1.1);
+    float2 axis = float2(cos(tilt),sin(tilt));
+    p.xy = float2(dot(p.xy,axis),dot(p.xy,float2(-axis.y,axis.x)));
+    p.y -= .124*sin(8*p.x+.39*t+Phase)+.076*cos(15*p.x-.27*t+1.2);
+    p.z -= .11*sin(11*p.x-.32*t+2.7);
+    float angle = 8*p.x+.99*cos(13*p.x+.38*t)+.47*t+.85*sin(19*p.z-.33*t);
+    float2 d = float2(cos(angle),sin(angle));
+    float y = dot(p.yz,d), z = dot(p.yz,float2(-d.y,d.x));
+    float warp = 19*z+12*p.x+.43*t;
+    float b = y+.068*sin(warp)+.031*sin(33*p.x-21*z-.27*t)
+             +.012*sin(61*z+44*p.x+2*sin(warp)-.56*t);
+    float gate = 1-smoothstep(.25,.47,length(float2(p.x,z*2.27)));
+    float supply = .5+.5*sin(12*p.x+1.5*sin(17*z+.42*t)-.51*t);
+    float split = smoothstep(-.35,.78,sin(.179*t+Phase)+.51*sin(.291*t));
+    gate *= lerp(1.,smoothstep(.028,.16,abs(p.x-.068*cos(.34*t))),split);
+    float flux = gate*(Initial ? .92 : dt*(.51+1.59*pulse)*(.022+.98*supply*supply*supply));
+    float seam = .01*sin(39*z-19*p.x+.47*t);
+    float4 dist = (b-float4(-.052,.009,.065,.032+seam))/float4(.018,.010,.013,.005);
+    float4 strands = exp(-dist*dist)*float4(1.2,1.55,1.55,1.78);
+    strands.z *= .54+.46*sin(14*p.x+.32*t+1.2);
+    strands.w *= pow(saturate(.5+.5*cos(22*z-9*p.x-.57*t)),2);
+    strands *= .69+.31*sin(49*z+23*p.x+3*cos(23*p.x+.42*t)+float4(0,2,4,5));
+    float lace = (b+.071-seam)/.0048;
+    strands.w += 1.08*exp(-lace*lace)*supply;
+    ink += flux*strands;
+    float stripe = (b+.022+seam)/.007;
+    cyan += flux*.94*exp(-stripe*stripe);
+}
+
+#if FLUID_STAGE >= 10
+RWStructuredBuffer<float4> Points;
+StructuredBuffer<float4> Chain;
+RWTexture2D<uint> Marks;
+
+// Prototype 001's seeded hash and staggered lifetimes. Neighbors are born
+// together along a tangent to the pigment, then drift independently.
+float random01(uint v)
+{
+    v ^= v >> 16;
+    v *= 0x7feb352du;
+    v ^= v >> 15;
+    v *= 0x846ca68bu;
+    v ^= v >> 16;
+    return float(v >> 8)*(1./16777216.);
+}
+
+float3 projectPoint(float3 uv, float2 size)
+{
+    uv += Fraction*dt*velocity(uv);
+    float3 p = (uv-.5)*float3(3.67,2.06,2.06);
+    float focus = min(size.x,size.y*(16./9.))*Camera.y;
+    return float3(.5*size+float2(1,-1)*p.xy*(focus/(Camera.x+p.z)),uv.z);
+}
+
+void drift(uint id)
+{
+    uint key = (id/64)*731u+uint(Phase*10000);
+    float4 p = 0;
+    if (!Initial) p = Points[id];
+    float age = Initial ? random01(key) : p.w+dt*.31;
+    if (Initial || age >= 1)
+    {
+        key += uint(Time*30)*1051u;
+        float3 center = 0;
+        float best = -1;
+        [unroll] for (uint j=0;j<6;j++)
+        {
+            key += 15731u;
+            float3 q = .16+.68*float3(random01(key),random01(key+1),random01(key+2));
+            float score = .3-abs(mass(q)-.22);
+            if (score>best) { best = score; center = q; }
+        }
+        float h = 1./D;
+        float3 g = float3(mass(center+h*X),mass(center+h*Y),mass(center+h*Z))-mass(center);
+        float3 tangent = cross(g,cross(velocity(center),g));
+        tangent *= rsqrt(dot(tangent,tangent)+1e-10);
+        float3 side = cross(tangent,g)*rsqrt(dot(g,g)+1e-8);
+        float offset = float((id/32)%2)*(.28+1.2*random01(key+4));
+        p.xyz = center + (float(id%32)-15.5+offset*5)*.00144*tangent + offset*.0017*side;
+    }
+    else
+    {
+        p.xyz = saturate(p.xyz+dt*velocity(p.xyz+.5*dt*velocity(p.xyz)));
+    }
+    Points[id] = float4(p.xyz,frac(age));
+}
+
+// A soft segment, with depth and coverage stored in one atomic word.
+// Drop overly stretched pairs before they can draw chords across a gap.
+void drawChain(uint id)
+{
+    if (id%32==31) return;
+    float4 p = Chain[id];
+    float2 size = round(1./Grade.xy);
+    float3 a = projectPoint(p.xyz,size), b = projectPoint(Chain[id+1].xyz,size);
+    float3 ab = b-a;
+    float fade = (.24+.76*random01(id/32))*smoothstep(.10,.49,p.w)*(1-smoothstep(.68,1,p.w));
+    fade *= smoothstep(0,6,min(id%32,30-id%32))*(1-smoothstep(8,16,length(ab.xy)));
+    if (fade<.005 || abs(ab.z)>.02) return;
+    int2 lo = max(0,int2(floor(min(a.xy,b.xy)-1.3)));
+    int2 hi = min(int2(size)-1,int2(ceil(max(a.xy,b.xy)+1.3)));
+    for (int y=lo.y;y<=hi.y;y++)
+    for (int x=lo.x;x<=hi.x;x++)
+    {
+        float2 uv = float2(x,y)+.5-a.xy;
+        float t = saturate(dot(uv,ab.xy)/max(1e-5,dot(ab.xy,ab.xy)));
+        float coverage = fade*(1-smoothstep(.06,1.65,length(uv-ab.xy*t)));
+        if (coverage>.002)
+            InterlockedMax(Marks[int2(x,y)],(uint(coverage*65535)<<16)|uint(saturate(a.z+t*ab.z)*65535));
+    }
+}
+#endif

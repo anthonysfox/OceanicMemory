@@ -1,0 +1,229 @@
+#include "/Engine/Public/Platform.ush"
+
+#ifndef MATTER_PASS
+#define MATTER_PASS 0
+#endif
+
+RWStructuredBuffer<float4> Particles;
+uint Population;
+uint Steps;
+uint Reset;
+uint RandomSeed;
+float Time;
+float4 Forces;
+
+uint MixBits(uint v)
+{
+    v ^= v >> 16;
+    v *= 0x7feb352du;
+    v ^= v >> 15;
+    v *= 0x846ca68bu;
+    return v ^ (v >> 16);
+}
+
+float Rand(uint key)
+{
+    return float(MixBits(key) >> 8) * (1.0 / 16777216.0);
+}
+
+// Derivative of trilinear value noise with a quintic interpolation kernel.
+float3 Gradient(float3 x)
+{
+    int3 cell = int3(floor(x));
+    uint n = asuint(cell.x) + 313u * asuint(cell.y) + 15731u * asuint(cell.z);
+    float3 f = frac(x);
+    float3 w = f*f*f*(10.0 + f*(6.0*f - 15.0));
+    float3 dw = 30.0*f*f*(f-1.0)*(f-1.0);
+    float4 a = float4(Rand(n), Rand(n+313u), Rand(n+15731u), Rand(n+16044u));
+    float4 b = float4(Rand(n+1u), Rand(n+314u), Rand(n+15732u), Rand(n+16045u));
+    float4 d = b-a;
+    float4 m = a + w.x*d;
+    float2 yz = lerp(m.xy, m.zw, w.z);
+    float2 dx = lerp(d.xy, d.zw, w.z);
+    return dw * float3(lerp(dx.x,dx.y,w.y), yz.y-yz.x, lerp(m.z-m.x,m.w-m.y,w.y));
+}
+
+float3 CurlNoise(float3 x)
+{
+    float3 a = Gradient(x);
+    float3 b = Gradient(x + float3(13.2, 42.3, 17.4));
+    float3 c = Gradient(x + float3(7.7, 20.9, 5.6));
+    return float3(c.y-b.z, a.z-c.x, b.x-a.y);
+}
+
+// Soft cores keep the material flowing through the moving pressure centres.
+float3 Eddy(float3 p, float3 centre, float spin, float strength, float radius)
+{
+    float3 d = centre-p;
+    float3 turn = cross(float3(.18,-.25,1), d);
+    return (spin*turn + strength*d) * exp2(-dot(d,d)/(radius*radius));
+}
+
+float3 Flow(float3 p, float t)
+{
+    float3 q = p + float3(-.063,.012,-.027)*t + 2.5*Rand(RandomSeed);
+    float3 v = .21*Forces.x*CurlNoise(q*1.42);
+    v += Forces.y*(.057*CurlNoise(4.35*q + .064*t) + .018*CurlNoise(12.8*q - .091*t));
+    v += Eddy(p, float3(-.57+.53*sin(.173*t), .27*cos(.19*t), .25*sin(.23*t)), .53+.45*cos(.147*t), .19*Forces.z, .60);
+    v += Eddy(p, float3( .64+.48*cos(.147*t),-.28*sin(.21*t),-.18*cos(.17*t)),-.47+.51*sin(.193*t), .18*Forces.z, .55);
+    v += Eddy(p, float3( .47*sin(.217*t), .32*cos(.13*t),-.28*sin(.164*t)), -.54,-.29*Forces.w, .42);
+    v += Eddy(p, float3(-1.04*cos(.117*t),-.31*cos(.25*t),.34*cos(.16*t)), .62,-.31*Forces.w, .47);
+    v += float3(.039+.18*p.z, -.15*p.y, -.10*p.z);
+    v -= .65*sign(p)*max(abs(p)-float3(1.4,.69,.83),0.0);
+    return v;
+}
+
+// Fold thin sheets across the optical axis. Each tracer has its own lifetime.
+float3 Source(uint key, float t)
+{
+    float x = 3.15*(Rand(key+1u)-.53);
+    float s = 2*Rand(key+2u)-1;
+    float band = Rand(key+3u);
+    float z = s*.6;
+    float y = .23*sin(2.63*x+.16*t + 1.7*s) + .15*sin(4.31*x-.11*t-2.1*s);
+    y += .11*cos(3.73*s+1.8*x+.29*t);
+    if (band > .69)
+    {
+        y = -.26*cos(2.24*x-.103*t+s) + .11*sin(5*x+3*s+.17*t);
+        z = .28*s+.2*cos(x*2.2+.19*t);
+    }
+    float fuzz = .011 + .17*pow(band,8);
+    y += fuzz*(Rand(key+4u)+Rand(key+5u)-1);
+    return float3(x,y,z);
+}
+
+[numthreads(128,1,1)]
+void Advect(uint id : SV_DispatchThreadID)
+{
+    if (id >= Population) return;
+    uint key = MixBits(id + RandomSeed*1987u);
+    float life = 10.0 + 15.0*Rand(key+9u);
+    float4 pa = 0, vk = 0;
+    if (Reset)
+    {
+        pa = float4(Source(key, Time), Rand(key+7u));
+        vk.xyz = Flow(pa.xyz,Time);
+    }
+    else
+    {
+        pa = Particles[id*2];
+        vk = Particles[id*2+1];
+    }
+    const float dt = 1.0/60.0;
+    for (uint i=0; i<Steps; ++i)
+    {
+        float t = Time+i*dt;
+        pa.w += dt/life;
+        if (pa.w >= 1.0)
+        {
+            vk.w += 1.0;
+            pa = float4(Source(MixBits(key+uint(vk.w)), t), pa.w-1.0);
+            vk.xyz = 0;
+        }
+        vk.xyz = lerp(vk.xyz, Flow(pa.xyz+.5*dt*vk.xyz,t), .119);
+        pa.xyz += vk.xyz*dt;
+    }
+    Particles[id*2] = pa;
+    Particles[id*2+1] = vk;
+}
+
+StructuredBuffer<float4> Tracers;
+float4 Lens;
+float3 Camera;
+
+struct Interpolants
+{
+    float4 Position : SV_Position;
+    float2 Coord : TEXCOORD0;
+    float4 Dye : TEXCOORD1;
+};
+
+Interpolants ProjectTracer(uint vertex : SV_VertexID, uint id : SV_InstanceID)
+{
+    const float2 corners[6] = {float2(-1,-1), float2(1,-1), float2(1,1),
+                               float2(-1,-1), float2(1,1), float2(-1,1)};
+    float4 pa = Tracers[2*id];
+    float3 v = Tracers[2*id+1].xyz;
+    float3 p = pa.xyz + v*Camera.z;
+    float r = Rand(id+87u);
+    float speed = length(v);
+    float depth = max(.2,Camera.x+p.z);
+    float scale = min(Lens.y, Lens.x*0.5625)/1080.0;
+    float focal = 1920.0*Camera.y*scale;
+    float2 uv = corners[vertex];
+    float2 vel = (v.xy-p.xy*v.z/depth)*focal/depth;
+    float2 axis = normalize(vel+float2(.0001,0));
+    float blur = 3.9*smoothstep(.24,1.1,abs(p.z+.1));
+    float width = (.83+.75*r*r+blur)*scale*max(.25,Lens.z);
+    float streak = min(15.0*scale,length(vel)*.032*max(0,Lens.w));
+#if MATTER_PASS
+    width = (5.2+blur)*scale*clamp(Lens.z,.5,2);
+#endif
+    float2 pixel = p.xy*focal/depth + axis*uv.x*(width+streak) + float2(-axis.y,axis.x)*uv.y*width;
+    float hue = smoothstep(.14,1.06,.33 + .42*sin(3.6*p.x-4*p.y+1.7*p.z) - .46*p.z + .46*speed);
+    float3 dye = lerp(float3(.004,.047,.27),float3(.003,.67,.58), hue);
+    dye = lerp(dye,float3(.36,.91,1),smoothstep(.38,.85,speed)*.76);
+    float opacity = smoothstep(0,.14,pa.w)*smoothstep(0,.17,1-pa.w);
+#if !MATTER_PASS
+    opacity *= (.22+.78*r*r)*(1+.95*speed)/(1+blur*1.9);
+#endif
+    opacity *= smoothstep(0,.38,1.84-abs(p.x))*smoothstep(0,.29,1.02-abs(p.y));
+    Interpolants o;
+    o.Position = float4(2*pixel/Lens.xy, .5, 1);
+    o.Coord = uv;
+#if MATTER_PASS
+    // Soft front depth and mass, plus a narrow core on selected tracers.
+    float mass = 8*scale*scale*opacity/(width*(width+streak));
+    float nearMass = mass*exp(-3.6*p.z);
+    o.Dye = float4(nearMass,nearMass*p.z,mass,nearMass*smoothstep(.22,.96,r));
+#else
+    o.Dye = float4(dye,1)*opacity;
+#endif
+    return o;
+}
+
+float4 Scatter(Interpolants input) : SV_Target0
+{
+    float4 result = input.Dye * exp2(-6.5*dot(input.Coord,input.Coord));
+#if MATTER_PASS
+    result.w *= exp2(-132*input.Coord.y*input.Coord.y);
+#endif
+    return result;
+}
+
+Texture2D<float4> Pigment;
+Texture2D<float4> Previous;
+RWTexture2D<float4> Exposure;
+float Retention;
+SamplerState LinearSampler;
+RWTexture2D<float4> OutputImage;
+float4 Grade;
+
+[numthreads(8,8,1)]
+void Develop(uint2 pixel : SV_DispatchThreadID)
+{
+    float2 uv = (pixel+.5)*Grade.xy;
+    if (any(uv>=1)) return;
+    float4 dye = Pigment.Load(int3(pixel,0));
+#if MATTER_PASS
+    Exposure[pixel] = lerp(dye, Previous.Load(int3(pixel,0)), Retention);
+#else
+    float3 halo = 0;
+    float2 dir = float2(1,0);
+    [unroll] for(int j=0; j<16; j++)
+    {
+        dir = float2(-.737*dir.x-.675*dir.y, .675*dir.x-.737*dir.y);
+        halo += Pigment.SampleLevel(LinearSampler,uv+Grade.xy*dir*(1.2+.063*j*j),0).rgb;
+    }
+    // Integrate a short exposure in linear space, retaining sharp moving crests.
+    float4 current = float4(dye.rgb + .052*max(0,Grade.w)*halo, dye.a + dot(halo,float3(0,.041,.039)));
+    float4 integrated = lerp(current, Previous.Load(int3(pixel,0)), Retention);
+    Exposure[pixel] = integrated;
+    float4 film = lerp(integrated,current,.13);
+    float3 photons = film.rgb*.72;
+    photons += float3(.83,1.24,.96)*smoothstep(1.0,5.8,film.a);
+    photons *= max(0,Grade.z);
+    float3 result = 1.0 - exp(-photons);
+    OutputImage[pixel] = float4(result,1);
+#endif
+}

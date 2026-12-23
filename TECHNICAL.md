@@ -1,0 +1,162 @@
+# Oceanic Memory
+
+UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
+
+## Run from the project root
+
+| Command | Result |
+| --- | --- |
+| `.\LivingCurrent.cmd build` | Rebuild the editor module with the project closed |
+| `.\LivingCurrent.cmd` | Original Current, 1920 × 1080 at a 60 fps cap. Alt+F4 closes it |
+| `.\LivingCurrent.cmd matter` | Living Matter in the same window. Append `2` for Indigo or `3` for Nacre |
+| `.\LivingCurrent.cmd ocean` | Oceanic Turbulence, mode 5, 60 fps cap |
+| `.\LivingCurrent.cmd cinematic` | Oceanic Turbulence, mode 6, 30 fps cap |
+| `.\LivingCurrent.cmd pigment` | Granular Pigment, mode 7, 1080p windowed, 60 fps cap |
+| `.\LivingCurrent.cmd pigment4k` | Granular Pigment, mode 7, native 4K (3840 × 2160) fullscreen |
+| `.\LivingCurrent.cmd pigmenthdr` | Granular Pigment, mode 7, native 4K fullscreen with HDR10 output (`om.HDR 1`) |
+| `.\LivingCurrent.cmd pigmentoled` | Mode 7 OLED TV preset: 4K fullscreen, HDR10, 120 fps cap, low-APL dark box (`om.BoxTone 0.1`), 3.5M grains, burn-in pixel shift |
+| `.\LivingCurrent.cmd galaxy` | Mode 7 locked to the Pastel Galaxy (`om.Biome 6`), 1080p windowed |
+| `.\LivingCurrent.cmd galaxy4k` | Mode 7 locked to the Pastel Galaxy (`om.Biome 6`), native 4K fullscreen |
+| `.\LivingCurrent.cmd galaxyoled` | Pastel Galaxy OLED TV preset: 4K fullscreen, HDR10, 120 fps cap, low-APL dark box, 3.5M grains |
+| `.\LivingCurrent.cmd void` | Mode 7 without the gallery box (pure black void), 1080p windowed, 60 fps cap |
+| `.\LivingCurrent.cmd void4k` | Mode 7 without the gallery box (pure black void), native 4K fullscreen |
+| `.\LivingCurrent.cmd voidoled` | Box-free OLED TV preset: pure black void, 4K fullscreen, HDR10, 120 fps cap, 3.5M grains |
+| `.\LivingCurrent.cmd galaxyvoid` | Box-free Pastel Galaxy OLED TV preset: swirling galaxy in pure black void, 4K fullscreen, HDR10, 120 fps cap |
+| `.\LivingCurrent.cmd long 5`, `.\LivingCurrent.cmd long 6`, `.\LivingCurrent.cmd long 7` | Nine seeded PNGs per mode through 300 s |
+| `.\LivingCurrent.cmd clip 6` | 300 CinematicClip PNGs starting at 8 s |
+| `.\LivingCurrent.cmd profile 5`, `.\LivingCurrent.cmd profile 6` | Windowed GPU CSV at the corresponding cap |
+| `.\LivingCurrent.cmd probe 4` | Six diagnostic PNGs at one fixed 12 s state |
+| `.\LivingCurrent.cmd liquid` | Liquid Memory, a separate fluid simulation |
+| `.\LivingCurrent.cmd review 4` | Six offscreen Liquid PNGs, one 1/30 s fluid step per frame |
+| `.\LivingCurrent.cmd long` | Same run extended to include 120, 180 and 300 seconds |
+| `.\LivingCurrent.cmd clip` | Save 300 LiquidClip PNGs starting at frame 240 (8 s) |
+| `.\LivingCurrent.cmd profile 4` | Windowed Liquid Memory with GPU CSV capture |
+| `.\LivingCurrent.cmd profile 1` | Windowed, records 720 frames including GPU pass timings, exits at HUD frame 800 |
+| `.\LivingCurrent.cmd review 1` | Offscreen, two simulation steps per frame, overwrites the five Matter1 PNGs and exits |
+| `.\LivingCurrent.cmd review 1 "om.VolumeResolution 128,om.RaySteps 104"` | Lower-cost grid and march for comparison |
+
+The second argument selects a mode from 0 to 7 for play, profile and review. Use 4–7 for long, probe and clip, which default to Liquid. Omitting it on `profile` or `review` selects the original Current. The optional quoted third argument accepts comma-separated Unreal console commands. Reviews at 3, 12, 12.033…, 30 and 60 simulated seconds share seed 71. Output prefixes are `Current`, `Matter1`, `Matter2`, `Matter3`, `Liquid`, `Turbulence`, `Cinematic` and `Pigment`. Fluid reviews also capture 15 s. Additional overrides reuse those filenames. This machine writes windowed profiles to `%LOCALAPPDATA%\UnrealEngine\5.9\Saved\Profiling\CSV`.
+
+Open [Compare.html](Compare.html) locally to drag a divider between Liquid Memory and Oceanic Turbulence. The selectors also allow comparisons with Current and the Matter presets. Use the buttons for full frames. The viewer reads the latest PNGs from disk and assumes the default seed. To recreate the stills, run `0..3 | ForEach-Object { .\LivingCurrent.cmd review $_ }` and `4..6 | ForEach-Object { .\LivingCurrent.cmd long $_ }` in PowerShell. See [PROGRESS.md](PROGRESS.md) for measurements.
+
+The default map is the empty `/Engine/Maps/Entry`. Press Play to see the work in the editor. The paused editor viewport has no scene assets. The command-line review saves to `Saved/Screenshots/WindowsEditor` and logs to `Saved/Logs/CurrentReview.log`.
+
+## Live controls
+
+Open the Unreal console with the tilde key and enter one command at a time, e.g. `om.Speed 0.35`. Values are session-local.
+
+| Controls | Defaults | Effect |
+| --- | --- | --- |
+| `om.Count`, `om.Seed` | 250000, 71 | Reinitialize the particles. Count is clamped to 1–2000000 |
+| `om.Speed` | 0.58 | Time multiplier from 0 to 3. Zero holds the image. Review ignores this control |
+| `om.Curl`, `om.Detail` | 1, 1 | Large folds and fine turbulence |
+| `om.Pull`, `om.Push` | 1, 1 | Inward and outward force multipliers |
+| `om.Radius`, `om.Shutter` | 1, 1 | Width and velocity stretch |
+| `om.Light`, `om.Glow` | 1, 1 | Exposure in all modes and local halo in Current only |
+| `om.Persistence` | 0.088 | Exposure decay in simulated seconds. Zero disables history |
+
+### Living Matter controls
+
+Switch `om.Mode` live without reseeding. Mode 0 keeps Prototype 001. Mode 1 balances turquoise folds and navy shadows. Mode 2 (Indigo) increases density, absorption and pigment while reducing scattering, emission and filaments. Mode 3 (Nacre) uses lighter pigment, lower density and absorption, and stronger scattering, emission and threads. Presets multiply the gains below. Switching between Current and Matter discards incompatible exposure history.
+
+| Controls | Defaults | Effect |
+| --- | --- | --- |
+| `om.VolumeResolution`, `om.RaySteps` | 192, 156 | Cubic grid side 64–192, full-depth samples 32–256 |
+| `om.Density` | 1 | Mass multiplier. Increasing particle count also adds mass |
+| `om.SplatRadius`, `om.Smoothing` | 0.78, 0.35 | Gaussian sigma in cells (0.25–1.6), then blend with six neighbors (0–1) |
+| `om.Absorption`, `om.Scattering` | 1, 1 | Loss and redistribution of light, both contribute to extinction |
+| `om.LightX`, `om.LightY`, `om.LightZ` | −0.55, 0.8, −0.24 | Direction toward the source in simulation coordinates. Positive axes point right, up and away. Zero vector falls back to up |
+| `om.Shadow`, `om.Pigment` | 1, 1 | Optical depth toward the key and dye concentration |
+| `om.Filaments`, `om.Bioluminescence` | 1, 1 | Narrow tracer cores and local cyan emission. Set either to zero to isolate its contribution |
+
+Medium, shadow, filament and emission gains accept 0–8 before preset scaling. Start near 1. For a lighting check, freeze with `om.Speed 0`, turn emission off and try `om.Shadow 0`, then restore it to 1.
+
+## Prototype 003 — Granular Pigment
+
+Launch `.\LivingCurrent.cmd pigment` or set `om.Mode 7`. `Source/OceanicMemory/PigmentMemory.cpp` and `Shaders/PigmentMemory.usf` combine a 96³ biome-coupled incompressible fluid velocity solver with 5,000,000 opaque hardware-rasterized Lagrangian micro-grains inside a recessed matte off-white 3D gallery box.
+
+| Controls | Default | Range and effect |
+| --- | --- | --- |
+| `om.PigmentCount` | 5000000 | 100000–8000000 micro-grains (changing it reseeds mode 7) |
+| `om.Biome` | -1 | -1 auto cycle across 10 curated palettes, or lock 0–9 (0 Ocean, 1 Astral Gold, 2 Retro Sunset, 3 Teal & Coral, 4 Carbon Mint & Peach, 5 Vapor & Void, 6 Cyber Rose Galaxy, 7 Mermaidcore Acid Pastel, 8 Tangerine Disco, 9 Graphite & Signal Mint) |
+| `om.BiomePeriod` | 45 | 10–600 simulated seconds per landscape in auto cycle |
+| `om.Cohesion` | 1 | 0–2.5 macro density-gradient clumping and surface tension |
+| `om.GrainSize` | 1 | 0.4–2.5 micro-grain radius multiplier |
+| `om.Relief` | 1 | 0.2–2.5 self-shadowing and crevice AO contrast |
+| `om.DoF` | 0 | 0–2 shallow macro depth-of-field strength (0 = deep sharp focus) |
+| `om.Box` | 1 | 0–2 recessed 3D architectural gallery box visibility (0 = pure black void) |
+| `om.BoxTone` | 0.65 | 0 dark charcoal, 0.65 matte off-white plaster, 1 bright gallery white |
+| `om.Glass` | 0.35 | 0–1.5 subtle museum vitrine front glass grazing reflection |
+| `om.Bloom` | 1 | 0–2.5 quarter-res pre-tonemap physical HDR bloom |
+| `om.HDR` | 0 | 0 SDR ACES tone map, 1 wide-dynamic-range HDR10 output shoulder |
+
+Shared controls include `om.Seed`, `om.Speed`, `om.Light`, `om.FlowGrid`, `om.PressureSteps`, `om.Stir`, `om.Confinement`, `om.Shadow`, `om.LightX/Y/Z`, and `om.Pigment`.
+
+1. **Flow & Projection.** Runs the 96³ staggered velocity transport, biome-modulated vorticity confinement, divergence, weighted Jacobi pressure solve and projection at 30 Hz. Each landscape morphs horizontal wind-shear, buoyancy/gravity, Z-upwelling, shear strength, and vertical curtain bias.
+2. **Advect, Deposit & Filter.** Moves 2.5M particles via coherent RK2 midpoint integration plus macro density-gradient clumping/surface tension, soft core pressure, shear shatter, and density-modulated memory-fossil lifespans. Updates the persistent 128³ density grid via 1-tap atomic deposit + 3-axis 5-tap Gaussian filter on each 30 Hz tick.
+3. **Raster, Shade & Resolve.** Hardware-rasterizes depth-tested circular micro-grains (with vertical filament stretching for Aurora) into a two-target G-Buffer, shades with biome-aware key light, projected caustics/canopy dapple/alpine shafts, under-lit volcanic bounce, specular sheen and crest/magma emission, and applies shallow macro depth of field plus clamped 3×3 velocity-reprojected temporal stabilization.
+
+## Prototype 002B — Oceanic Turbulence
+
+Modes 5 and 6 share the 96³ flow, 192³ dye, seed and tick sequence. Mode 5 uses 156 base steps by default. Mode 6 scales `om.RaySteps` by 1.5 to 234, capped at 256. Both take three substeps in dye. Changing between them preserves the simulation. Changing between Liquid and Oceanic restarts it. The launcher sets the frame cap once. Set `t.MaxFPS 30` or `t.MaxFPS 60` separately when switching live.
+
+- **Transport.** The Ocean shader permutation adds two wavelengths of forcing concentrated in a shifting shear layer and increases confinement in moderately rotating cells. `Shaders/Ocean.ush` tilts the source and periodically reduces supply across a moving gap. Narrow pearl and cyan seams ride the same donor-limited correction as the other dyes. The correction gain is multiplied by 1.11 and clamped at 1. There is no additional dye volume.
+- **Threads.** A persistent 2 MiB buffer holds 4,096 chains of 32 points. The seeded hash and staggered lifetime pattern come from Current. Pairs start close together near a pigment boundary, aligned to the local flow projected onto the tangent plane. Each point takes a midpoint step in the projected velocity. A compute pass projects soft, tapered segments, fading stretched links. The strongest coverage at each pixel shares one 32-bit word with its depth. The marcher uses `om.Filaments` and depth proximity to tint pigment under local lighting and accumulated transmission. At zero the tint disappears, while the points keep moving.
+- **Optics.** The spare material component stores a finite difference of dye fractions along the depth axis. It suppresses marbling too fine for a ray interval. The five dyes control absorption through the surface and body. Density gradients, dye purity and pearl content vary roughness, with faint angle-dependent color in reflected light. A wider entry interval and higher key-light extinction reveal sheltered layers. Sampling phase is fixed per pixel.
+- **Diagnostics.** Use `om.Diagnostic 1` for unlit pigment with extinction, 2 for trilinear reconstruction, 3 to remove the reflective interface opacity, 5 for encoded normals or 0 for normal rendering. `probe` freezes after step 360. Suffixes 0360 through 0365 show standard, unlit, trilinear, volume, 256 base steps and normals in that order. The suffix is a capture index here. For a dye-only comparison run `.\LivingCurrent.cmd probe 4 "om.DyeGrid 224"`. Preserve probe PNGs before repeating. During offscreen fluid reviews only requested frames run the optical passes. All simulation ticks still execute. Use profile for timings.
+- **Movie.** Run `.\LivingCurrent.cmd clip 6`, then the FFmpeg command below with `CinematicClip_%04d.png` and `OceanicTurbulence.mp4` as input pattern and output. [Watch the result](OceanicTurbulence.mp4).
+
+## Prototype 002 — Liquid Memory
+
+Launch `.\LivingCurrent.cmd liquid` or set `om.Mode 4`. The original launcher and modes 0–3 still run the particle code. Crossing between the particle and fluid families releases the previous GPU state. Returning to Liquid starts its clock and seed over. Changing the seed or either grid also restarts the fluid. Resizing the window leaves the fields intact.
+
+| Controls | Default | Range and effect |
+| --- | --- | --- |
+| `om.FlowGrid` | 96 | 48–128 cells per side for velocity and pressure |
+| `om.DyeGrid` | 192 | 64–224 cells per side for all five pigments and the optical field |
+| `om.PressureSteps` | 14 | 4–48 weighted Jacobi iterations per tick. Lower values leave more divergence |
+| `om.Stir`, `om.Confinement` | 1.22, 0.9 | 0–2, external forcing and reinforcement of local rotation |
+| `om.Correction` | 0.9 | 0–1, from semi-Lagrangian transport to full limited MacCormack. Lower settings diffuse color faster |
+| `om.Decay` | 1 | 0.3–3, concentration loss. Increase for shorter trails |
+| `om.RaySteps` | 156 | 32–256 base steps. The marcher takes three substeps through pigment. Lower settings can skip thin sheets |
+
+Shared controls include seed, speed, exposure, light direction, shadow, density, absorption, scattering and pigment contrast. Particle settings, emission, the Matter deposition grid and exposure history have no effect in mode 4. Try `.\LivingCurrent.cmd liquid 4 "om.FlowGrid 64,om.DyeGrid 128,om.RaySteps 104"` for lower cost.
+
+### Review movie
+
+The [review movie](LiquidMemory.mp4) plays the 300 frames from 8 to just under 18 simulated seconds at 18 fps, near the default live speed. It shows fixed simulation steps. Live display also applies a fractional velocity offset. To reproduce it, run `.\LivingCurrent.cmd clip`, then use a local FFmpeg build with NVENC from PowerShell. The command preserves an existing movie of the same name.
+
+```powershell
+ffmpeg -hide_banner -loglevel warning -n -framerate 18 -start_number 240 -i "Saved/Screenshots/WindowsEditor/LiquidClip_%04d.png" -frames:v 300 -an -c:v h264_nvenc -preset p6 -cq 16 -b:v 12M -pix_fmt yuv420p -movflags +faststart LiquidMemory.mp4
+```
+
+### Fluid passes
+
+`Source/OceanicMemory/LiquidMemory.cpp` dispatches ten permutations of `Shaders/LiquidMemory.usf`. RDG extracts pressure, velocity and two pigment textures between frames. Only control values and timing come from the CPU. Review screenshots use Unreal's normal capture path.
+
+1. **Flow.** The solver works on a unit cube with closed walls. Backtrace each positive cell face with the staggered velocity field. Drive the advected velocity toward time-varying shear, strain and transverse waves. Add a curl confinement force and limit the pre-projection speeds. Stretching in one direction and thinning in another give the appearance of expansion and compression.
+2. **Projection.** Subtract incoming from outgoing face fluxes. Warm-start pressure from the last tick, use clamped neighbors for zero normal pressure derivative and subtract forward pressure differences. Grid spacing is absorbed in the pressure variable. This matched divergence and gradient pair gives the six-neighbor Laplacian. A finite solve approximates incompressibility.
+3. **Dye.** Transport navy, turquoise, emerald and pearl in RGBA16F and cyan in the first component of RG16F. The other component caches the total mass. Reverse the predictor and limit each corrected result to its eight donors. Add the moving folded source, attenuate near the boundary and apply time-varying exponential loss. Limit total concentration to 2.6 while preserving ratios. There is no scheduled reset.
+4. **Optics.** A display-only fractional backtrace smooths the interval between 30 Hz simulation ticks. At most three ticks run per display frame. Accumulate approximate key-light extinction along fourteen samples. Dye purity and mass shape an implicit surface. The camera ray integrates extinction through the body and extra opacity where it enters a concentrated fold. Cubic B-spline reconstruction softens voxel transitions. Density gradients steer highlights and the dye ratios shape narrow veins. The veins follow the ratios of the transported dyes without a second particle simulation. No bloom is applied.
+
+## Prototype 001 rendering
+
+`Source/OceanicMemory/LivingCurrent.cpp` registers global shaders at PostConfigInit. The game mode creates no player pawn. Its HUD sets a fixed 46° camera and presents a full-frame texture. The three Render Dependency Graph passes in `Shaders/LivingCurrent.usf` keep the simulation and rendering on the GPU.
+
+1. **Advect** stores position, normalized age, velocity and birth generation in 32 bytes per particle. Three scales of analytic curl noise combine with two moving attractors, two repellers and soft confinement. Individual tracers fade through zero before returning to folded source sheets. Steps run at 1/60 simulated second, capped at six per frame.
+2. **Scatter** projects the 3D tracers using the fixed camera distance and field of view. Soft instanced quads stretch along projected velocity. Depth, position and speed influence focus and pigment. Additive alpha measures projected density.
+3. **Develop** accumulates a short linear exposure, adds local scatter and lifts dense folds toward pearl. Resizing clears exposure history while keeping the particles.
+
+This approach keeps the field, exposure and seeding editable as source. Niagara and Niagara Fluids remain available. No fluid solver, per-particle CPU readback or MCP connection is needed at runtime.
+
+## Prototype 001B rendering
+
+`LivingMatter.cpp` adds RDG compute passes after the same Advect. All grid resources are transient. The simulation, camera and projection use the same positions, including the fractional live step. No field or particle data returns to the CPU.
+
+1. **Projected detail.** Matter variants of Scatter and Develop store front-weighted mass, its depth moment, total mass and selected narrow velocity cores. Exponential depth weights favor nearer tracers. A short exposure and four smaller mip levels support smooth lighting across folds. This replaces the original additive color development in Matter modes.
+2. **Deposit.** `LivingMatter.usf` distributes each tracer to eight neighbors inside a fixed 3.84 × 2.16 × 2.16 simulation-space box. Two integer atomic sums hold mass and mass-weighted pigment. At 1,024 units per tracer even two million coincident particles fit in each uint. The wider kernel runs separately to bound atomic contention.
+3. **Filter.** Three normalized five-tap Gaussian passes reconstruct both moments in RG16F. Divide after filtering to recover the turquoise fraction. The density scale compensates for cell volume. Sigma uses cell units, so the physical footprint changes with resolution.
+4. **Shade.** Estimate normals from density differences and mix in neighboring mass. Sample the field twelve times toward the key with increasing spacing for approximate self-shadowing. Store density-weighted in-scattering plus local emission and extinction in RGBA16F. The directional response, blue fill and pearl accents are artistic approximations.
+5. **March.** Integrate Beer–Lambert transmission and the source term front to back at full frame resolution. Stop below 0.5% transmission. Projected depth and thickness gradients shape the highlights, thin the silhouette and restore a few fine strands. These screen-space details can still merge across layers. The HUD remains independent of scene geometry and scene lights.
+
+At 192³, the uint2 buffer and lit grid each occupy 54 MiB and each RG16F field 27 MiB before RDG reuse. The three filter outputs have separate logical lifetimes. Reducing the grid to 128³ cuts each grid allocation to about 30% of its size. Reduce ray steps separately to lower the full-screen sampling cost.
