@@ -14,13 +14,13 @@
 
 namespace
 {
-TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010), 9 surge (011), 10 contours (012), 11 apparitions (013), 12 metamorphosis (014), 13 premonition (015), 14 the hour (016), 15 many and one (017), 16 the water's own memory (018), 17 with sound (019), 18 with music that settles and is answered (020), 19 with one theme and a flowing left hand (021), 20 with few notes and instruments that take turns (022), 21 with one piano (023)."));
+TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010), 9 surge (011), 10 contours (012), 11 apparitions (013), 12 metamorphosis (014), 13 premonition (015), 14 the hour (016), 15 many and one (017), 16 the water's own memory (018), 17 with sound (019), 18 with music that settles and is answered (020), 19 with one theme and a flowing left hand (021), 20 with few notes and instruments that take turns (022), 21 with one piano (023), 22 with longer, fuller piano music (024)."));
 TAutoConsoleVariable<float> StainVar(TEXT("om.Stain"), 1.f, TEXT("008 how strongly old pigment tints new currents (0-2). Zero is the memory-off comparison."));
 TAutoConsoleVariable<float> RecallVar(TEXT("om.Recall"), 1.f, TEXT("009 how closely an earlier silhouette re-forms (0-2)."));
 TAutoConsoleVariable<float> RecallPeriodVar(TEXT("om.RecallPeriod"), 240.f, TEXT("009 simulated seconds between recollections (40-2000)."));
-TAutoConsoleVariable<int32> ActVar(TEXT("om.Act"), -1, TEXT("-1 seeded order, 0 none, 1 surge, 2 contours, 3 shell, 4 medusa, 5 bloom, 6 ray, 7 ribs, 8 shoal, 9 branches (8 and 9 need 017). A chosen act repeats every slot. In 018 to 023: 1 surge, 2 contours, 3 whirlpool, 4 parting."));
+TAutoConsoleVariable<int32> ActVar(TEXT("om.Act"), -1, TEXT("-1 seeded order, 0 none, 1 surge, 2 contours, 3 shell, 4 medusa, 5 bloom, 6 ray, 7 ribs, 8 shoal, 9 branches (8 and 9 need 017). A chosen act repeats every slot. In 018 to 024: 1 surge, 2 contours, 3 whirlpool, 4 parting."));
 TAutoConsoleVariable<float> ActPeriodVar(TEXT("om.ActPeriod"), 42.f, TEXT("Simulated seconds between acts (32-400)."));
-TAutoConsoleVariable<float> ReturnPeriodVar(TEXT("om.ReturnPeriod"), 66.f, TEXT("018 simulated seconds between returning shapes (62-600). Multiply by 2.9 for real seconds."));
+TAutoConsoleVariable<float> ReturnPeriodVar(TEXT("om.ReturnPeriod"), 66.f, TEXT("018 simulated seconds between returning shapes (62-600). Multiply by 2.9 for real seconds. 024 adds a third."));
 TAutoConsoleVariable<float> HourVar(TEXT("om.Hour"), -1.f, TEXT("016 hour of the day, 0-24. -1 follows this computer's clock."));
 TAutoConsoleVariable<float> RestVar(TEXT("om.Rest"), 1.f, TEXT("010 depth of the quiet before a recollection (0-1)."));
 TAutoConsoleVariable<float> FocusResolveVar(TEXT("om.FocusResolve"), 0.15f, TEXT("006 spatial resolve smoothing blend (0-1)."));
@@ -359,7 +359,7 @@ struct FAct
 
 FPigmentControls FPigmentControls::Read()
 {
-	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 21);
+	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 22);
 	const int32 Geology = FMath::Clamp(GeologyVar.GetValueOnGameThread(), 0, 4);
 	return {
 		Focus ? 7 + Focus : (Geology ? 3 + Geology : FMath::Clamp(EarthVar.GetValueOnGameThread(), 0, 3)),
@@ -380,7 +380,8 @@ FPigmentControls FPigmentControls::Read()
 		FMath::Clamp(RestVar.GetValueOnGameThread(), 0.f, 1.f),
 		FMath::Clamp(ActVar.GetValueOnGameThread(), -1, Focus >= 16 ? 4 : Focus == 15 ? 9 : 7),
 		FMath::Clamp(ActPeriodVar.GetValueOnGameThread(), 32.f, 400.f),
-		FMath::Clamp(ReturnPeriodVar.GetValueOnGameThread(), 62.f, 600.f),
+		// 024 leaves a third more time between returns, so the music between them can be longer.
+		FMath::Clamp(ReturnPeriodVar.GetValueOnGameThread() * (Focus >= 22 ? 4.f / 3.f : 1.f), 62.f, 600.f),
 		HourVar.GetValueOnGameThread() >= 0 ? FMath::Fmod(HourVar.GetValueOnGameThread(), 24.f) : float(FDateTime::Now().GetTimeOfDay().GetTotalHours())
 	};
 }

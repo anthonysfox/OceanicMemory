@@ -1,3 +1,14 @@
+# Prototype 024 — Longer and Fuller
+
+Run `.\LivingCurrent.cmd 024`. Solo piano at Anthony's request: pieces a little more complicated and a little longer.
+
+- **Built:** passages of 8 bars with a developed second half, a second tune, a two-voice duet, moving inner notes, and a third more time between returns. `logic` now plays 024, and `logic023` plays 023.
+- **Checked:** three seeds of 760 s, 9 quiets in all, no faults, 10–18 dB below the return. At least 18 rests in each, never more than 58 s without one, up to 59 notes a minute. The loudest passage is 3.7 dB over the middle.
+- **Corrected along the way:** the duet's faint echoes reached a high A and are now left out above F.
+- **Unchanged:** 019 to 023 wrote identical test samples, and 022 and 023 identical MIDI files. With the return period matched, two 1080p stills are identical to 020's.
+- **Suite:** all sixteen checks pass on this build.
+- **Unjudged:** nobody has heard 024. The longer wait between returns has not been watched live.
+
 # Live Link to Logic
 
 `.\LivingCurrent.cmd logictest <Mac address>`, then `.\LivingCurrent.cmd logic`. [EVOLUTION.md](EVOLUTION.md) has the Mac setup.

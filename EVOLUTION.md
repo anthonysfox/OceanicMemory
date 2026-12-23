@@ -1,4 +1,17 @@
-# 023 played live by Logic
+# 024: Longer passages, more than one voice
+
+**Start here:** `.\LivingCurrent.cmd 024`, or `024-120`. Same picture, solo piano. `.\LivingCurrent.cmd score024 600` writes `Saved\Score024.wav` and `Saved\Score024.mid`.
+
+You asked for pieces a little more complicated and a little longer. 023 is unchanged beside it.
+
+- **Longer passages.** Most now last 8 bars, about 36 seconds, instead of 18. Each has a second half that goes somewhere, then a rest of 4 to 9 seconds.
+- **A second tune,** slower to start and reaching higher, over different chords.
+- **More happening inside.** The song's left hand opens out in its second half. In the duet, a low tune is followed two beats later by a voice above it. The six-note figure turns the other way halfway through. The rolled chords have moving inner notes, and sometimes the old top note leans over the new chord before giving way.
+- **Longer between the darks.** After the first return at about 1:55, the dark comes about every 4¼ minutes instead of a little over 3. The picture waits with the music, so there is more open water between returns.
+
+The settling, the quiet, the question and the answer are kept.
+
+# Played live by Logic
 
 The picture runs on this PC and sends each key and pedal over the home network to a Mac, where Logic plays them. Nothing is installed on either computer, and no sound comes from the PC.
 
@@ -12,7 +25,7 @@ The picture runs on this PC and sends each key and pedal over the home network t
 **On the PC**
 
 1. `.\LivingCurrent.cmd logictest 192.168.1.20`, with the Mac's own address, plays four soft chords without starting the artwork. The address is remembered.
-2. `.\LivingCurrent.cmd logic` starts the piece at 4K60. `logic120` and `logic1080` also work.
+2. `.\LivingCurrent.cmd logic` starts 024 at 4K60. `logic120` and `logic1080` also work, and `logic023` plays 023.
 
 Keep the Mac awake, and set the session's connection policy back when you are done if others share the network. If the Mac drops out, the piece goes on and the piano rejoins when it returns.
 

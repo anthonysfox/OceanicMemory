@@ -38,7 +38,7 @@ TAutoConsoleVariable<float> CVarCurrentShutter(TEXT("om.Shutter"), 1.f, TEXT("Ve
 TAutoConsoleVariable<float> CVarCurrentGlow(TEXT("om.Glow"), 1.f, TEXT("Scattered light intensity."));
 TAutoConsoleVariable<float> CVarCurrentPersistence(TEXT("om.Persistence"), .088f, TEXT("Exposure decay in simulated seconds."));
 
-TAutoConsoleVariable<float> CVarSound(TEXT("om.Sound"), .8f, TEXT("019 to 023 loudness of the music, 0-1. Zero is silent."));
+TAutoConsoleVariable<float> CVarSound(TEXT("om.Sound"), .8f, TEXT("019 to 024 loudness of the music, 0-1. Zero is silent."));
 
 class FCurrentCS : public FGlobalShader
 {
@@ -292,7 +292,7 @@ static FScoreInput Score(const FPigmentControls& P, double Time, float Speed, ui
 	S.Time = Time; S.Speed = Speed; S.Period = P.ReturnPeriod; S.Seed = Seed; S.Act = P.Act;
 	S.Stillness = Motion.X; S.Bloom = Motion.Y; S.Warmth = Variation.Z;
 	S.Night = FMath::SmoothStep(-.10f, .55f, -FMath::Sin((P.Hour - 6.f) / 24.f * 2.f * PI));
-	S.bCadence = P.Pass >= 25; S.bTheme = P.Pass == 26; S.bSpare = P.Pass == 27; S.bSolo = P.Pass >= 28;
+	S.bCadence = P.Pass >= 25; S.bTheme = P.Pass == 26; S.bSpare = P.Pass == 27; S.bSolo = P.Pass >= 28; S.bLonger = P.Pass >= 29;
 	if (S.bCadence)
 	{
 		// The key of the coming return, so the quiet can lead into it.
@@ -498,8 +498,8 @@ void ACurrentHUD::DrawHUD()
 	{
 		if (bInCadenceBurst)
 		{
-			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014"), TEXT("P015"), TEXT("P016"), TEXT("P017"), TEXT("P018"), TEXT("P019"), TEXT("P020"), TEXT("P021"), TEXT("P022"), TEXT("P023") };
-			const TCHAR* Series = Params.Pigment.Pass >= 8 ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 20)] : TEXT("GeoD");
+			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014"), TEXT("P015"), TEXT("P016"), TEXT("P017"), TEXT("P018"), TEXT("P019"), TEXT("P020"), TEXT("P021"), TEXT("P022"), TEXT("P023"), TEXT("P024") };
+			const TCHAR* Series = Params.Pigment.Pass >= 8 ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 21)] : TEXT("GeoD");
 			FString Name = FString::Printf(TEXT("Cadence_%s_%dfps"), Series, CadenceFps);
 			FString Tag;
 			if (FParse::Value(FCommandLine::Get(), TEXT("CaptureTag="), Tag) && !Tag.IsEmpty())
@@ -525,12 +525,12 @@ void ACurrentHUD::DrawHUD()
 		if (bCapture)
 		{
 			static const TCHAR* GeologyNames[] = { TEXT("GeoA"), TEXT("GeoB"), TEXT("GeoC"), TEXT("GeoD") };
-			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014"), TEXT("P015"), TEXT("P016"), TEXT("P017"), TEXT("P018"), TEXT("P019"), TEXT("P020"), TEXT("P021"), TEXT("P022"), TEXT("P023") };
+			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014"), TEXT("P015"), TEXT("P016"), TEXT("P017"), TEXT("P018"), TEXT("P019"), TEXT("P020"), TEXT("P021"), TEXT("P022"), TEXT("P023"), TEXT("P024") };
 			const bool bNativeRef = Params.Matter.Mode == 7 && Params.Pigment.Pass == 7 && FParse::Param(FCommandLine::Get(), TEXT("NativeRef"));
 			const bool bCheckGeo = Params.Matter.Mode == 7 && Params.Pigment.Pass == 7 && FParse::Param(FCommandLine::Get(), TEXT("CheckGeo"));
 			const bool bFocus = Params.Matter.Mode == 7 && Params.Pigment.Pass >= 8;
 			const TCHAR* FluidName = Params.Matter.Mode == 7 ? (
-				bFocus ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 20)] :
+				bFocus ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 21)] :
 				bNativeRef ? TEXT("GeoDRef") :
 				bCheckGeo ? TEXT("GeoCheck") :
 				Params.Pigment.Pass >= 4 ? GeologyNames[Params.Pigment.Pass - 4] :

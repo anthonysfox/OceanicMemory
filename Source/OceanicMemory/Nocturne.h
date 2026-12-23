@@ -20,6 +20,7 @@ struct FScoreInput
 	bool bTheme = false;      // 021: one theme, a flowing left hand and a slow build
 	bool bSpare = false;      // 022: few notes, a level voice, and instruments that take turns
 	bool bSolo = false;       // 023: one piano, several ways of playing it, and rests
+	bool bLonger = false;     // 024: 023 with longer passages, a second tune and more than one voice
 	int32 Returning = 0;      // 020: the landscape at the next return
 };
 

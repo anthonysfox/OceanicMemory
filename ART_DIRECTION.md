@@ -1,4 +1,4 @@
-# Prototypes 018–023 — The Water's Own Memory
+# Prototypes 018–024 — The Water's Own Memory
 
 Nothing may appear that the current did not make. A shape should be recognized before it is understood: first the outline in sparks, then the body, never whole. The quiet has to be long enough to notice and dark enough to make the first grains matter. Large events should read as water turning or dividing. If one starts to look like an eye, a disc or a creature, make it less regular.
 

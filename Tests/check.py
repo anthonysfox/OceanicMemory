@@ -222,10 +222,10 @@ def struck_twice(path):
     return bad + len(held)
 
 
-def music023():
+def solo(focus, tag, stretch_max=45, busy_max=50, rests_min=12, seen_min=10):
     """One piano: every quiet is led into, asked and answered, there are real rests, and nothing plays for long without one."""
     with ThreadPoolExecutor(3) as pool:
-        runs = list(pool.map(lambda x: score("TScore023" + x[0], x[1], 760, 21), (("A", 71), ("B", 5), ("C", 137))))
+        runs = list(pool.map(lambda x: score(tag + x[0], x[1], 760, focus), (("A", 71), ("B", 5), ("C", 137))))
     faults, seen, rests, stretch, busy, spread, drops = [], 0, [], [], [], [], []
     for (sound, notes), seed in zip(runs, (71, 5, 137)):
         notes.sort()
@@ -241,7 +241,7 @@ def music023():
             shift = {n - a for n, a in zip(answer, ask)}
             if len(fall) != 4 or fall[0] <= fall[-1] or not 3 <= len(ask) <= 5 or max(ask) > 77 or len(answer) <= len(ask) or shift not in ({0}, {12}):
                 faults.append(f"seed {seed} at {t0:.0f} s: {fall} {ask} {answer}")
-            tune = [t for t, v, n, why in notes if why in ("reply", "first heard") and t0 - 18 < t < t0]
+            tune = [t for t, v, n, why in notes if why in ("reply", "first heard", "theme", "second tune", "following", "letting go") and t0 - 18 < t < t0]
             if tune: faults.append(f"seed {seed} at {t0:.0f} s: a tune runs into the settling")
             if any(t0 < t < t1 and why != "question" for t, v, n, why in notes if v == "piano"): faults.append(f"seed {seed} at {t0:.0f} s: a stray note")
             drops.append(level(t1, t1 + 18) - level(t0 + 5, t1 - 1))
@@ -251,15 +251,25 @@ def music023():
         stretch.append(np.diff(breaks).max()); rests.append(((gaps > 5) & (gaps < 14)).sum()); busy.append(len(struck) / 760 * 60)
         loud = [level(t, t + 9) for t in np.arange(5, 750, 9) if not any(a - 9 < t < b for a, b in zip(begins, ends))]
         spread.append(max(loud) - np.median(loud))
-    midi = (ROOT / "Saved/TScore023A.mid").read_bytes()
-    twice = max(struck_twice(ROOT / f"Saved/TScore023{x}.mid") for x in "ABC")
+    midi = (ROOT / f"Saved/{tag}A.mid").read_bytes()
+    twice = max(struck_twice(ROOT / f"Saved/{tag}{x}.mid") for x in "ABC")
     if twice: faults.append(f"{twice} keys struck while down in the MIDI file")
-    good = not faults and seen >= 10 and min(drops) > 6 and max(stretch) < 45 and min(rests) >= 12 and max(busy) < 50 and max(spread) < 7 and midi.count(b"MTrk") == 2 and max(np.abs(s).max() for s, _ in runs) < .9
+    good = not faults and seen >= seen_min and min(drops) > 6 and max(stretch) < stretch_max and min(rests) >= rests_min and max(busy) < busy_max and max(spread) < 7 and midi.count(b"MTrk") == 2 and max(np.abs(s).max() for s, _ in runs) < .9
     return bool(good), f"{seen} quiets, {len(faults)} faults, {min(drops):.0f}-{max(drops):.0f} dB below the return; at least {min(rests)} rests, never over {max(stretch):.0f} s without one, {max(busy):.0f} notes a minute; loudest passage {max(spread):.1f} dB over the middle" + "".join("; " + f for f in faults[:4])
 
 
+def music023():
+    """The first solo piano version."""
+    return solo(21, "TScore023")
+
+
+def music024():
+    """Longer and fuller, but it still has to breathe."""
+    return solo(22, "TScore024", 75, 80, 10, 8)
+
+
 def logic():
-    """What 023 sends to a Mac is what its MIDI file says, heard by someone else's receiver, and it lets go of every key at the end."""
+    """What 024 sends to a Mac is what its MIDI file says, heard by someone else's receiver, and it lets go of every key at the end."""
     import mido, pymidi.server, pymidi.packets, threading, time
     heard, joined = [], []
 
@@ -273,10 +283,10 @@ def logic():
     server = pymidi.server.Server.from_bind_addrs(["127.0.0.1:5104"])
     server.add_handler(Mac())
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    score("TLogic", 5, 80, 21)
+    score("TLogic", 5, 80, 22)
     game = subprocess.Popen([str(EDITOR), str(ROOT / "OceanicMemory.uproject"), "-game", "-windowed", "-ResX=640", "-ResY=360", "-NoSplash", "-NoSound",
         "-NoLiveCoding", "-RenderOffscreen", "-unattended", "-NoCrashDialog", "-NoAnalytics", "-Logic=127.0.0.1:5104", "-LogicSeconds=62", f"-AbsLog={LOGS / 'TLogic2.log'}",
-        f"-ExecCmds={BASE},om.Focus 21,om.Hour 12,om.Seed 5"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        f"-ExecCmds={BASE},om.Focus 22,om.Hour 12,om.Seed 5"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         end = time.time() + 60
         while not joined and time.time() < end: time.sleep(.2)
@@ -351,7 +361,7 @@ def exposure():
         f"{len(shots)} frames, mean {min(mean):.1f}-{max(mean):.1f}, most white {white:.2%}, least black {black:.1%}"
 
 
-CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, music020, music021, music022, music023, logic, steady, steady018)}
+CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, music020, music021, music022, music023, music024, logic, steady, steady018)}
 
 
 def run(name):

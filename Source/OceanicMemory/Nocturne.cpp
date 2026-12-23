@@ -162,6 +162,11 @@ FPhrase Variation(int32 Number, int32 Times, uint32 Seed)
 	}
 	return P;
 }
+// 024: a second tune, for the middle of a passage. Long notes that climb and lean, then the same sigh.
+FPhrase Second()
+{
+	return { { 0, 3, 4 }, { 3, 1, 5 }, { 4, 2, 6 }, { 6, 2, 4 }, { 8, 4 * Third, 7 }, { 28 * Third, 2 * Third, 6 }, { 10, 2, 5 }, { 12, 1, 3 }, { 13, 3, 2 } };
+}
 struct FSung { FPhrase Notes; int32 From, FirstBeat; float Velocity; int32 Voice, Shift; const TCHAR* Why; };
 
 struct FPartial { float C, S, CR, SR, Decay; };
@@ -225,6 +230,7 @@ struct FNocturne::FImpl
 	int32 LastBass = 41, CelloNote = 53, Role = 0, LastLead = 1;
 	bool bPianoLast = false;
 	int32 LastWay = -1, TurnBar = 0, TurnRest = 1, Turns = 0, LastTop = 69;   // 023
+	int32 TurnLong = 8, LastInner = 60;              // 024
 	double Broad = 1;             // 020: bars lengthen as the music settles
 	double VoiceOff = 0;
 	float StringsLevel = 0, StringsGoal = 0, Cutoff = 900, CutoffGoal = 900;
@@ -964,6 +970,220 @@ struct FNocturne::FImpl
 		++Bar; ++SectionBar; ++TurnBar;
 	}
 
+	// ---- 024: longer passages, two tunes, and two or three voices from one piano ----
+
+	void ComposeLonger(const FScoreInput& In)
+	{
+		const double T = In.Time + .5 * BarBeats * Beat * In.Speed;
+		const FRemembrance S(T, In.Period, In.Seed, In.Act);
+		const double X = S.X, At = NextBar, BarTime = FMath::Max(.01, BarBeats * Beat * In.Speed);
+		const float Long = float(BarBeats * Beat);
+		auto R = Draws(In.Seed, 190000u + uint32(Bar));
+		bMuffled = true;
+		Broad = 1;
+
+		const double ToDark = X < -17 ? (-17 - X) / BarTime : 1e6;
+		int32 Now = X < -17 ? 0 : X < -7.5 ? 1 : X < 1.5 ? 2 : X < 9 ? 3 : 0;
+		if (Section == 5 && SectionBar < 4 && X < -11) Now = 5;
+		else if (Section >= 0 && Section != 1 && SectionBar % 2) Now = Section;
+		else if (Now == 0 && ToDark <= 4 && ToDark > 1) Now = 5;
+		auto Mark = [&](const TCHAR* Why) { if (Log) Log->Add(FString::Printf(TEXT("%.3f,mark,0,0,0,%s"), At, Why)); };
+		if (Now != Section)
+		{
+			if (Section == 1) Mark(TEXT("quiet ends"));
+			Section = Now; SectionBar = 0; TurnBar = 0; TurnLong = 0; TurnRest = Now == 0 && Bar ? 1 : 0;
+			if (Bar == 0) KeyNow = FMath::Clamp(In.Landscape, 0, 5);
+			if (Now == 1) { KeyNow = FMath::Clamp(In.Returning, 0, 5); bAsked = false; Mark(TEXT("quiet begins")); }
+			if (Now == 0) Turns = 0;
+			Progression = Now == 1 ? 4 : Now == 5 ? 3 : 0;
+		}
+
+		auto Times = [&](int32 Number) { return FRemembrance::TimesReturned(Number, S.Cycle, In.Seed); };
+		auto Begin = [&](const FPhrase& P, int32 FirstBeat, float Velocity, int32 Shift, const TCHAR* Why) { Sung.Add({ P, Bar, FirstBeat, Velocity, 3, Shift, Why }); };
+		const FPhrase From = Variation(S.From, Times(S.From) + 1, In.Seed), Into = Variation(S.Into, Times(S.Into) + 1, In.Seed);
+		FPhrase Answer = Reply();
+		if (Progression == 0) { Answer[5].Step = 3; Answer[7].Step = 5; }
+
+		// 0 a song, 1 a duet, 2 a turning figure with a line on top, 3 chords whose inner notes move, -1 a rest.
+		int32 Way = -1;
+		if (Now == 0)
+		{
+			if (TurnBar >= TurnLong + TurnRest)
+			{
+				TurnBar = 0;
+				static const int32 Orders[3][4] = { { 1, 3, 2, 0 }, { 3, 0, 1, 2 }, { 1, 2, 3, 0 } };
+				Role = Bar == 0 ? 0 : Orders[(S.Cycle + (X > 0 ? 1 : 0)) % 3][Turns % 4];
+				TurnLong = ToDark > 11 ? 8 : 4;
+				TurnRest = 1 + (Turns & 1);
+				// The middle of the stretch moves to other chords, and to the second tune.
+				Progression = Turns % 3 == 1 ? 2 : Turns % 3 == 2 ? 1 : 0;
+				const bool bNew = X < 0 && LastHeard != S.Into && ToDark < 26;
+				if (ToDark <= 7) Role = 3;
+				// The phrase of the shape to come is always heard before the dark.
+				else if (bNew && Role > 1) Role = LastLead ? 0 : 1;
+				if (bNew && ToDark > 7 && Bar) Progression = 0;
+				if (Role < 2 && ToDark > 7)
+				{
+					const FPhrase First = Bar == 0 ? Variation(0, 0, In.Seed) : bNew ? Variation(S.Into, 0, In.Seed) : X > 0 ? Into : Progression == 0 ? Theme() : Second();
+					Begin(First, 0, Role ? .25f : .28f, Role ? -12 : 0, Bar == 0 || bNew ? TEXT("first heard") : X > 0 ? TEXT("letting go") : Progression ? TEXT("second tune") : TEXT("theme"));
+					if (bNew && Bar) LastHeard = S.Into;
+					LastLead = Role;
+				}
+				++Turns;
+			}
+			if (TurnBar == 4 && TurnLong == 8 && Role < 2)
+			{
+				// The second half. At the very start it is the second shape's own phrase.
+				const bool bOther = Bar == 4;
+				const FPhrase P = bOther ? Variation(S.Into, 0, In.Seed) : Answer;
+				if (bOther) LastHeard = S.Into;
+				Begin(P, 0, Role ? .23f : .29f, Role ? -12 : 0, bOther ? TEXT("first heard") : TEXT("reply"));
+				if (Role == 1)
+				{
+					// The upper voice follows the lower at two beats, an octave above.
+					FPhrase Late;
+					for (FTone N : P) if (N.Start < 12) { N.Start += 2; Late.Add(N); }
+					Begin(Late, 0, .17f, 0, TEXT("following"));
+				}
+			}
+			Way = TurnBar < TurnLong ? Role : -1;
+		}
+		else if (Now == 2)
+		{
+			if (SectionBar == 0) Begin(From, 0, .30f, 0, TEXT("returning"));
+			if (SectionBar == 4) Begin(From, 8, .24f, -12, TEXT("returning, again"));
+			Way = SectionBar < 4 ? 0 : SectionBar == 4 ? 1 : SectionBar == 5 ? 1 : -1;
+		}
+		else if (Now == 3)
+		{
+			if (SectionBar == 0)
+			{
+				FPhrase P;
+				for (const FTone& N : From) if (N.Start < 8) P.Add(N);
+				for (const FTone& N : Into) if (N.Start >= 8) P.Add(N);
+				Begin(P, 0, .30f, 0, TEXT("one becoming another"));
+			}
+			Way = SectionBar < 4 ? 2 : SectionBar == 4 ? 3 : -1;
+		}
+		else if (Now == 5) Way = 3;
+
+		const int32 LoopBar = Now == 0 ? TurnBar : SectionBar;
+		const FStep Here = Walk(Progression, LoopBar & 7);
+		int32 Low1 = Pitch(Here.Bass + 7) % 12 + 36;
+		if (Low1 - LastBass > 6 && Low1 - 12 >= 33) Low1 -= 12;
+		TArray<int32> Set; Tones(Here.Chord, Set);
+		auto Next = [&](int32 Above, int32 Pc) { int32 N = Above; while (N % 12 != Pc) ++N; return N; };
+		const int32 Fifth = Next(Low1 + 7, Set[Low1 % 12 == Set[2] ? 0 : 2]), Tenth = Next(51, Set[Low1 % 12 == Set[1] ? 0 : 1]);
+		const bool bLast = Now == 0 ? TurnBar == TurnLong - 1 : (SectionBar & 3) == 3;
+		const bool bFuller = (Now == 0 && LoopBar >= 4) || (Now == 2 && SectionBar >= 2) || Now == 3;
+		// Each passage grows a little toward its middle and closes softly.
+		const float Shape = (bLast ? .86f : 1.f) * (Now == 0 && TurnLong ? .93f + .13f * FMath::Sin(PI * (TurnBar + .5f) / TurnLong) : 1.f);
+		const float Ring = Long + (bLast ? .6f * Long : .3f);
+		auto Key1 = [&](double Beats, int32 Note, float Velocity, const TCHAR* Why, float Hold = 0.f)
+		{
+			const double When = Beats * Beat;
+			Play(At + When + (Beats > 0 ? .02 * R.FRand() : 0.0) + (bLast && Beats > 0 ? .03 : 0.0), 3, float(Note), Velocity * Shape * (.93f + .14f * R.FRand()), Hold > 0 ? Hold : Ring - float(When), FMath::Clamp((Note - 58) * .016f, -.4f, .35f), Why);
+		};
+		// The middle voice takes the nearest note of the chord, and prefers to move.
+		auto Inner = [&](int32 From1, int32 To1)
+		{
+			int32 Best = LastInner;
+			for (int32 N = From1, Cost = 99; N <= To1; ++N)
+			{
+				if (!Set.Contains(N % 12) || N == Tenth) continue;
+				const int32 This = FMath::Abs(N - LastInner) + (N == LastInner ? 4 : 0);
+				if (This < Cost) { Cost = This; Best = N; }
+			}
+			return LastInner = Best;
+		};
+		if (Way >= 0) LastBass = Low1;
+		if (Way == 0)
+		{
+			Key1(0, Low1, .20f, TEXT("bass"));
+			if (!bFuller) Key1(bLast ? 1 : 2, Tenth, .125f, TEXT("chord"));
+			else
+			{
+				// The accompaniment opens out: fifth, tenth, and a voice moving inside.
+				Key1(2 * Third, Fifth, .115f, TEXT("chord"));
+				Key1(4 * Third, Tenth, .125f, TEXT("chord"));
+				if (!bLast) { Key1(8 * Third, Inner(55, 64), .12f, TEXT("inner")); Key1(10 * Third, Fifth, .10f, TEXT("chord")); }
+			}
+		}
+		else if (Way == 1)
+		{
+			Key1(0, Low1 >= 45 ? Low1 - 12 : Low1, .18f, TEXT("bass"));
+			if (bFuller && !bLast && Now == 0) Key1(8 * Third, Fifth, .10f, TEXT("chord"));
+			if (!bFuller) for (const FSung& G : Sung) for (const FTone& N : G.Notes)
+			{
+				// One faint echo for a long note.
+				const float First = float((Bar - G.From) * BarBeats + G.FirstBeat);
+				if (N.Start >= First - .01f && N.Start < First + 2.1f && N.Length >= 1.9f && N.Start < 12 && SungPitch(Settled(N, Here.Chord)) < 77.5f) Key1(N.Start - First + 2, int32(SungPitch(Settled(N, Here.Chord))), .085f, TEXT("echo"), 3.f);
+			}
+		}
+		else if (Way == 2)
+		{
+			// Six even notes over four beats. The turn changes direction in the second half, and its top note walks.
+			int32 Top = LastTop;
+			for (int32 N = 62, Cost = 99; N <= 74; ++N)
+			{
+				if (!Set.Contains(N % 12)) continue;
+				const int32 This = FMath::Abs(N - LastTop + (LoopBar < 4 ? -1 : 1)) + (N == LastTop ? 3 : 0);
+				if (This < Cost) { Cost = This; Top = N; }
+			}
+			LastTop = Top;
+			const int32 Colour = Now == 3 ? Next(Tenth + 3, Set[3]) : Top, Middle = Tenth + 3 < Colour ? Tenth : Fifth;
+			const int32 Up[6] = { Low1, Fifth, Middle, Colour, Middle, Fifth }, Over[6] = { Low1, Middle, Fifth, Colour, Fifth, Middle };
+			const int32* Turn = LoopBar % 8 < 4 ? Up : Over;
+			for (int32 I = 0; I < (bLast ? 4 : 6); ++I) Key1(I * 2 * Third, Turn[I], I == 0 ? .18f : I == 3 ? (Now == 3 ? .13f : .19f) : .11f, I == 0 ? TEXT("bass") : I == 3 && Now == 0 ? TEXT("top") : TEXT("figure"));
+			// In the second half the top note answers itself between the beats.
+			if (Now == 0 && LoopBar >= 4 && !bLast) Key1(3, Inner(60, 69), .12f, TEXT("inner"));
+		}
+		else if (Way == 3)
+		{
+			int32 Top = LastTop;
+			if (Now == 5)
+			{
+				static const int32 Falls[2][4] = { { 7, 5, 4, 2 }, { 5, 3, 1, 0 } };
+				Top = int32(SungPitch(Falls[Draws(In.Seed, 90000u + uint32(S.Cycle)).RandRange(0, 1)][FMath::Min(SectionBar, 3)]));
+			}
+			else for (int32 N = 62, Cost = 99; N <= 76; ++N)
+			{
+				if (!Set.Contains(N % 12)) continue;
+				const int32 This = FMath::Abs(N - LastTop + (LoopBar < 3 ? -2 : 1)) + (N == LastTop ? 3 : 0) + (N < 65 ? 2 : 0);
+				if (This < Cost) { Cost = This; Top = N; }
+			}
+			const int32 Before = LastTop;
+			LastTop = Now == 5 ? 72 : Top;
+			const float Soft = Now == 5 ? .22f - .02f * SectionBar : .20f;
+			const float Hold = Now == 5 && SectionBar == 3 ? 15.f : Ring;
+			const int32 Notes3[3] = { Low1, Fifth, Tenth };
+			for (int32 I = 0; I < 3; ++I)
+				Play(At + .075 * I + .012 * R.FRand(), 3, float(Notes3[I]), Soft * Shape * (I ? .62f : .95f), I && Now == 5 ? FMath::Min(Hold, 9.f) : Hold, -.3f + .14f * I, I ? TEXT("chord") : TEXT("bass"));
+			// Every other bar the old top note is held over the new chord and only then gives way.
+			const bool bHeldOver = Now == 0 && (LoopBar & 1) && Before != Top && FMath::Abs(Before - Top) < 4 && !Set.Contains(Before % 12);
+			if (bHeldOver) Key1(.23, Before, Soft * 1.2f, TEXT("leaning"), 2.f * float(Beat));
+			Play(At + (bHeldOver ? 2 * Beat : .25) + .02 * R.FRand(), 3, float(Top), Soft * Shape * (bHeldOver ? 1.0f : 1.25f), FMath::Min(Hold, 9.f), .15f, Now == 5 ? TEXT("settling") : TEXT("top"));
+			if (Now == 0 && !bLast && !bHeldOver) Key1(2, Inner(55, FMath::Min(66, Top - 3)), .125f, TEXT("inner"));
+			if (Now == 0 && bFuller && !bLast) Key1(3, Inner(55, FMath::Min(66, Top - 3)), .115f, TEXT("inner"));
+		}
+		if (Way >= 0) Play(At + .05, 4, 0, .55f + .35f * R.FRand(), .3f, -.1f, TEXT(""));
+		if (Way < 0 && LastWay >= 0) Play(At + .6 * Long, 4, 0, .75f, .3f, -.1f, TEXT(""));
+		LastWay = Way;
+
+		if (Now == 1 && !bAsked && (-7.5 - X) / BarTime <= 3.1)
+		{
+			bAsked = true;
+			int32 Count = 0; float Top = 0;
+			auto Pitched = [&](const FTone& N) { return SungPitch(Settled(N, Walk(0, int32(N.Start) / 4).Chord)); };
+			while (Count < From.Num() && From[Count].Start <= 4.01f) Top = FMath::Max(Top, Pitched(From[Count++]));
+			for (int32 I = 0; I < Count; ++I)
+				Play(At + From[I].Start * Beat + .015 * R.FRand(), 3, Pitched(From[I]) - (Top > 74 ? 12 : 0), .16f - .008f * I, float(From[I].Length * Beat + (I == Count - 1 ? 3.5 : .8)), .05f, TEXT("question"));
+		}
+		GiveOut(At, 1.0, Here.Chord, R);
+		StringsGoal = 0; SubGoal = 0; AirGoal = .16f;
+		++Bar; ++SectionBar; ++TurnBar;
+	}
+
 	void Compose(const FScoreInput& In)
 	{
 		// Look half a bar ahead, so music and picture meet in the middle.
@@ -1209,7 +1429,7 @@ struct FNocturne::FImpl
 		if (Clock >= NextBar)
 		{
 			const double Start = NextBar, Long = BarBeats * Beat;
-			ComposeSolo(In);
+			if (In.bLonger) ComposeLonger(In); else ComposeSolo(In);
 			NextBar += Long;
 			double First = 1e9;
 			for (const FPending& Q : Queue) if (Q.Voice == 3 && Q.At >= Start - .001 && Q.At < NextBar - .001) First = FMath::Min(First, Q.At);
@@ -1272,7 +1492,7 @@ struct FNocturne::FImpl
 		float DL[Max] = {}, DR[Max] = {}, WL[Max] = {}, WR[Max] = {}, T[Max];
 		if (Clock >= NextBar)
 		{
-			if (In.bSolo) { ComposeSolo(In); NextBar += BarBeats * Beat; }
+			if (In.bSolo) { if (In.bLonger) ComposeLonger(In); else ComposeSolo(In); NextBar += BarBeats * Beat; }
 			else if (In.bSpare) { ComposeSpare(In); NextBar += BarBeats * Beat; }
 			else if (In.bTheme) { ComposeTheme(In); NextBar += BarBeats * Beat * Broad * (1.0 + .04 * In.Night); }
 			else
