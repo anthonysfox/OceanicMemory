@@ -12,6 +12,7 @@
 
 namespace
 {
+TAutoConsoleVariable<int32> EarthVar(TEXT("om.Earth"), 0, TEXT("0 original, 1 cohesion, 2 breathing landscapes, 3 memory and events."));
 TAutoConsoleVariable<int32> PigmentCountVar(TEXT("om.PigmentCount"), 1400000, TEXT("Granular particle count for mode 7, 100000-2500000."));
 TAutoConsoleVariable<int32> BiomeVar(TEXT("om.Biome"), -1, TEXT("-1 auto metamorphosis cycle, 0 Ocean, 1 Icelandic, 2 Desert, 3 Volcanic, 4 Woodlands, 5 Aurora."));
 TAutoConsoleVariable<float> BiomePeriodVar(TEXT("om.BiomePeriod"), 45.f, TEXT("Simulated seconds per landscape in auto cycle, 10-600."));
@@ -35,12 +36,15 @@ enum EPigmentStage
 	PStageCount
 };
 
+// Compile the original arithmetic separately to avoid numerical drift in long seeded comparisons.
+class FEarthEnabled : SHADER_PERMUTATION_BOOL("EARTH_ENABLED");
+
 class FPigmentCS : public FGlobalShader
 {
 	DECLARE_GLOBAL_SHADER(FPigmentCS);
 	SHADER_USE_PARAMETER_STRUCT(FPigmentCS, FGlobalShader);
 	class FStage : SHADER_PERMUTATION_INT("PIGMENT_STAGE", PStageCount);
-	using FPermutationDomain = TShaderPermutationDomain<FStage>;
+	using FPermutationDomain = TShaderPermutationDomain<FStage, FEarthEnabled>;
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER(int32, N)
 		SHADER_PARAMETER(int32, D)
@@ -61,6 +65,7 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, Sun)
 		SHADER_PARAMETER(FVector4f, Grade)
 		SHADER_PARAMETER(FVector3f, Camera)
+		SHADER_PARAMETER(int32, EarthPass)
 		SHADER_PARAMETER_SAMPLER(SamplerState, LinearSampler)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Flow)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, SpinField)
@@ -85,6 +90,7 @@ class FPigmentVS : public FGlobalShader
 {
 	DECLARE_GLOBAL_SHADER(FPigmentVS);
 	SHADER_USE_PARAMETER_STRUCT(FPigmentVS, FGlobalShader);
+	using FPermutationDomain = TShaderPermutationDomain<FEarthEnabled>;
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, ParticlesSRV)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Flow)
@@ -97,6 +103,7 @@ class FPigmentVS : public FGlobalShader
 		SHADER_PARAMETER(float, Time)
 		SHADER_PARAMETER(FVector4f, Grade)
 		SHADER_PARAMETER(FVector3f, Camera)
+		SHADER_PARAMETER(int32, EarthPass)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -121,6 +128,7 @@ IMPLEMENT_GLOBAL_SHADER(FPigmentPS, "/Project/PigmentMemory.usf", "PigmentPS", S
 FPigmentControls FPigmentControls::Read()
 {
 	return {
+		FMath::Clamp(EarthVar.GetValueOnGameThread(), 0, 3),
 		FMath::Clamp(PigmentCountVar.GetValueOnGameThread(), 100000, 2500000),
 		FMath::Clamp(BiomeVar.GetValueOnGameThread(), -1, 5),
 		FMath::Clamp(BiomePeriodVar.GetValueOnGameThread(), 10.f, 600.f),
@@ -135,10 +143,11 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 {
 	constexpr int32 DensityGrid = 128;
 	const uint32 Count = uint32(PC.Count);
-	const bool Reset = !Velocity || !Particles || RandomSeed != Seed || Grid != C.Grid || Population != Count;
+	const bool Reset = PC.Pass != Pass || !Velocity || !Particles || RandomSeed != Seed || Grid != C.Grid || Population != Count;
 	if (Reset)
 	{
 		*this = FPigmentState{};
+		Pass = PC.Pass;
 		Seed = RandomSeed;
 		Grid = C.Grid;
 		Population = Count;
@@ -188,6 +197,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		A->Population = Count;
 		A->Initial = Initial ? 1u : 0u;
 		A->RandomSeed = Seed;
+		A->EarthPass = Pass;
 		A->BiomeMode = PC.Biome;
 		A->BiomePeriod = PC.BiomePeriod;
 		A->Time = float(Clock);
@@ -212,6 +222,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	{
 		FPigmentCS::FPermutationDomain Perm;
 		Perm.Set<FPigmentCS::FStage>(Stage);
+		Perm.Set<FEarthEnabled>(Pass != 0);
 		FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Pigment %d", int32(Stage)),
 			TShaderMapRef<FPigmentCS>(Shaders, Perm), A, Groups);
 	};
@@ -220,6 +231,44 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	const FIntVector ParticleGroups = FComputeShaderUtils::GetGroupCount(int32(Count), 128);
 	const FIntVector DensityGroups = FComputeShaderUtils::GetGroupCount(FIntVector(DensityGrid), FIntVector(8, 8, 4));
 	const FIntVector ScreenGroups = FComputeShaderUtils::GetGroupCount(Size, FIntPoint(8, 8));
+
+	FRDGTextureRef Density = LastDensity ? Graph.RegisterExternalTexture(LastDensity) : nullptr;
+	auto BuildDensity = [&]()
+	{
+		// Fast 1-tap 128^3 mass deposit + 3-axis Gaussian filter for 3D self-shadowing, AO, and macro normals.
+		auto* MassBuf = Graph.CreateBuffer(
+			FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), DensityGrid * DensityGrid * DensityGrid),
+			TEXT("Pigment.Mass"));
+		{
+			RDG_EVENT_SCOPE_STAT(Graph, OMPigmentDeposit, "Pigment.Deposit");
+			auto* Dep = MakeParams();
+			Dep->ParticlesSRV = Graph.CreateSRV(ParticleBuf);
+			Dep->MassOut = Graph.CreateUAV(MassBuf);
+			AddClearUAVPass(Graph, Dep->MassOut, 0u);
+			RunStage(PDeposit, Dep, ParticleGroups);
+		}
+
+		{
+			RDG_EVENT_SCOPE_STAT(Graph, OMPigmentFilter, "Pigment.Filter");
+			auto* Fx = MakeParams();
+			Fx->MassIn = Graph.CreateSRV(MassBuf);
+			Density = Volume(DensityGrid, PF_R16F, TEXT("Pigment.DensityX"));
+			Fx->Scalar = Graph.CreateUAV(Density);
+			RunStage(PFilterX, Fx, DensityGroups);
+
+			auto* Fy = MakeParams();
+			Fy->DensityIn = Density;
+			Density = Volume(DensityGrid, PF_R16F, TEXT("Pigment.DensityY"));
+			Fy->Scalar = Graph.CreateUAV(Density);
+			RunStage(PFilterY, Fy, DensityGroups);
+
+			auto* Fz = MakeParams();
+			Fz->DensityIn = Density;
+			Density = Volume(DensityGrid, PF_R16F, TEXT("Pigment.DensityZ"));
+			Fz->Scalar = Graph.CreateUAV(Density);
+			RunStage(PFilterZ, Fz, DensityGroups);
+		}
+	};
 
 	for (int32 Step = 0; Step < Steps || Initial; ++Step)
 	{
@@ -265,15 +314,18 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		{
 			RDG_EVENT_SCOPE_STAT(Graph, OMPigmentAdvect, "Pigment.Advect");
 			auto* Adv = MakeParams();
+			Adv->DensityIn = Density ? Density : V;
 			Adv->ParticlesUAV = Graph.CreateUAV(ParticleBuf);
 			RunStage(PAdvect, Adv, ParticleGroups);
 		}
+		if (Pass) BuildDensity();
 		Clock += 1.0 / 30.0;
 		Initial = false;
 	}
 
 	if (Steps || Reset)
 	{
+		if (Pass) Graph.QueueTextureExtraction(Density, &LastDensity);
 		Graph.QueueTextureExtraction(V, &Velocity);
 		Graph.QueueTextureExtraction(P, &Pressure);
 	}
@@ -284,40 +336,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		return;
 	}
 
-	// Fast 1-tap 128^3 mass deposit + 3-axis Gaussian filter for 3D self-shadowing, AO, and macro normals.
-	auto* MassBuf = Graph.CreateBuffer(
-		FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), DensityGrid * DensityGrid * DensityGrid),
-		TEXT("Pigment.Mass"));
-	{
-		RDG_EVENT_SCOPE_STAT(Graph, OMPigmentDeposit, "Pigment.Deposit");
-		auto* Dep = MakeParams();
-		Dep->ParticlesSRV = Graph.CreateSRV(ParticleBuf);
-		Dep->MassOut = Graph.CreateUAV(MassBuf);
-		AddClearUAVPass(Graph, Dep->MassOut, 0u);
-		RunStage(PDeposit, Dep, ParticleGroups);
-	}
-
-	FRDGTextureRef Density = nullptr;
-	{
-		RDG_EVENT_SCOPE_STAT(Graph, OMPigmentFilter, "Pigment.Filter");
-		auto* Fx = MakeParams();
-		Fx->MassIn = Graph.CreateSRV(MassBuf);
-		Density = Volume(DensityGrid, PF_R16F, TEXT("Pigment.DensityX"));
-		Fx->Scalar = Graph.CreateUAV(Density);
-		RunStage(PFilterX, Fx, DensityGroups);
-
-		auto* Fy = MakeParams();
-		Fy->DensityIn = Density;
-		Density = Volume(DensityGrid, PF_R16F, TEXT("Pigment.DensityY"));
-		Fy->Scalar = Graph.CreateUAV(Density);
-		RunStage(PFilterY, Fy, DensityGroups);
-
-		auto* Fz = MakeParams();
-		Fz->DensityIn = Density;
-		Density = Volume(DensityGrid, PF_R16F, TEXT("Pigment.DensityZ"));
-		Fz->Scalar = Graph.CreateUAV(Density);
-		RunStage(PFilterZ, Fz, DensityGroups);
-	}
+	if (!Pass) BuildDensity();
 
 	// Hardware depth-tested micro-grain G-Buffer rasterization.
 	auto* GBufferA = Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_FloatRGBA,
@@ -334,6 +353,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		Draw->Vertex.Flow = V;
 		Draw->Vertex.LinearSampler = LinearClamp;
 		Draw->Vertex.N = Grid;
+		Draw->Vertex.EarthPass = Pass;
 		Draw->Vertex.BiomeMode = PC.Biome;
 		Draw->Vertex.BiomePeriod = PC.BiomePeriod;
 		Draw->Vertex.Fraction = float(Remainder);
@@ -341,6 +361,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		Draw->Vertex.Time = float(Clock);
 		Draw->Vertex.Grade = Grade;
 		Draw->Vertex.Camera = Camera;
+		if (Pass) Draw->Vertex.Camera.Z = Delta;
 		Draw->RenderTargets[0] = FRenderTargetBinding(GBufferA, ERenderTargetLoadAction::EClear);
 		Draw->RenderTargets[1] = FRenderTargetBinding(GBufferB, ERenderTargetLoadAction::EClear);
 		Draw->RenderTargets.DepthStencil = FDepthStencilBinding(
@@ -349,7 +370,9 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		Graph.AddPass(RDG_EVENT_NAME("Pigment.RasterGrains"), Draw, ERDGPassFlags::Raster,
 		[Draw, Size, Shaders, Count](FRHICommandList& RHICmdList)
 		{
-			TShaderMapRef<FPigmentVS> VS(Shaders);
+			FPigmentVS::FPermutationDomain Perm;
+			Perm.Set<FEarthEnabled>(Draw->Vertex.EarthPass != 0);
+			TShaderMapRef<FPigmentVS> VS(Shaders, Perm);
 			TShaderMapRef<FPigmentPS> PS(Shaders);
 			FGraphicsPipelineStateInitializer Pipeline;
 			RHICmdList.ApplyCachedRenderTargets(Pipeline);

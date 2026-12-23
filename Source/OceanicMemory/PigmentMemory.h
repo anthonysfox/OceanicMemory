@@ -6,6 +6,7 @@
 
 struct FPigmentControls
 {
+	int32 Pass;
 	int32 Count;
 	int32 Biome;
 	float BiomePeriod;
@@ -18,7 +19,8 @@ struct FPigmentControls
 // Render-thread state for Prototype 003 (fluid-advected granular pigment & landscape metamorphosis).
 struct FPigmentState
 {
-	TRefCountPtr<IPooledRenderTarget> Velocity, Pressure, History;
+	TRefCountPtr<IPooledRenderTarget> Velocity, Pressure, History, LastDensity;
+	int32 Pass = 0;
 	TRefCountPtr<FRDGPooledBuffer> Particles;
 	uint32 Seed = 0;
 	int32 Grid = 0;

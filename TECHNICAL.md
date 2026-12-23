@@ -2,6 +2,31 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
+## Prototype 004 — The Breathing Earth
+
+Run from the project root. The default launcher and `pigment` presets retain the earlier modes.
+
+| Command | Playback or test |
+| --- | --- |
+| `.\LivingCurrent.cmd earth` | Fullscreen 3840 × 2160, 60 fps cap |
+| `.\LivingCurrent.cmd earth120` | Fullscreen 3840 × 2160, 120 fps cap |
+| `.\LivingCurrent.cmd earth1080` | Windowed 1920 × 1080, 60 fps cap |
+| `.\LivingCurrent.cmd earthprofile 60` or `earthprofile 120` | 4K windowed, 720 CSV frames. Check Saved/Logs/Earth60.log or Earth120.log for the target size and CSV path |
+| `.\LivingCurrent.cmd baseline` | Recheck 003 into Baseline PNGs without touching the original Pigment captures |
+| `.\LivingCurrent.cmd earthreview` | Six Earth frames through 60 simulated seconds |
+| `.\LivingCurrent.cmd earthreview 7 "om.Earth 1"` | Earth1 PNGs. Use 2 for Earth2 |
+| `.\LivingCurrent.cmd earthlong` | Pass 3 through 560 simulated seconds including the return to Ocean |
+
+After both profile runs, `.\EarthProfile.ps1` summarizes the two most recent logs. Use `.\EarthProfile.ps1 -Cap 60` to read only the last 60 fps run. The script reads the CSV path from each log and excludes the first 120 and last frame.
+
+Use [Compare.html](Compare.html) for the wipe. Run `.\LivingCurrent.cmd review 7` to generate Pigment on a fresh checkout. Late Earth frames are shown individually. Live presets use mode 7, speed 0.35, 90 simulated seconds per biome before timing variation, grain size 0.85, DoF 1.25 and 1.4 million grains. VSync and the underlying scene's AA are disabled for Earth. The pigment has its own temporal filter. Playback above 60 Hz requires a suitable display and Windows refresh rate.
+
+`om.Earth` defaults to 0 for 003. Switching pass resets the simulation. The Earth presets set 3. To isolate pass differences use the same Earth launch command with a final override, for example `.\LivingCurrent.cmd earth 7 "om.Earth 2"`.
+
+1. Pass 1 rebuilds density once per 30 Hz simulation step and samples the previous filtered grid for attraction and pressure. A moving channel parts the sheets. The resolve uses frame delta for reprojection.
+2. Pass 2 varies flow with overlapping 17, 43 and 97 simulated second oscillations, moves the light and shapes newly born ribbons by landscape.
+3. Pass 3 encodes a long-lived band in the existing particle stratum. These grains retain their birth palette for up to 128 simulated seconds unless they exit the volume. The biome clock varies continuously. Each 58 simulated second window contains one seed-timed wake, cascade, widening gap, pearl bloom or suspension.
+
 ## Run from the project root
 
 | Command | Result |

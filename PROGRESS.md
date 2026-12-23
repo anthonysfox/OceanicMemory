@@ -1,3 +1,24 @@
+# Prototype 004 — The Breathing Earth
+
+Branch `prototype-004-breathing-earth` starts from `main` at dadbc0a. Run `.\LivingCurrent.cmd earth` for 4K60 or `.\LivingCurrent.cmd earth120` for 4K120. [Compare 003 and 004](Compare.html) or see [controls and profiling](TECHNICAL.md). The earlier branch notes below describe 003.
+
+Rebuilt Win64 Development Editor with Unreal closed. Reviewed seed 71 at 1920 × 1080. Pass 1 gathered the dispersed middle into broad folds. Pass 2 lowered the ridge at 30 s. Pass 3 opens a deeper central channel. Early tuning left a large empty center, so the final shader widens the supply and eases the separating force.
+
+Inspected the final 12 and 12.033 s pair at full size. The narrow curl above the gap and the lower pearl lip hold together. Compared passes at 12 and 30 s in reduced views. Also inspected reduced views at 3, 15, 30, 60, 120, 180, 210, 300, 390, 480 and 560 s. A pale stepped crest gives way to ochre dunes and amber convection. Small bright remnants stand out in the woodland shadows. Lavender folds return to turquoise by 560 s. Some scattered grains still compete with the crests.
+
+The original Pigment files remain untouched. Separate Baseline PNGs matched five of six byte for byte. At 3 s two pixels differed by one 8-bit channel level each. A scripted viewer check resolved 155 selections against the local PNGs.
+
+## 4K profiles
+
+UE 5.9 Development Editor, RTX 3080 12 GB, DX12 SM6, 3840 × 2160 windowed artwork target confirmed in both logs, VSync off, 1.4M grains, auto cycle starting in Ocean, speed 0.35. Measured rows 121–719 of 720 with GPU stats enabled. CSV names start with Profile(20261223_. Times in ms.
+
+| CSV suffix | Cap | Mean fps | Mean frame | p95 frame | Mean GPU | p95 GPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 005748 | 60 | 60.00 | 16.667 | 16.919 | 5.819 | 7.822 |
+| 005815 | 120 | 119.99 | 8.334 | 8.551 | 4.116 | 4.200 |
+
+These short startup samples include occasional frames above budget. The full-cycle review used fixed steps and skipped drawing between captures. Sustained fullscreen performance, panel refresh and continuous motion over a complete live cycle remain unverified.
+
 # Prototype 003 — Granular Pigment
 
 Run `.\LivingCurrent.cmd pigment` (1080p) or `.\LivingCurrent.cmd pigment4k` (4K fullscreen) for mode 7. [Compare the seeded captures](Compare.html) or see [controls and implementation](TECHNICAL.md). Modes 0–6 remain unchanged.

@@ -10,6 +10,12 @@ int D;
 uint Population;
 uint Initial;
 uint RandomSeed;
+#ifndef EARTH_ENABLED
+#define EARTH_ENABLED 0
+#endif
+#if EARTH_ENABLED
+int EarthPass;
+#endif
 int BiomeMode;
 float BiomePeriod;
 float Time;
@@ -169,6 +175,9 @@ void getBiomeCycle(float t, out int b0, out int b1, out float blend)
         return;
     }
     float period = max(BiomePeriod, 10.0);
+#if EARTH_ENABLED
+    if (EarthPass >= 3) t += period * (0.084*(sin(2.17*t/period + Phase)-sin(Phase)) + 0.047*sin(3.87*t/period));
+#endif
     float cyc = fmod(max(t, 0.0) / period, 6.0);
     b0 = int(floor(cyc)) % 6;
     b1 = (b0 + 1) % 6;
@@ -295,6 +304,26 @@ float activity()
 }
 
 // Biome-coupled 3D architectural fluid forcing: each landscape physically alters how the fluid moves.
+#if EARTH_ENABLED
+// Seeded windows have silent margins so an event never jumps at a boundary.
+float earthEvent(int kind)
+{
+    if (EarthPass < 3) return 0;
+    uint slot = uint(Time / 58.0);
+    uint seedKey = MixBits(RandomSeed + slot * 79u);
+    if (int((slot * 3u + RandomSeed) % 5u) != kind) return 0;
+    float local = Time - 58.0 * slot - (14.0 + 29.0 * Rand(seedKey));
+    return 1.0 - smoothstep(0.0, 8.0 + 5.0 * Rand(seedKey + 1u), abs(local));
+}
+
+float breath(float t)
+{
+    float slow = sin(0.06478*t + Phase);
+    return smoothstep(-0.78, 0.78, 0.44*sin(0.3696*t + slow) +
+        0.36*cos(0.1461*t + Phase) + 0.2*slow);
+}
+
+#endif
 float3 tide(float3 p)
 {
     float t = Time;
@@ -334,12 +363,24 @@ float3 tide(float3 p)
 
     float3 flowVec = u * float3(0.036, 0.050, 0.048) * (0.55 + 0.55 * a) * bp.speedScale * Dynamics.x;
     flowVec.y += bp.buoyancy;
+#if EARTH_ENABLED
+    flowVec *= 0.57;
+    if (EarthPass >= 2)
+    {
+        float swell = breath(t);
+        flowVec += float3(-p.y, p.x, 0) * (0.055 * sin(0.12*t + Phase));
+        flowVec *= (0.36 + 0.83*swell) * (1.0 - 0.94*earthEvent(4));
+    }
+#endif
     return flowVec;
 }
 
 // Spawn a particle on 2 sculpted undulating 3D ribbons, carrying its birth landscape biome + stratum.
 void spawnParticle(uint key, float t, out float3 uv, out float packedBiomeStratum)
 {
+#if EARTH_ENABLED
+    t *= 0.34;
+#endif
     float u = Rand(key + 1u);
     float v = Rand(key + 2u);
     float sheetPick = Rand(key + 3u);
@@ -349,7 +390,11 @@ void spawnParticle(uint key, float t, out float3 uv, out float packedBiomeStratu
     // Determine which landscape this newly born ribbon carries (coherent wave front during transitions!).
     int b0, b1;
     float blend;
+#if EARTH_ENABLED
+    getBiomeCycle(Time, b0, b1, blend);
+#else
     getBiomeCycle(t, b0, b1, blend);
+#endif
     float frontWave = u + 0.18 * sin(6.0 * v + 0.4 * t) + 0.08 * (Rand(key + 19u) - 0.5);
     int chosenBiome = (blend > 0.001 && frontWave < blend * 1.15) ? b1 : b0;
 
@@ -368,6 +413,25 @@ void spawnParticle(uint key, float t, out float3 uv, out float packedBiomeStratu
     float spineY = (sheet < 0.5 ? -0.15 : 0.17)
                  + 0.21 * sin(3.6 * a + 0.21 * t + sheet * 3.1 + Phase)
                  + 0.11 * cos(7.4 * a - 0.17 * t + sheet * 1.9);
+#if EARTH_ENABLED
+
+    {
+        b *= 0.84;
+        spineY = lerp(spineY, (sheet - 0.5)*0.20, 0.36);
+    }
+    if (EarthPass >= 2)
+    {
+        float arc = 8.0*a + t*0.105 + Phase + sheet*2.4;
+        float fold = sin(arc + 0.9*sin(arc));
+        if (chosenBiome == 0) { a += 0.065*cos(arc + 5*b); spineY += 0.085*fold; }
+        if (chosenBiome == 1) spineY += 0.066*tanh(5*sin(arc*1.7 + 2*b));
+        if (chosenBiome == 2) spineY = 0.32*(sheet-0.5) + 0.10*fold + 0.038*cos(arc*2.0);
+        if (chosenBiome == 3) spineY += 0.14*pow(saturate(cos(arc)), 4);
+        if (chosenBiome == 4) { spineY += 0.095*abs(sin(arc*1.8)); a += 0.045*sin(14*b+arc); }
+        if (chosenBiome == 5) { b *= 0.44; spineY += 0.064*sin(arc*3 + 4*b); }
+        spineY += (sheet-0.5)*0.062*(1.0-breath(Time));
+    }
+#endif
     float2 r = float2(a, spineY + b);
 
     float x = clamp(0.5 + r.x * cs - r.y * sn, 0.015, 0.985);
@@ -402,7 +466,13 @@ void spawnParticle(uint key, float t, out float3 uv, out float packedBiomeStratu
         stratum = saturate(ribbon * (0.56 + 0.24 * frontBoost) + (1.0 - sheet) * 0.09 + seam * 0.16);
     }
     stratum = clamp(stratum, 0.002, 0.86);
+#if EARTH_ENABLED
+    // Mark narrow bands for prolonged survival without changing the particle layout.
+    bool relic = EarthPass >= 3 && abs(v - 0.48 - 0.13*sin(a*9 + sheet)) < 0.0035;
+    packedBiomeStratum = float(chosenBiome) + (relic ? 6.72 : stratum);
+#else
     packedBiomeStratum = float(chosenBiome) + stratum;
+#endif
 }
 
 // ============================================================================
@@ -499,6 +569,9 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     {
         pa = ParticlesUAV[pid * 2u];
         va = ParticlesUAV[pid * 2u + 1u];
+#if EARTH_ENABLED
+        life = va.w >= 6 ? 128.0 : life*0.62;
+#endif
         pa.w += dt / life;
 
         bool outOfBounds = any(pa.xyz < 0.008) || any(pa.xyz > 0.992);
@@ -516,6 +589,26 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
             float3 v0 = velocity(pa.xyz);
             float3 mid = saturate(pa.xyz + 0.5 * dt * v0);
             float3 v1 = velocity(mid);
+#if EARTH_ENABLED
+
+            {
+                // Broad, bounded attraction with pressure inside compact ridges.
+                float h = 3.6 / D;
+                float3 g = float3(
+                    DensityIn.SampleLevel(LinearSampler, mid+h*X, 0) - DensityIn.SampleLevel(LinearSampler, mid-h*X, 0),
+                    DensityIn.SampleLevel(LinearSampler, mid+h*Y, 0) - DensityIn.SampleLevel(LinearSampler, mid-h*Y, 0),
+                    DensityIn.SampleLevel(LinearSampler, mid+h*Z, 0) - DensityIn.SampleLevel(LinearSampler, mid-h*Z, 0));
+                float mass = DensityIn.SampleLevel(LinearSampler, mid, 0);
+                v1 += g * rsqrt(1.0 + dot(g,g)) * (0.010 - 0.015*smoothstep(4,10,mass));
+                float2 gap = mid.xy - 0.5 - float2(0.16*sin(Time*0.082+Phase),0.085*cos(Time*0.13));
+                gap.y += 0.048*sin(10*gap.x + Time*0.12);
+                float d = dot(gap*float2(0.72,1.2), gap*float2(0.72,1.2));
+                v1.xy += gap * exp(-d*48) * (0.13 + 0.54*earthEvent(2));
+                v1.y -= 0.12*earthEvent(1)*exp(-120*gap.x*gap.x);
+                v1 *= 1.0 - 0.90*earthEvent(4);
+                if (va.w >= 6) v1 *= 0.42;
+            }
+#endif
             pa.xyz = saturate(pa.xyz + dt * v1);
             va.xyz = lerp(va.xyz, v1, 0.45);
         }
@@ -532,7 +625,11 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     float fade = smoothstep(0.0, 0.14, pa.w) * smoothstep(0.0, 0.16, 1.0 - pa.w);
     if (fade <= 0.001) return;
 
+#if EARTH_ENABLED
+    float3 uv = pa.xyz;
+#else
     float3 uv = saturate(pa.xyz + Fraction * dt * va.xyz);
+#endif
     int3 k = clamp(int3(uv * float(D)), 0, D - 1);
     uint add = uint(256.0 * fade + 0.5);
     if (add > 0u)
@@ -631,6 +728,10 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     float3 N = normalize(lerp(macroN, grainN, 0.22));
     float3 V = normalize(float3(-pxy, -viewZ));
     float3 L = normalize(Sun.xyz);
+#if EARTH_ENABLED
+    if (EarthPass >= 2)
+        L = normalize(L + float3(0.48*sin(Time*0.045 + Phase), 0.23*cos(Time*0.071), -0.08));
+#endif
     float3 H = normalize(L + V);
 
     // 12-step volumetric self-shadowing through the 128^3 density grid toward the key light.
@@ -690,6 +791,18 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     float3 color = (diffuse + sss + ambient) * (0.16 + 0.84 * ao) + specular + rimLight + emissive;
 
     float depthFade = lerp(1.18, 0.24, smoothstep(0.16, 0.92, uvZ));
+#if EARTH_ENABLED
+
+    {
+        float body = smoothstep(0.05, 1.22, localDensity);
+        color -= 0.55 * specular;
+        color += albedo * (0.085 * body);
+        color *= (0.48 + 0.82*body) * (1.0 - 0.5*smoothstep(0.44,0.81,uvZ));
+        float front = uv.y - 0.5 - 0.19*sin(uv.x*6 + Time*0.34);
+        float wake = exp(-70*front*front);
+        color += body * (earthEvent(0)*wake*float3(0.01,0.35,0.44) + earthEvent(3)*crestFactor*bp.crestColor);
+    }
+#endif
     color *= depthFade * Grade.z;
 
     color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
@@ -754,7 +867,11 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     }
 
     float3 hist = clamp(PrevLit.SampleLevel(LinearSampler, prevUV, 0).rgb, lo, hi);
+#if EARTH_ENABLED
+    float3 finalCol = lerp(cur, hist, 0.52);
+#else
     float3 finalCol = lerp(cur, hist, 0.30);
+#endif
     OutputImage[px] = float4(finalCol, 1.0);
 #endif
 }
@@ -792,7 +909,11 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     }
 
     // Unpack persistent birth landscape index + pigment stratum.
+#if EARTH_ENABLED
+    int pBiome = EarthPass >= 3 ? int(floor(va.w)) % 6 : clamp(int(floor(va.w)), 0, 5);
+#else
     int pBiome = clamp(int(floor(va.w)), 0, 5);
+#endif
     float stratum = frac(va.w);
     FBiomePhysics bp = getSingleBiome(pBiome);
 
@@ -837,7 +958,11 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     float3 albedo = sampleBiomePalette(pBiome, min(stratum + speedBoost, 0.90), rTone);
     o.ColorZ = float4(albedo, uv.z + 0.01);
 
+#if EARTH_ENABLED
+    o.VelUV = float2(velPx.x, -velPx.y) * Camera.z * Grade.xy;
+#else
     o.VelUV = float2(velPx.x, -velPx.y) * dt * Grade.xy;
+#endif
     return o;
 }
 

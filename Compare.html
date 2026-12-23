@@ -26,17 +26,22 @@
       <option value="0090">3 s</option><option value="0360">12 s</option>
       <option value="0361">12.033 s</option><option value="0450" selected>15 s</option><option value="0900">30 s</option>
       <option value="1800">60 s</option>
-      <option value="3600">120 s</option><option value="5400">180 s</option><option value="9000">300 s</option>
+      <option value="3600">120 s</option><option value="5400">180 s</option><option value="6300">210 s</option><option value="9000">300 s</option>
+      <option value="11700">390 s</option><option value="14400">480 s</option><option value="16800">560 s</option>
     </select>
     <select id="base" aria-label="Left image">
       <option value="Current">Current</option><option value="Matter1">Living Matter</option>
-      <option value="Liquid" selected>Liquid Memory</option><option value="Turbulence">Oceanic Turbulence</option><option value="Pigment">Granular Pigment</option>
+      <option value="Liquid">Liquid Memory</option><option value="Turbulence">Oceanic Turbulence</option><option value="Pigment" selected>003 · Granular Pigment</option>
+      <option value="Baseline">003 · Recheck</option>
+      <option value="Earth1">004 · Cohesion</option><option value="Earth2">004 · Breathing</option><option value="Earth">004 · The Breathing Earth</option>
     </select>
     <select id="mode" aria-label="Right image">
       <option value="Matter1">Living Matter</option><option value="Matter2">Indigo</option><option value="Matter3">Nacre</option>
       <option value="Liquid">Liquid Memory</option>
       <option value="Turbulence">Oceanic Turbulence</option><option value="Cinematic">Cinematic</option>
-      <option value="Pigment" selected>Granular Pigment</option>
+      <option value="Pigment">003 · Granular Pigment</option>
+      <option value="Earth1">004 · Cohesion</option><option value="Earth2">004 · Breathing</option>
+      <option value="Earth" selected>004 · The Breathing Earth</option>
     </select>
   </header>
   <figure id="stage">
@@ -56,16 +61,26 @@
   const stage = get('stage'), mode = get('mode'), wipe = get('wipe')
   function loadPair() {
     const path = 'Saved/Screenshots/WindowsEditor/'
-    const fluid = select => ['Liquid','Turbulence','Cinematic','Pigment'].includes(select.value)
+    const fluid = select => ['Liquid','Turbulence','Cinematic','Pigment','Baseline','Earth1','Earth2','Earth'].includes(select.value)
     for (const option of get('time').options) {
       option.disabled = (option.value === '0450' || +option.value > 1800) && !(fluid(get('base')) && fluid(mode))
+      if (+option.value > 1800 && mode.value !== 'Earth') {
+        option.disabled ||= ['Earth1', 'Earth2', 'Baseline'].includes(mode.value) ||
+          ['Earth1', 'Earth2', 'Baseline'].includes(get('base').value) || !['3600','5400','9000'].includes(option.value)
+      }
     }
     if (get('time').selectedOptions[0].disabled) get('time').value = '0360'
+    const late = +get('time').value > 1800 && mode.value === 'Earth'
     const suffix = '_' + get('time').value + '.png'
     get('warn').textContent = ''
     const base = get('base')
-    get('before').src = path + base.value + suffix
-    get('original').textContent = get('before').alt = base.selectedOptions[0].text
+    get('before').src = path + (late ? 'Earth' : base.value) + suffix
+    base.disabled = late
+    get('original').parentElement.hidden = late
+    get('original').parentElement.style.display = late ? 'none' : ''
+    get('line').hidden = late || +wipe.value === 0 || +wipe.value === 100
+    stage.style.cursor = late ? 'default' : 'ew-resize'
+    get('original').textContent = get('before').alt = late ? '004 · Cycle' : base.selectedOptions[0].text
     get('after').src = path + mode.value + suffix
     get('volume').textContent = get('after').alt = mode.selectedOptions[0].text
   }
@@ -75,6 +90,7 @@
     get('line').hidden = +wipe.value === 0 || +wipe.value === 100
   }
   function drag(e) {
+    if (get('base').disabled) return
     const rect = stage.getBoundingClientRect()
     reveal(100 * (e.clientX - rect.left) / rect.width)
   }

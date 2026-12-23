@@ -299,6 +299,11 @@ void ACurrentHUD::DrawHUD()
 	const bool bClip = bReview && bLiquid && FParse::Param(FCommandLine::Get(), TEXT("LiquidClip"));
 	const bool bLong = bReview && bLiquid && FParse::Param(FCommandLine::Get(), TEXT("LiquidLong"));
 	const bool bProbe = bReview && bLiquid && FParse::Param(FCommandLine::Get(), TEXT("LiquidProbe"));
+	const bool bCycle = bLong && Params.Matter.Mode == 7 && Params.Pigment.Pass == 3;
+	if (bProfile && Frame == 120)
+	{
+		UE_LOG(LogTemp, Display, TEXT("Artwork target %dx%d, pass %d, grains %d"), W, H, Params.Pigment.Pass, Params.Pigment.Count);
+	}
 	bool bCapture = false;
 	if (bReview)
 	{
@@ -307,6 +312,7 @@ void ACurrentHUD::DrawHUD()
 			bClip ? Frame >= 240 && Frame < 540 :
 			Frame == 90 || Frame == 360 || Frame == 361 || Frame == 900 || Frame == 1800 ||
 			(bLiquid && Frame == 450) || (bLong && (Frame == 3600 || Frame == 5400 || Frame == 9000));
+		if (bCycle && (Frame == 6300 || Frame == 11700 || Frame == 14400 || Frame == 16800)) bCapture = true;
 		if (bProbe && Frame > 360)
 		{
 			Params.Delta = 0;
@@ -333,13 +339,15 @@ void ACurrentHUD::DrawHUD()
 		}
 		if (bCapture)
 		{
-			const TCHAR* FluidName = Params.Matter.Mode == 7 ? TEXT("Pigment") :
+			const TCHAR* FluidName = Params.Matter.Mode == 7 ? (Params.Pigment.Pass == 3 ? TEXT("Earth") :
+				Params.Pigment.Pass == 2 ? TEXT("Earth2") : Params.Pigment.Pass == 1 ? TEXT("Earth1") :
+				FParse::Param(FCommandLine::Get(), TEXT("CheckBaseline")) ? TEXT("Baseline") : TEXT("Pigment")) :
 				Params.Matter.Mode == 6 ? TEXT("Cinematic") :
 				Params.Matter.Mode == 5 ? TEXT("Turbulence") : TEXT("Liquid");
 			const FString Name = bLiquid ? FString(FluidName) + (bClip ? TEXT("Clip") : bProbe ? TEXT("Probe") : TEXT("")) :
 				Params.Matter.Mode ? FString::Printf(TEXT("Matter%d"), Params.Matter.Mode) : TEXT("Current");
 			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("%s_%04d.png"), *Name, Frame), false, false);
 		}
-		if (Frame == (bProbe ? 375 : bClip ? 550 : bLong ? 9010 : 1810)) FPlatformMisc::RequestExit(false);
+		if (Frame == (bProbe ? 375 : bClip ? 550 : bCycle ? 16810 : bLong ? 9010 : 1810)) FPlatformMisc::RequestExit(false);
 	}
 }

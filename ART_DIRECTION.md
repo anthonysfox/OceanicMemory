@@ -1,3 +1,9 @@
+# Prototype 004 — The Breathing Earth
+
+Hold the camera still. Give the eye a pearl ridge to follow and a dark hollow to rest in. Let the fold gather, open and settle at several different speeds. Keep a few old colors visible as each landscape changes. The ocean rolls, ice steps apart, dunes lean into the wind, magma pushes through crust, woodland clusters branch and the aurora hangs in curtains.
+
+Compare with the 003 opening and its 12–30 s dispersal. Watch for a dead black center, scattered pinpoints competing with the main crest, and abrupt changes at biome boundaries. In the long review check for amber traces in green and lavender carried into blue.
+
 # Prototype 001 — The Living Current
 
 
