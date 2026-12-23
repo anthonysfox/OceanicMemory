@@ -27,7 +27,9 @@ float4 FocusVertex; // x=StretchScale, y=DustScale, zw=subpixel jitter
 float4 Memory; // x=stain, y=trace pull, z=recollection, w=rest
 float4 Past;   // x=remembered time, y=trace blend rate, z=tick & 3
 float4 Act;    // x=surge, y=contours (previous surge in the vertex stage), z=figure, w=figure kind
-float4 Turn;   // x=next figure, y=progress
+float4 Turn;   // x=next figure, y=progress, z=premonition, w=its figure
+float4 Omen;   // its stage
+float4 Daylight; // x=sun crossing, y=height, z=horizon glow, w=on
 float4 Stage;  // xy=centre, z=size, w=random phase
 Texture3D<float4> TraceIn;
 Texture3D<float4> KeepsakeIn;
@@ -336,7 +338,7 @@ float chart(float3 p)
 }
 
 // 013: Forms the ocean might half remember. World units, centred on the origin.
-float3 form(int kind, float a, float b, float pick)
+float3 form(int kind, float a, float b, float pick, float4 st)
 {
     float t = Time, tau = 6.2831853;
     float3 p;
@@ -403,24 +405,24 @@ float3 form(int kind, float a, float b, float pick)
         }
     }
     // Turn slowly, so the outline keeps offering another reading.
-    float yaw = (kind == 0 || kind == 2 ? 0.30 : 0.58)*sin(0.085*t + Stage.w) + (kind == 1 ? 0.0 : 0.12), roll = 0.24*sin(0.061*t + 2.0*Stage.w);
+    float yaw = (kind == 0 || kind == 2 ? 0.30 : 0.58)*sin(0.085*t + st.w) + (kind == 1 ? 0.0 : 0.12), roll = 0.24*sin(0.061*t + 2.0*st.w);
     p.xz = float2(p.x*cos(yaw) - p.z*sin(yaw), p.x*sin(yaw) + p.z*cos(yaw));
     p.xy = float2(p.x*cos(roll) - p.y*sin(roll), p.x*sin(roll) + p.y*cos(roll));
     // Water still moves through it.
-    p += 0.055*sin(p.yzx*4.3 + float3(0.41, -0.33, 0.37)*t + Stage.w);
-    return p*Stage.z + float3(Stage.xy*0.55, -0.36);
+    p += 0.055*sin(p.yzx*4.3 + float3(0.41, -0.33, 0.37)*t + st.w);
+    return p*st.z + float3(st.xy*0.55, -0.36);
 }
 
 float3 figure(int kind, float a, float b, float pick)
 {
-    float3 p = form(kind, a, b, pick);
+    float3 p = form(kind, a, b, pick, Stage);
     if (EarthPass >= 19 && Turn.y > 0.0)
     {
         // Each part sets off at its own moment, so both forms are briefly present.
         float go = smoothstep(0.0, 1.0, saturate(Turn.y*1.7 - 0.7*(0.5 + 0.5*sin(a*7.0 + 4.0*b + Stage.w))));
         if (go > 0.0)
         {
-            float3 next = form(int(Turn.x), a, b, pick);
+            float3 next = form(int(Turn.x), a, b, pick, Stage);
             float2 mid = 0.5*(p.xy + next.xy);
             p = lerp(p, next, go) + float3(-mid.y, mid.x, -0.35) * 0.55*sin(3.14159*go);
         }
@@ -825,6 +827,14 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
                     float lift = smoothstep(0.4,3.5,length(g))*(1-smoothstep(0.12,0.5,pa.w));
                     v1 = 0.55*v1 + float3(0.006*sin(key%71u + Time*0.45),0.036*lift-0.012*pa.w,-0.006);
                     v1 = lerp(va.xyz, v1, 0.085);
+#if EARTH_ENABLED == 3
+                    if (EarthPass >= 20 && Turn.z > 0.001 && Rand(key + 210u) < 0.52)
+                    {
+                        float3 to = clamp(form(int(Turn.w), Rand(key + 201u), Rand(key + 202u), Rand(key + 203u), Omen)/BoxScale + 0.5, 0.02, 0.98) - mid;
+                        to *= min(1.1, 0.10/max(length(to), 1e-4));
+                        v1 = lerp(v1, to + 0.10*velocity(mid), 0.90*smoothstep(0.0, 0.8, Turn.z*1.3 - 0.3*Rand(key + 204u)));
+                    }
+#endif
                 }
                 else
                 {
@@ -1183,6 +1193,10 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     #if EARTH_ENABLED >= 2
     if (EarthPass >= 5) L = normalize(L + float3(0.34*cos(Time*0.033)+0.25*Variation.y, 0.21*sin(Time*0.054), 0.08));
 #endif
+#if EARTH_ENABLED == 3
+    // 016: Low sun rakes across the folds. High sun falls more evenly.
+    if (Daylight.w > 0.0) L = normalize(L + float3(0.85*Daylight.x, 0.42*Daylight.y, 0.30*Daylight.z));
+#endif
     float3 H = normalize(L + V);
 
     // 12-step volumetric self-shadowing through the 128^3 density grid toward the key light.
@@ -1390,6 +1404,8 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
         {
             float dustGlint = smoothstep(0.55, 0.92, shadow * saturate(dot(L, V) * -0.5 + 0.5));
             color *= lerp(0.62, 0.88, dustGlint);
+            // Sparks of a coming form carry their own faint light.
+            color += albedo * 0.50 * Turn.z;
         }
     }
     // Smoothly extinguish additive specular/rim/bounce on spawning or dying grains as albedo fades to zero.
@@ -1408,6 +1424,12 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     // 010: In the quiet the body goes dark and one seam stays lit.
     if (Memory.w > 0.001) color *= lerp(1.0, 0.035 + 1.15*saturate(focalSeam*1.4) + 0.10*pow(1.0 - NdotV, 3.0)*shadow, Memory.w);
 #endif
+    if (Daylight.w > 0.0)
+    {
+        float night = smoothstep(0.10, -0.55, Daylight.y);
+        float3 cast = lerp(float3(1.0, 1.0, 1.0), Daylight.x > 0.0 ? float3(1.10, 0.93, 0.98) : float3(1.18, 0.94, 0.78), 0.75*Daylight.z);
+        color *= cast * lerp(1.0.xxx, float3(0.66, 0.75, 0.94), night);
+    }
     color *= depthFade * Grade.z;
 
 #if EARTH_ENABLED == 3
@@ -1831,7 +1853,7 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     if (dust) albedo = lerp(albedo, bp.crestColor, 0.24) * (0.21+0.23*rTone);
     o.ColorZ = float4(albedo, uv.z + 0.01);
 #elif EARTH_ENABLED == 3
-    if (dust) albedo = lerp(albedo, bp.crestColor, 0.24) * (0.21+0.23*rTone);
+    if (dust) albedo = lerp(albedo, bp.crestColor, 0.24) * (0.21+0.23*rTone) * (1.0 + 2.2*Turn.z*rTone*rTone);
     // Smoothly attenuate brightness with birth/death fade and area conservation so grains glide out of and into black.
     float energyFade = birthDeathFade * birthDeathFade * lerp(areaKeep, 1.0, 0.40);
     albedo *= energyFade;

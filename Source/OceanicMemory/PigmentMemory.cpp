@@ -12,12 +12,13 @@
 
 namespace
 {
-TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010), 9 surge (011), 10 contours (012), 11 apparitions (013), 12 the full score (014)."));
+TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010), 9 surge (011), 10 contours (012), 11 apparitions (013), 12 metamorphosis (014), 13 premonition (015), 14 the hour (016)."));
 TAutoConsoleVariable<float> StainVar(TEXT("om.Stain"), 1.f, TEXT("008 how strongly old pigment tints new currents (0-2). Zero is the memory-off comparison."));
 TAutoConsoleVariable<float> RecallVar(TEXT("om.Recall"), 1.f, TEXT("009 how closely an earlier silhouette re-forms (0-2)."));
 TAutoConsoleVariable<float> RecallPeriodVar(TEXT("om.RecallPeriod"), 240.f, TEXT("009 simulated seconds between recollections (40-2000)."));
 TAutoConsoleVariable<int32> ActVar(TEXT("om.Act"), -1, TEXT("-1 seeded order, 0 none, 1 surge, 2 contours, 3 shell, 4 medusa, 5 bloom, 6 ray, 7 ribs. A chosen act repeats every slot."));
 TAutoConsoleVariable<float> ActPeriodVar(TEXT("om.ActPeriod"), 42.f, TEXT("Simulated seconds between acts (32-400)."));
+TAutoConsoleVariable<float> HourVar(TEXT("om.Hour"), -1.f, TEXT("016 hour of the day, 0-24. -1 follows this computer's clock."));
 TAutoConsoleVariable<float> RestVar(TEXT("om.Rest"), 1.f, TEXT("010 depth of the quiet before a recollection (0-1)."));
 TAutoConsoleVariable<float> FocusResolveVar(TEXT("om.FocusResolve"), 0.15f, TEXT("006 spatial resolve smoothing blend (0-1)."));
 TAutoConsoleVariable<float> FocusFilmVar(TEXT("om.FocusFilm"), 0.55f, TEXT("006 surface film reconstruction strength (0-1)."));
@@ -110,6 +111,8 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, Act)
 		SHADER_PARAMETER(FVector4f, Stage)
 		SHADER_PARAMETER(FVector4f, Turn)
+		SHADER_PARAMETER(FVector4f, Omen)
+		SHADER_PARAMETER(FVector4f, Daylight)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, TraceIn)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, KeepsakeIn)
 	END_SHADER_PARAMETER_STRUCT()
@@ -136,6 +139,7 @@ class FPigmentVS : public FGlobalShader
 		SHADER_PARAMETER(int32, EarthPass)
 		SHADER_PARAMETER(uint32, PrimaryCount)
 		SHADER_PARAMETER(FVector4f, FocusVertex)
+		SHADER_PARAMETER(FVector4f, Turn)
 		SHADER_PARAMETER(FVector4f, Act)
 		SHADER_PARAMETER(FVector4f, Stage)
 	END_SHADER_PARAMETER_STRUCT()
@@ -266,23 +270,32 @@ struct FAct
 	float Surge = 0, Contour = 0, Figure = 0;
 	FVector4f Stage = FVector4f(0, 0, 1, 0);
 	FVector4f Turn = FVector4f(0, 0, 0, 0);
-	static int32 Choose(int32 Slot, int32 Pass, uint32 Seed)
+	// Deal every card once before reshuffling, and never the same one twice running.
+	static int32 Draw(int32 Turn, int32 Count, uint32 Key)
 	{
-		const int32 Count = Pass >= 18 ? 7 : Pass >= 17 ? 2 : 1;
 		auto Deal = [&](int32 Round, int32* Bag)
 		{
-			FRandomStream Stream(int32((Seed + uint32(Round + 1) * 6151u) * 0x9E3779B1u));
-			for (int32 I = 0; I < Count; ++I) Bag[I] = I + 1;
+			FRandomStream Stream(int32((Key + uint32(Round + 1) * 6151u) * 0x9E3779B1u));
+			for (int32 I = 0; I < Count; ++I) Bag[I] = I;
 			for (int32 I = Count - 1; I > 0; --I) Swap(Bag[I], Bag[Stream.RandRange(0, I)]);
 		};
-		int32 Bag[7], Last[7];
-		Deal(Slot / Count, Bag);
-		if (Count > 2 && Slot >= Count)
+		int32 Bag[8], Last[8];
+		Deal(Turn / Count, Bag);
+		if (Count > 2 && Turn >= Count)
 		{
-			Deal(Slot / Count - 1, Last);
-			if (Bag[0] == Last[Count - 1]) Swap(Bag[0], Bag[Count - 1]);
+			// Deal the previous round the same way to learn how it really ended.
+			Deal(Turn / Count - 1, Last);
+			if (Bag[0] == Last[Count - 1]) Swap(Bag[0], Bag[1]);
 		}
-		return Bag[Slot % Count];
+		return Bag[Turn % Count];
+	}
+	static int32 Choose(int32 Slot, int32 Pass, uint32 Seed)
+	{
+		if (Pass < 17) return 1;
+		if (Pass < 18) return 1 + Slot % 2;
+		// Forms alternate with water, so each arrival has something to emerge from.
+		if (Slot % 2 == 0) return 3 + Draw(Slot / 2, 5, Seed);
+		return (1 + Draw(Slot / 2, 3, Seed + 977u)) % 3;
 	}
 	FAct(double T, const FPigmentControls& PC, uint32 Seed)
 	{
@@ -294,7 +307,7 @@ struct FAct
 		const double Centre = PC.ActPeriod * (Slot + (bFull ? .52 : .56));
 		const float Rise = 8.f + 3.f * Stream.FRand();
 		const float Env = Swell(T, Centre, Rise, bFull && Kind >= 3 ? 15 : 8, 10);
-		(Kind == 1 ? Surge : Kind == 2 ? Contour : Figure) = Env;
+		if (Kind) (Kind == 1 ? Surge : Kind == 2 ? Contour : Figure) = Env;
 		Stage = FVector4f(1.1f * (Stream.FRand() - .5f), .55f * (Stream.FRand() - .5f), .86f + .3f * Stream.FRand(), 100.f * Stream.FRand());
 		if (bFull && Kind >= 3)
 		{
@@ -310,7 +323,7 @@ struct FAct
 
 FPigmentControls FPigmentControls::Read()
 {
-	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 12);
+	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 14);
 	const int32 Geology = FMath::Clamp(GeologyVar.GetValueOnGameThread(), 0, 4);
 	return {
 		Focus ? 7 + Focus : (Geology ? 3 + Geology : FMath::Clamp(EarthVar.GetValueOnGameThread(), 0, 3)),
@@ -330,7 +343,8 @@ FPigmentControls FPigmentControls::Read()
 		FMath::Clamp(RecallPeriodVar.GetValueOnGameThread(), 40.f, 2000.f),
 		FMath::Clamp(RestVar.GetValueOnGameThread(), 0.f, 1.f),
 		FMath::Clamp(ActVar.GetValueOnGameThread(), -1, 7),
-		FMath::Clamp(ActPeriodVar.GetValueOnGameThread(), 32.f, 400.f)
+		FMath::Clamp(ActPeriodVar.GetValueOnGameThread(), 32.f, 400.f),
+		HourVar.GetValueOnGameThread() >= 0 ? FMath::Fmod(HourVar.GetValueOnGameThread(), 24.f) : float(FDateTime::Now().GetTimeOfDay().GetTotalHours())
 	};
 }
 
@@ -406,6 +420,25 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		A.Act = FVector4f(Now.Surge * Room, Now.Contour * Room, Now.Figure * Room, float(Now.Kind - 3));
 		A.Stage = Now.Stage;
 		A.Turn = Now.Turn;
+		A.Omen = Now.Stage;
+		A.Daylight = FVector4f(0, 0, 0, 0);
+		if (Pass >= 21)
+		{
+			const float Angle = (PC.Hour - 6.f) / 24.f * 2.f * PI;
+			const float Height = FMath::Sin(Angle);
+			// Crossing, height, glow near the horizon, on.
+			A.Daylight = FVector4f(FMath::Cos(Angle), Height, FMath::Exp(-12.f * Height * Height), 1);
+		}
+		if (Pass >= 20)
+		{
+			// Loose grains find the next form early and hold the last one after it has gone.
+			const FAct Before(FMath::Max(0.f, A.Time - 8.f), PC, Seed), After(A.Time + 11.f, PC, Seed);
+			const bool bNext = After.Figure >= Before.Figure;
+			const FAct& Far = bNext ? After : Before;
+			A.Turn.Z = Far.Figure * Room;
+			A.Turn.W = bNext || Far.Turn.Y < .5f ? float(Far.Kind - 3) : Far.Turn.X;
+			A.Omen = Far.Stage;
+		}
 		// Remembered time, blend rate of the trace, tick index.
 		A.Past = FVector4f(float(R.Kept), float(FMath::Max(1.0 / (30.0 * 110.0), 1.0 / (Clock * 30.0 + 1.0))), float(FMath::RoundToInt(Clock * 30.0) & 3), 0);
 	};
@@ -658,6 +691,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 			SetMemory(*Score);
 			Draw->Vertex.Act = Score->Act;
 			Draw->Vertex.Stage = Score->Stage;
+			Draw->Vertex.Turn = Score->Turn;
 			// The surge moves the image itself, so motion vectors need its previous height.
 			Score->Time = FMath::Max(0.f, Score->Time - Delta);
 			SetMemory(*Score);

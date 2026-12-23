@@ -39,7 +39,7 @@ for %%P in (007 008 009 010 011 012 013 014 015 016) do (
     if /i "%~1"=="%%P" call set "EVOLVE=%%STEP%%"
     if /i "%~1"=="%%P-120" call set "EVOLVE=%%STEP%%"
 )
-for %%P in (evolve evolve120 evolve1080 evolveprofile) do if /i "%~1"=="%%P" set "EVOLVE=8"
+for %%P in (evolve evolve120 evolve1080 evolveprofile) do if /i "%~1"=="%%P" set "EVOLVE=10"
 if defined EVOLVE set /a EVOLVE+=4
 if defined EVOLVE set "FOCUS=1"
 if defined FOCUS set "GEOLOGY=1"

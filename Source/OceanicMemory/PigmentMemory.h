@@ -24,6 +24,7 @@ struct FPigmentControls
 	float Rest;
 	int32 Act;
 	float ActPeriod;
+	float Hour;
 	static FPigmentControls Read();
 };
 
