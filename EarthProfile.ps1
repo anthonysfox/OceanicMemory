@@ -12,7 +12,7 @@ $pass = switch ($Series) {
     'Geology'       { 7 }
     'GeologyNative' { 7 }
     'Focus'         { 11 }
-    'Evolve'        { 21 }
+    'Evolve'        { 22 }
 }
 $requireFullscreen = $Series -in @('GeologyNative','Focus','Evolve')
 $ErrorActionPreference = 'Stop'

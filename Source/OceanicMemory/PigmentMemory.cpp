@@ -12,11 +12,11 @@
 
 namespace
 {
-TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010), 9 surge (011), 10 contours (012), 11 apparitions (013), 12 metamorphosis (014), 13 premonition (015), 14 the hour (016)."));
+TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010), 9 surge (011), 10 contours (012), 11 apparitions (013), 12 metamorphosis (014), 13 premonition (015), 14 the hour (016), 15 many and one (017)."));
 TAutoConsoleVariable<float> StainVar(TEXT("om.Stain"), 1.f, TEXT("008 how strongly old pigment tints new currents (0-2). Zero is the memory-off comparison."));
 TAutoConsoleVariable<float> RecallVar(TEXT("om.Recall"), 1.f, TEXT("009 how closely an earlier silhouette re-forms (0-2)."));
 TAutoConsoleVariable<float> RecallPeriodVar(TEXT("om.RecallPeriod"), 240.f, TEXT("009 simulated seconds between recollections (40-2000)."));
-TAutoConsoleVariable<int32> ActVar(TEXT("om.Act"), -1, TEXT("-1 seeded order, 0 none, 1 surge, 2 contours, 3 shell, 4 medusa, 5 bloom, 6 ray, 7 ribs. A chosen act repeats every slot."));
+TAutoConsoleVariable<int32> ActVar(TEXT("om.Act"), -1, TEXT("-1 seeded order, 0 none, 1 surge, 2 contours, 3 shell, 4 medusa, 5 bloom, 6 ray, 7 ribs, 8 shoal, 9 branches (8 and 9 need 017). A chosen act repeats every slot."));
 TAutoConsoleVariable<float> ActPeriodVar(TEXT("om.ActPeriod"), 42.f, TEXT("Simulated seconds between acts (32-400)."));
 TAutoConsoleVariable<float> HourVar(TEXT("om.Hour"), -1.f, TEXT("016 hour of the day, 0-24. -1 follows this computer's clock."));
 TAutoConsoleVariable<float> RestVar(TEXT("om.Rest"), 1.f, TEXT("010 depth of the quiet before a recollection (0-1)."));
@@ -294,7 +294,7 @@ struct FAct
 		if (Pass < 17) return 1;
 		if (Pass < 18) return 1 + Slot % 2;
 		// Forms alternate with water, so each arrival has something to emerge from.
-		if (Slot % 2 == 0) return 3 + Draw(Slot / 2, 5, Seed);
+		if (Slot % 2 == 0) return 3 + Draw(Slot / 2, Pass >= 22 ? 7 : 5, Seed);
 		return (1 + Draw(Slot / 2, 3, Seed + 977u)) % 3;
 	}
 	FAct(double T, const FPigmentControls& PC, uint32 Seed)
@@ -312,7 +312,7 @@ struct FAct
 		if (bFull && Kind >= 3)
 		{
 			// Partway through, one form becomes another. The change itself rises toward the viewer.
-			Turn.X = float((Kind - 3 + Stream.RandRange(1, 4)) % 5);
+			Turn.X = PC.Pass >= 22 ? float((Kind - 3 + Stream.RandRange(1, 6)) % 7) : float((Kind - 3 + Stream.RandRange(1, 4)) % 5);
 			Turn.Y = FMath::SmoothStep(0.f, 1.f, float((T - Centre + 5.0) / 12.0));
 			Surge = .42f * Swell(T, Centre + 1.0, 7, 3, 8) * Env;
 			// It leaves along drawn lines instead of simply coming apart.
@@ -323,7 +323,7 @@ struct FAct
 
 FPigmentControls FPigmentControls::Read()
 {
-	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 14);
+	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 15);
 	const int32 Geology = FMath::Clamp(GeologyVar.GetValueOnGameThread(), 0, 4);
 	return {
 		Focus ? 7 + Focus : (Geology ? 3 + Geology : FMath::Clamp(EarthVar.GetValueOnGameThread(), 0, 3)),
@@ -342,7 +342,7 @@ FPigmentControls FPigmentControls::Read()
 		FMath::Clamp(RecallVar.GetValueOnGameThread(), 0.f, 2.f),
 		FMath::Clamp(RecallPeriodVar.GetValueOnGameThread(), 40.f, 2000.f),
 		FMath::Clamp(RestVar.GetValueOnGameThread(), 0.f, 1.f),
-		FMath::Clamp(ActVar.GetValueOnGameThread(), -1, 7),
+		FMath::Clamp(ActVar.GetValueOnGameThread(), -1, Focus >= 15 ? 9 : 7),
 		FMath::Clamp(ActPeriodVar.GetValueOnGameThread(), 32.f, 400.f),
 		HourVar.GetValueOnGameThread() >= 0 ? FMath::Fmod(HourVar.GetValueOnGameThread(), 24.f) : float(FDateTime::Now().GetTimeOfDay().GetTotalHours())
 	};
@@ -446,11 +446,17 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	// Sample the same score at a given simulation time regardless of presentation rate.
 	auto Announce = [&]()
 	{
+		if (Pass >= 16 && LastSlot < 0)
+		{
+			FString Programme;
+			for (int32 I = 0; I < 40; ++I) Programme += FString::Printf(TEXT(" %d"), PC.Act >= 0 ? PC.Act : FAct::Choose(I, Pass, Seed));
+			UE_LOG(LogTemp, Display, TEXT("Programme:%s"), *Programme);
+		}
 		const int32 Slot = FMath::FloorToInt(Clock / PC.ActPeriod);
 		if (Pass < 16 || Slot == LastSlot) return;
 		LastSlot = Slot;
 		const FAct Next(Clock, PC, Seed);
-		static const TCHAR* Names[] = { TEXT("none"), TEXT("surge"), TEXT("contours"), TEXT("shell"), TEXT("medusa"), TEXT("bloom"), TEXT("ray"), TEXT("ribs") };
+		static const TCHAR* Names[] = { TEXT("none"), TEXT("surge"), TEXT("contours"), TEXT("shell"), TEXT("medusa"), TEXT("bloom"), TEXT("ray"), TEXT("ribs"), TEXT("shoal"), TEXT("branches") };
 		UE_LOG(LogTemp, Display, TEXT("Act %d at %.1f: %s%s%s"), Slot, Clock, Names[Next.Kind],
 			Pass >= 19 && Next.Kind >= 3 ? TEXT(" becoming ") : TEXT(""), Pass >= 19 && Next.Kind >= 3 ? Names[int32(Next.Turn.X) + 3] : TEXT(""));
 	};

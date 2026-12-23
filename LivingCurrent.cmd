@@ -15,11 +15,11 @@ if /i "%~1"=="galaxyvoid" set "RES=-fullscreen -ResX=3840 -ResY=2160"
 for %%P in (earth earth120 earth60 geology geology60 geology120) do if /i "%~1"=="%%P" set "RES=-fullscreen -ResX=3840 -ResY=2160"
 for %%P in (geologynative geologynative60 geologynative120 geologynativereview geologynativeprofile geologynativestress) do if /i "%~1"=="%%P" set "RES=-fullscreen -ResX=3840 -ResY=2160"
 for %%P in (focus focus60 focus120 focusa focusb focusc focusd focus4k focus4kspot focusprofile focusstress focuscadence) do if /i "%~1"=="%%P" set "RES=-fullscreen -ResX=3840 -ResY=2160"
-for %%P in (007 008 009 010 011 012 013 014 015 016 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120 evolve evolve120 evolveprofile) do if /i "%~1"=="%%P" set "RES=-fullscreen -ResX=3840 -ResY=2160"
+for %%P in (007 008 009 010 011 012 013 014 015 016 017 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120 017-120 evolve evolve120 evolveprofile) do if /i "%~1"=="%%P" set "RES=-fullscreen -ResX=3840 -ResY=2160"
 for %%P in (earthprofile geologyprofile geostress) do if /i "%~1"=="%%P" set "RES=-windowed -ResX=3840 -ResY=2160"
 if /i "%OM_4K%"=="1" set "RES=-windowed -ResX=3840 -ResY=2160"
 set "HIDPI="
-for %%P in (geologynative geologynative60 geologynative120 geologynativereview geologynativeprofile geologynativestress focus focus60 focus120 focusa focusb focusc focusd focus4k focus4kspot focusprofile focusstress focuscadence 007 008 009 010 011 012 013 014 015 016 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120 evolve evolve120 evolveprofile) do if /i "%~1"=="%%P" set "HIDPI=-ini:Engine:[/Script/Engine.UserInterfaceSettings]:bAllowHighDPIInGameMode=True"
+for %%P in (geologynative geologynative60 geologynative120 geologynativereview geologynativeprofile geologynativestress focus focus60 focus120 focusa focusb focusc focusd focus4k focus4kspot focusprofile focusstress focuscadence 007 008 009 010 011 012 013 014 015 016 017 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120 017-120 evolve evolve120 evolveprofile) do if /i "%~1"=="%%P" set "HIDPI=-ini:Engine:[/Script/Engine.UserInterfaceSettings]:bAllowHighDPIInGameMode=True"
 set "VIEW=-game %RES% -ForceRes -NoSplash -NoSound -NoScreenMessages -NoLiveCoding %HIDPI%"
 if /i "%~1"=="build" (
     call "%UE_ROOT%\Engine\Build\BatchFiles\Build.bat" OceanicMemoryEditor Win64 Development "-Project=%PROJECT%" -WaitMutex -NoHotReloadFromIDE -NoUBA
@@ -34,12 +34,12 @@ set "FOCUS="
 for %%P in (focus focus60 focus120 focus1080 focusa focusb focusc focusd focusreview focuslong focus4k focus4kspot focusprofile focusstress focuscadence) do if /i "%~1"=="%%P" set "FOCUS=1"
 set "EVOLVE="
 set "STEP=0"
-for %%P in (007 008 009 010 011 012 013 014 015 016) do (
+for %%P in (007 008 009 010 011 012 013 014 015 016 017) do (
     set /a STEP+=1
     if /i "%~1"=="%%P" call set "EVOLVE=%%STEP%%"
     if /i "%~1"=="%%P-120" call set "EVOLVE=%%STEP%%"
 )
-for %%P in (evolve evolve120 evolve1080 evolveprofile) do if /i "%~1"=="%%P" set "EVOLVE=10"
+for %%P in (evolve evolve120 evolve1080 evolveprofile) do if /i "%~1"=="%%P" set "EVOLVE=11"
 if defined EVOLVE set /a EVOLVE+=4
 if defined EVOLVE set "FOCUS=1"
 if defined FOCUS set "GEOLOGY=1"
@@ -68,7 +68,7 @@ if /i "%~1"=="probe" set "MODE=4"
 for %%M in (0 1 2 3 4 5 6 7) do if "%~2"=="%%M" set "MODE=%%M"
 set "FPS=60"
 if /i "%~1"=="evolveprofile" if "%~2"=="120" set "FPS=120"
-for %%P in (earth120 geology120 geologynative120 focus120 evolve120 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120) do if /i "%~1"=="%%P" set "FPS=120"
+for %%P in (earth120 geology120 geologynative120 focus120 evolve120 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120 017-120) do if /i "%~1"=="%%P" set "FPS=120"
 if /i "%~1"=="geologyprofile" if "%~2"=="120" set "FPS=120"
 if /i "%~1"=="geologynativeprofile" if "%~2"=="120" set "FPS=120"
 if /i "%~1"=="focusprofile" if "%~2"=="120" set "FPS=120"

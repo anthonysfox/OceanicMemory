@@ -391,6 +391,39 @@ float3 form(int kind, float a, float b, float pick, float4 st)
         }
         else p = float3(0.10*sin(3.0*a - t*0.8)*a, -0.36 - 0.95*a, 0.05*sin(b*tau));
     }
+    else if (kind == 5)
+    {
+        // A shoal of small rays, circling
+        float j = floor(a*64.0), u = 2.0*frac(a*64.0) - 1.0, w = abs(u);
+        float ring = 0.58 + 0.46*Rand(uint(j) + 11u), ang = j*2.39996 + t*(0.21 - 0.07*ring);
+        float3 at = float3(1.42*ring*cos(ang), 0.72*ring*sin(ang) + 0.10*sin(3.0*ang + j), 0.42*sin(ang + 1.7*ring) + 0.22*(Rand(uint(j) + 90u) - 0.5));
+        float3 ahead = normalize(float3(-1.42*sin(ang), 0.72*cos(ang), 0.42*cos(ang + 1.7*ring)));
+        float3 side = normalize(cross(ahead, float3(0.25, 0.1, 1.0))), up = cross(side, ahead);
+        float s = 0.105 + 0.075*Rand(uint(j) + 31u), beat = sin(2.4*t - 1.5*w + j);
+        p = at + s*(side*u*1.35 + ahead*((b - 0.42)*1.15*pow(1.0 - pow(w, 1.6), 0.8) - 0.25*w*w) + up*0.45*beat*pow(w, 1.4));
+        if (pick < 0.10) p = at - ahead*s*(0.45 + 1.3*b) + up*s*0.05*sin(8.0*b - 2.0*t);
+    }
+    else if (kind == 6)
+    {
+        // Something branching: coral, lung or tree
+        float th = 0.05*sin(0.4*t), ph = 0.0, len = 0.40, path = a, thick = 0.050;
+        float level = floor(pick*7.0), along = frac(pick*7.0);
+        p = float3(0.0, -1.02, 0.0);
+        float3 dir = float3(0, 1, 0);
+        [unroll] for (int d = 0; d < 7; ++d)
+        {
+            dir = float3(sin(th)*cos(ph), cos(th), sin(th)*sin(ph)*0.75);
+            if (float(d) >= level) { p += dir*len*along; break; }
+            p += dir*len;
+            path *= 2.0; float turn = floor(path) > 0.5 ? 1.0 : -1.0; path = frac(path);
+            // Each fork opens wide, then leans back upright, as growing things do.
+            th = th*0.80 + turn*(0.62 - 0.03*d) + 0.05*sin(0.7*t + 2.1*d + p.x*3.0);
+            ph = 0.42*sin(2.4*d + 1.3*turn);
+            len *= 0.80; thick *= 0.72;
+        }
+        float3 e1 = normalize(cross(dir, float3(0.13, 0.05, 1.0))), e2 = cross(dir, e1);
+        p += (e1*cos(b*tau) + e2*sin(b*tau))*(thick + 0.004);
+    }
     else
     {
         // A great ribcage, spine arched above
@@ -1047,7 +1080,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     // while protecting lit ridges, black gaps, and isolated dust.
     bool isDust = gA.a > 1.5;
     float rawZ = isDust ? (gA.a - 2.0) : gA.a;
-    float coverage = 0.0;
+    float coverage = 0.0, washed = 0.0;
     if (!isDust && FocusParams.y > 0.001)
     {
         static const int2 ring[8] = {int2(1,0),int2(-1,0),int2(0,1),int2(0,-1),
@@ -1100,19 +1133,20 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
             // Open water has too few hits to qualify and stays black.
             float resScale = float(size.y) / 2160.0;
             float3 under = 0; float underZ = 0, hits = 0;
-            [unroll] for (int u = 0; u < 20; ++u)
+            [unroll] for (int u = 0; u < 32; ++u)
             {
-                float ang = 2.39996 * u, rad = (2.5 + 1.05 * u) * resScale;
+                float ang = 2.39996 * u, rad = (2.0 + 0.62 * u) * resScale;
                 float4 nb = GBufferA[clamp(int2(px) + int2(round(rad * float2(cos(ang), sin(ang)))), 0, int2(size) - 1)];
                 if (nb.a > 0.0001 && nb.a < 1.5) { under += nb.rgb; underZ += nb.a; hits += 1.0; }
             }
-            float enclosed = smoothstep(7.0, 16.0, hits);
+            float enclosed = smoothstep(9.0, 27.0, hits);
             if (enclosed > 0.001)
             {
                 float3 wash = under / hits * enclosed * 0.40;
                 gA.rgb = max(gA.rgb * step(0.0001, rawZ), wash);
                 rawZ = max(rawZ, underZ / hits);
                 coverage = max(coverage, enclosed * 0.85);
+                washed = 1.0;
             }
         }
     }
@@ -1419,11 +1453,13 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
         // Light finds the edge of the figure first, and the deep water behind it dims.
         float skin = smoothstep(0.7, 3.0, localDensity);
         color *= lerp(1.0, lerp(0.42, 1.25, skin) * (1.0 + 0.9*skin*smoothstep(0.34, 0.62, uvZ)), Act.z);
-        color += Act.z*skin*(0.30*pow(1.0 - saturate(dot(macroN, V)), 2.2) + 0.22*pow(saturate(dot(macroN, H)), 9.0)*shadow)*lerp(bp.crestColor, sqrt(max(0.0, albedo)), 0.45);
+        color += (1.0 - washed)*Act.z*skin*(0.30*pow(1.0 - saturate(dot(macroN, V)), 2.2) + 0.22*pow(saturate(dot(macroN, H)), 9.0)*shadow)*lerp(bp.crestColor, sqrt(max(0.0, albedo)), 0.45);
     }
     // 010: In the quiet the body goes dark and one seam stays lit.
     if (Memory.w > 0.001) color *= lerp(1.0, 0.035 + 1.15*saturate(focalSeam*1.4) + 0.10*pow(1.0 - NdotV, 3.0)*shadow, Memory.w);
 #endif
+    // The underlayer takes only its own pigment, never a highlight.
+    if (washed > 0.0) color = min(color, albedo * 0.85);
     if (Daylight.w > 0.0)
     {
         float night = smoothstep(0.10, -0.55, Daylight.y);
@@ -1611,9 +1647,11 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
                 + PrevLit.SampleLevel(LinearSampler, float2(t3.x, t12.y), 0).rgb * (w3.x*w12.y)
                 + PrevLit.SampleLevel(LinearSampler, float2(t12.x, t3.y), 0).rgb * (w12.x*w3.y);
             past /= w12.x*w0.y + w0.x*w12.y + w12.x*w12.y + w3.x*w12.y + w12.x*w3.y;
-            float3 dev = sqrt(max(0.0, m2 - m1*m1)) * 1.35;
+            float3 dev = sqrt(max(0.0, m2 - m1*m1)) * 1.7;
             past = clamp(past, max(0.0, m1 - dev), m1 + dev);
-            OutputImage[px] = float4(lerp(cur, past, 0.90), 1.0);
+            // A sample that jumps away from its surroundings counts for less, so one frame cannot flash.
+            float jump = length(cur - past) / (0.12 + length(m1));
+            OutputImage[px] = float4(lerp(cur, past, lerp(0.88, 0.955, saturate(jump))), 1.0);
             return;
         }
         // 006C: Adaptive temporal resolve with depth/disocclusion rejection, variance clipping,

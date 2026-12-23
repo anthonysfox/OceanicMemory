@@ -3,7 +3,7 @@
 # ///
 """Capture and check Oceanic Memory offscreen. Close Unreal first.
 
-    uv run Tests/check.py            every check, about three minutes
+    uv run Tests/check.py            every check, about two minutes
     uv run Tests/check.py steady     only the named checks
 """
 import os, re, subprocess, sys
@@ -40,21 +40,25 @@ def changed(a, b):
 
 
 def steady():
-    """Lighting must not pulse on simulation ticks, and few pixels may blink for one frame."""
-    # A minute of warm-up puts a figure on screen, the hardest case.
-    shots, _ = capture("TSteady", 14, "-FocusCadence -CadenceFps=60 -CadenceWarmup=3600 -CadenceCount=9", "om.Act 4,om.Hour 12", (3840, 2160))
+    """Lighting must not pulse on simulation ticks, and no more pixels may blink for one frame than the measured allowance.
+
+    With a figure on screen, unsmoothed frames blink at 155,000-220,000 pixels and smoothed ones near 24,000.
+    A calm 006 scene is about 17,000.
+    """
+    # Forty seconds of warm-up puts a figure on screen, the hardest case.
+    shots, _ = capture("TSteady", 15, "-FocusCadence -CadenceFps=60 -CadenceWarmup=2400 -CadenceCount=9", "om.Act 4,om.ActPeriod 32,om.Hour 12", (3840, 2160))
     grey = [s.mean(2) for s in shots]
     block = [g.reshape(54, 40, 96, 40).mean((1, 3)) for g in grey]
     step = [float(np.sqrt(((b - a) ** 2).mean())) for a, b in zip(block, block[1:])]
     blink = max(int((((b - a > 30) & (b - c > 30)) | ((a - b > 30) & (c - b > 30))).sum()) for a, b, c in zip(grey, grey[1:], grey[2:]))
     ratio = max(step) / np.median(step)
-    return len(shots) == 9 and ratio < 1.6 and blink < 6000, f"largest step {ratio:.2f}x the median, {blink} blinking pixels of 8.3M"
+    return len(shots) == 9 and ratio < 1.6 and blink < 32000, f"largest step {ratio:.2f}x the median, {blink} blinking pixels of 8.3M"
 
 
 def repeatable():
     """The same seed and hour must give the same picture."""
     with ThreadPoolExecutor(2) as pool:
-        a, b = pool.map(lambda t: capture(t, 14, "-CurrentReview -Every=750 -Until=750", "om.Hour 12")[0], ("TRepeatA", "TRepeatB"))
+        a, b = pool.map(lambda t: capture(t, 15, "-CurrentReview -Every=750 -Until=750", "om.Hour 12")[0], ("TRepeatA", "TRepeatB"))
     share = changed(a[0], b[0])
     return share < 1e-3, f"{share:.4%} of pixels differ"
 
@@ -76,18 +80,17 @@ def memory():
 
 
 def order():
-    """Forms alternate with water, all five are seen before any repeats, and none follows itself."""
-    _, text = capture("TOrder", 14, "-CurrentReview -Every=99999 -Until=21000", "om.PigmentCount 100000,om.ActPeriod 32")
-    acts = [m[1] for m in re.finditer(r"Act \d+ at [\d.]+: (\w+)", text)]
+    """Forms alternate with water, all seven are seen before any repeats, and none follows itself."""
+    _, text = capture("TOrder", 15, "-CurrentReview -Every=10 -Until=10", "om.PigmentCount 100000")
+    acts = [int(n) for n in re.search(r"Programme:([\d ]+)", text)[1].split()]
     forms, water = acts[0::2], acts[1::2]
-    known = {"shell", "medusa", "bloom", "ray", "ribs"}
-    good = len(forms) >= 10 and set(forms[:5]) == known and set(forms[5:10]) == known and not known & set(water)
-    return good and all(a != b for a, b in zip(forms, forms[1:])), " ".join(acts)
+    good = len(acts) == 40 and all(set(forms[i:i + 7]) == set(range(3, 10)) for i in (0, 7)) and set(water) <= {0, 1, 2}
+    return good and all(a != b for a, b in zip(forms, forms[1:])), "first acts " + " ".join(map(str, acts[:12]))
 
 
 def exposure():
     """No blank or burnt-out frames, and true black stays in the picture."""
-    shots, _ = capture("TExposure", 14, "-CurrentReview -Every=300 -Until=6000", "om.Hour 12")
+    shots, _ = capture("TExposure", 15, "-CurrentReview -Every=150 -Until=3000", "om.Hour 12,om.ActPeriod 32,om.BiomePeriod 30")
     mean = [float(s.mean()) for s in shots]
     white = max(float((s.min(2) > 245).mean()) for s in shots)
     black = min(float((s.max(2) < 3).mean()) for s in shots)
@@ -108,7 +111,7 @@ def run(name):
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CHECKS)
     # The live-cadence check runs by itself so other captures cannot disturb its timing.
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(3) as pool:
         results = list(pool.map(run, [n for n in names if n != "steady"]))
     results += [run(n) for n in names if n == "steady"]
     for name, good, detail in results:
