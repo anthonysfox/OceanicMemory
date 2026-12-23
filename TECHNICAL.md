@@ -2,6 +2,19 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
+## Prototypes 018 and 019
+
+`018` and `019` launch at native 4K60, `-120` raises the cap, and `remember`, `remember120` and `remember1080` are 019. In the console they are `om.Focus 16` and `17` (Pass 23 and 24). Both draw the same picture.
+
+- **Schedule:** `Remembrance.h` holds `FRemembrance`, a pure function of simulated time and seed. It says which memory leaves, which arrives, and how strong the quiet, sparks and water event are. The picture and the music both read it.
+- **Choosing a shape:** once per simulated second in the choosing window, stage 15 writes a 64 × 36 view of the density. `FSilhouette::Judge` reads it on the CPU and scores separate bodies by clarity, size, hooks and hollows, distance from the frame edge, and difference from what is already kept. The answer is always applied 20 ticks later, so a seed keeps the same shapes at any frame rate.
+- **Keeping it:** stage 20 records up to four real grains per 128³ cell. Stages 16–19 count the body left to right, upward and inward, then give every grain a place in that order. The same grain holds a comparable place in each shape, which is what lets one flow into another. Five shapes are held in one buffer.
+- **Returning:** grains sleep as they die while the water thins, and wake inside the shape. The current still moves the target and part of the shape is always missing. The result is surveyed at its peak and replaces 42% of the memory's grains.
+- **Separate compilation:** all of it sits behind the `WATER_MEMORY` permutation in `DeepMemory.usf`. The preprocessed source for 007–017 is unchanged.
+- **Music:** `Nocturne.cpp` composes one bar at a time and synthesizes it on the audio thread. The landscape sets the key and tone, `FRemembrance` sets the form, and stillness, breath, warmth and the hour shape density and brightness. `Remembered()` applies one lasting change to a phrase for each return. It uses about 3% of real time on one core.
+- **Sound switches:** every other preset, and every capture and profile, still passes `-NoSound`. 019 keeps playing when its window loses focus.
+- **Measuring at a moment:** `-From=40` runs quickly to that simulated second before a cadence capture or CSV profile starts.
+
 ## Prototypes 007–017
 
 `.\LivingCurrent.cmd evolve` launches 017 at native fullscreen 4K60, `evolve120` at 120 and `evolve1080` in a window. `007` to `017` launch single steps, and `-120` after the number raises the cap. In the console `om.Focus 5` to `15` selects the same steps. Changing step resets the simulation. [EVOLUTION.md](EVOLUTION.md) lists the settings.

@@ -1,3 +1,9 @@
+# Prototypes 018–019 — The Water's Own Memory
+
+Nothing may appear that the current did not make. A shape should be recognized before it is understood: first the outline in sparks, then the body, never whole. The quiet has to be long enough to notice and dark enough to make the first grains matter. Large events should read as water turning or dividing. If one starts to look like an eye, a disc or a creature, make it less regular.
+
+The music is one slow piece, not a set of effects. A viewer should be able to look away, hear a phrase they know, and look back. Keep it soft, keep the silences, and let no instrument call attention to itself.
+
 # Prototypes 007–017 — What the Water Keeps
 
 Make the viewer want to see what comes next. The reference is the pull of sitting with Refik Anadol's *Unsupervised*, answered in this project's own pigment, black water and slow time. A form should nearly arrive, stay worn away somewhere and leave before it can be named with confidence. Let open water separate the forms. Hold the near dark long enough that the first color after it matters.

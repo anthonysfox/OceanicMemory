@@ -2,6 +2,7 @@
 #include "LivingMatter.h"
 #include "LiquidMemory.h"
 #include "PigmentMemory.h"
+#include "Nocturne.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/Canvas.h"
@@ -35,6 +36,8 @@ TAutoConsoleVariable<float> CVarCurrentRadius(TEXT("om.Radius"), 1.f, TEXT("Part
 TAutoConsoleVariable<float> CVarCurrentShutter(TEXT("om.Shutter"), 1.f, TEXT("Velocity streak length."));
 TAutoConsoleVariable<float> CVarCurrentGlow(TEXT("om.Glow"), 1.f, TEXT("Scattered light intensity."));
 TAutoConsoleVariable<float> CVarCurrentPersistence(TEXT("om.Persistence"), .088f, TEXT("Exposure decay in simulated seconds."));
+
+TAutoConsoleVariable<float> CVarSound(TEXT("om.Sound"), .8f, TEXT("019 loudness of the music, 0-1. Zero is silent."));
 
 class FCurrentCS : public FGlobalShader
 {
@@ -263,6 +266,9 @@ void ACurrentHUD::BeginPlay()
 	CadenceFps = FMath::Clamp(CadenceFps, 15, 240);
 	CadenceWarmup = FMath::Clamp(CadenceWarmup, 30, 3600);
 	CadenceCount = FMath::Clamp(CadenceCount, 2, 60);
+	// -From=n reaches that simulated second quickly before a cadence capture or a profile begins.
+	FParse::Value(FCommandLine::Get(), TEXT("From="), SkipTo);
+	if (!bCadence && !bCsvProfile) SkipTo = 0;
 	bRequestedFullscreen = FParse::Param(FCommandLine::Get(), TEXT("fullscreen"));
 	FParse::Value(FCommandLine::Get(), TEXT("ResX="), RequestedResX);
 	FParse::Value(FCommandLine::Get(), TEXT("ResY="), RequestedResY);
@@ -274,6 +280,19 @@ void ACurrentHUD::BeginPlay()
 	PlayerOwner->bAutoManageActiveCameraTarget = false;
 	PlayerOwner->SetViewTarget(Camera);
 	PlayerOwner->bShowMouseCursor = false;
+}
+
+// 019 follows the same clock, seed and landscape as the picture.
+static FScoreInput Score(const FPigmentControls& P, double Time, float Speed, uint32 Seed)
+{
+	FScoreInput S;
+	FVector4f Motion, Variation;
+	P.Mood(Time, Seed, S.Landscape, Motion, Variation);
+	S.Time = Time; S.Speed = Speed; S.Period = P.ReturnPeriod; S.Seed = Seed; S.Act = P.Act;
+	S.Stillness = Motion.X; S.Bloom = Motion.Y; S.Warmth = Variation.Z;
+	S.Night = FMath::SmoothStep(-.10f, .55f, -FMath::Sin((P.Hour - 6.f) / 24.f * 2.f * PI));
+	S.Volume = FMath::Clamp(CVarSound.GetValueOnGameThread(), 0.f, 1.f);
+	return S;
 }
 
 void ACurrentHUD::EndPlay(const EEndPlayReason::Type Reason)
@@ -339,7 +358,8 @@ void ACurrentHUD::DrawHUD()
 	const float SpeedNow = FMath::Clamp(CVarCurrentSpeed.GetValueOnGameThread(), 0.f, 3.f);
 	const bool bInCadenceBurst = bCadence && Frame >= CadenceWarmup && Frame < CadenceWarmup + CadenceCount;
 	const double WallDelta = bInCadenceBurst ? (1.0 / double(CadenceFps)) : double(FMath::Min(0.1f, GetWorld()->GetDeltaSeconds()));
-	const double Delta = bReview ? 2.0 / 60.0 : WallDelta * SpeedNow;
+	const bool bSkipping = Skipped < SkipTo;
+	const double Delta = bReview || bSkipping ? 2.0 / 60.0 : WallDelta * SpeedNow;
 	Accumulator += Delta * 60.0;
 	const uint32 Steps = FMath::Min(6, int32(Accumulator));
 	Accumulator = FMath::Min(1.0, Accumulator - Steps);
@@ -356,6 +376,46 @@ void ACurrentHUD::DrawHUD()
 	// 016: each date opens differently. Set once, so midnight does not interrupt a viewing.
 	static const uint32 Today = [] { const FDateTime D = FDateTime::Now(); return uint32(D.GetYear() * 10000 + D.GetMonth() * 100 + D.GetDay()); }();
 	if (PigmentNow.Pass >= 21 && Params.RandomSeed == 71 && !bReview && !bProfile && !bCsvProfile && !bCadence) Params.RandomSeed = Today;
+	if (Params.Matter.Mode == 7 && PigmentNow.Pass >= 24)
+	{
+		// -ScoreWav=file -ScoreSeconds=n writes the music alone and closes.
+		FString Path;
+		if (FParse::Value(FCommandLine::Get(), TEXT("ScoreWav="), Path))
+		{
+			double Seconds = 240, From = 0;
+			FParse::Value(FCommandLine::Get(), TEXT("ScoreSeconds="), Seconds);
+			FParse::Value(FCommandLine::Get(), TEXT("ScoreFrom="), From);
+			const bool bWrote = WriteScore(Path, Seconds, 0, [&](double T) { return Score(PigmentNow, From + T * SpeedNow, SpeedNow, Params.RandomSeed); });
+			UE_LOG(LogTemp, Display, TEXT("Score %s %s"), bWrote ? TEXT("written to") : TEXT("could not be written to"), *Path);
+			FPlatformMisc::RequestExit(false);
+			return;
+		}
+		// The simulation starts again whenever the pass, seed or grain count changes. So does the music.
+		const FIntVector Now(PigmentNow.Pass, int32(Params.RandomSeed), PigmentNow.Count);
+		if (Now != MusicFor)
+		{
+			MusicFor = Now;
+			MusicTime = 0;
+			if (Music) { Music->Stop(); Music->DestroyComponent(); }
+			Music = nullptr;
+			if (!bReview && !bProfile && !bCsvProfile && !bCadence)
+			{
+				Music = NewObject<UNocturneComponent>(this);
+				Music->RegisterComponent();
+				Music->Tell(Score(PigmentNow, 0, SpeedNow, Params.RandomSeed));
+				Music->Start();
+			}
+		}
+		MusicTime += Delta;
+		if (Music) Music->Tell(Score(PigmentNow, MusicTime, SpeedNow, Params.RandomSeed));
+	}
+	else if (Music)
+	{
+		Music->Stop();
+		Music->DestroyComponent();
+		Music = nullptr;
+		MusicFor = FIntVector(0, 0, 0);
+	}
 	const bool bLiquid = Params.Matter.Mode >= 4;
 	const bool bClip = bReview && bLiquid && FParse::Param(FCommandLine::Get(), TEXT("LiquidClip"));
 	const bool bLong = bReview && bLiquid && FParse::Param(FCommandLine::Get(), TEXT("LiquidLong"));
@@ -396,6 +456,12 @@ void ACurrentHUD::DrawHUD()
 		if (Params.Pigment.Pass >= 12) for (int32 Lead = 1; Lead <= 20 && !bDraw; ++Lead) bDraw = Captured(Frame + Lead);
 		Params.Liquid.SkipImage = !bDraw;
 	}
+	if (bSkipping)
+	{
+		Skipped += Delta;
+		Params.Liquid.SkipImage = true;
+		if (Skipped >= SkipTo && bCsvProfile) GEngine->Exec(GetWorld(), TEXT("CsvProfile Frames=900"));
+	}
 	Elapsed += Steps / 60.0;
 	FTextureRenderTargetResource* Resource = Image->GameThread_GetRenderTargetResource();
 	ENQUEUE_RENDER_COMMAND(DrawCurrent)([Keep = State, Resource, Params](FRHICommandListImmediate& Cmd)
@@ -404,13 +470,13 @@ void ACurrentHUD::DrawHUD()
 	});
 	DrawTexture(Image, 0, 0, W, H, 0, 0, 1, 1, FLinearColor::White, BLEND_Opaque);
 	if (bProfile && !bReview && !bCadence && ++Frame == 800) FPlatformMisc::RequestExit(false);
-	if (bCsvProfile && !bProfile && !bReview && !bCadence) ++Frame;
-	if (bCadence && !bReview)
+	if (bCsvProfile && !bProfile && !bReview && !bCadence && !bSkipping) ++Frame;
+	if (bCadence && !bReview && !bSkipping)
 	{
 		if (bInCadenceBurst)
 		{
-			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014"), TEXT("P015"), TEXT("P016"), TEXT("P017") };
-			const TCHAR* Series = Params.Pigment.Pass >= 8 ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 14)] : TEXT("GeoD");
+			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014"), TEXT("P015"), TEXT("P016"), TEXT("P017"), TEXT("P018"), TEXT("P019") };
+			const TCHAR* Series = Params.Pigment.Pass >= 8 ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 16)] : TEXT("GeoD");
 			FString Name = FString::Printf(TEXT("Cadence_%s_%dfps"), Series, CadenceFps);
 			FString Tag;
 			if (FParse::Value(FCommandLine::Get(), TEXT("CaptureTag="), Tag) && !Tag.IsEmpty())
@@ -436,12 +502,12 @@ void ACurrentHUD::DrawHUD()
 		if (bCapture)
 		{
 			static const TCHAR* GeologyNames[] = { TEXT("GeoA"), TEXT("GeoB"), TEXT("GeoC"), TEXT("GeoD") };
-			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014"), TEXT("P015"), TEXT("P016"), TEXT("P017") };
+			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014"), TEXT("P015"), TEXT("P016"), TEXT("P017"), TEXT("P018"), TEXT("P019") };
 			const bool bNativeRef = Params.Matter.Mode == 7 && Params.Pigment.Pass == 7 && FParse::Param(FCommandLine::Get(), TEXT("NativeRef"));
 			const bool bCheckGeo = Params.Matter.Mode == 7 && Params.Pigment.Pass == 7 && FParse::Param(FCommandLine::Get(), TEXT("CheckGeo"));
 			const bool bFocus = Params.Matter.Mode == 7 && Params.Pigment.Pass >= 8;
 			const TCHAR* FluidName = Params.Matter.Mode == 7 ? (
-				bFocus ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 14)] :
+				bFocus ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 16)] :
 				bNativeRef ? TEXT("GeoDRef") :
 				bCheckGeo ? TEXT("GeoCheck") :
 				Params.Pigment.Pass >= 4 ? GeologyNames[Params.Pigment.Pass - 4] :

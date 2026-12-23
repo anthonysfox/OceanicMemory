@@ -3,10 +3,10 @@
 # ///
 """Capture and check Oceanic Memory offscreen. Close Unreal first.
 
-    uv run Tests/check.py            every check, about two minutes
+    uv run Tests/check.py            every check, about four minutes
     uv run Tests/check.py steady     only the named checks
 """
-import os, re, subprocess, sys
+import csv, os, re, subprocess, sys, wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
@@ -25,10 +25,12 @@ def capture(tag, focus, args, cvars="", size=(1920, 1080)):
     for old in SHOTS.glob(f"*_{tag}_*.png"):
         old.unlink()
     log = LOGS / f"{tag}.log"
+    # Fixed-step captures do not depend on the frame rate, so let them run as fast as they can.
+    base = BASE if "-FocusCadence" in args else BASE.replace("t.MaxFPS 60", "t.MaxFPS 0")
     subprocess.run([str(EDITOR), str(ROOT / "OceanicMemory.uproject"), "-game", "-windowed", f"-ResX={size[0]}", f"-ResY={size[1]}",
         "-ForceRes", "-NoSplash", "-NoSound", "-NoScreenMessages", "-NoLiveCoding", "-RenderOffscreen", "-NoVSync", "-unattended",
         "-NoCrashDialog", "-NoAnalytics", f"-CaptureTag={tag}", *args.split(), f"-AbsLog={log}",
-        f"-ExecCmds={BASE},om.Focus {focus}{',' + cvars if cvars else ''}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=400)
+        f"-ExecCmds={base},om.Focus {focus}{',' + cvars if cvars else ''}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=400)
     text = log.read_text(errors="ignore")
     if "Critical error" in text:
         raise RuntimeError(f"Unreal failed, see {log}")
@@ -39,14 +41,13 @@ def changed(a, b):
     return float((np.abs(a - b).max(2) > 2).mean())
 
 
-def steady():
+def steadiness(tag, focus, args, cvars):
     """Lighting must not pulse on simulation ticks, and no more pixels may blink for one frame than the measured allowance.
 
     With a figure on screen, unsmoothed frames blink at 155,000-220,000 pixels and smoothed ones near 24,000.
     A calm 006 scene is about 17,000.
     """
-    # Forty seconds of warm-up puts a figure on screen, the hardest case.
-    shots, _ = capture("TSteady", 15, "-FocusCadence -CadenceFps=60 -CadenceWarmup=2400 -CadenceCount=9", "om.Act 4,om.ActPeriod 32,om.Hour 12", (3840, 2160))
+    shots, _ = capture(tag, focus, f"-FocusCadence -CadenceFps=60 -CadenceCount=9 {args}", cvars, (3840, 2160))
     grey = [s.mean(2) for s in shots]
     block = [g.reshape(54, 40, 96, 40).mean((1, 3)) for g in grey]
     step = [float(np.sqrt(((b - a) ** 2).mean())) for a, b in zip(block, block[1:])]
@@ -55,12 +56,76 @@ def steady():
     return len(shots) == 9 and ratio < 1.6 and blink < 32000, f"largest step {ratio:.2f}x the median, {blink} blinking pixels of 8.3M"
 
 
+def steady():
+    """017 with a figure on screen."""
+    return steadiness("TSteady", 15, "-From=13 -CadenceWarmup=120", "om.Act 4,om.ActPeriod 32,om.Hour 12")
+
+
+def steady018():
+    """018 while a remembered shape holds."""
+    return steadiness("TSteady018", 16, "-From=40.5 -CadenceWarmup=120", "om.Hour 12")
+
+
 def repeatable():
-    """The same seed and hour must give the same picture."""
+    """The same seed and hour must give the same picture. For 018 that includes which shapes are kept."""
     with ThreadPoolExecutor(2) as pool:
-        a, b = pool.map(lambda t: capture(t, 15, "-CurrentReview -Every=750 -Until=750", "om.Hour 12")[0], ("TRepeatA", "TRepeatB"))
-    share = changed(a[0], b[0])
-    return share < 1e-3, f"{share:.4%} of pixels differ"
+        a, b = pool.map(lambda t: capture(t, 16, "-CurrentReview -Every=1260 -Until=1260", "om.Hour 12"), ("TRepeatA", "TRepeatB"))
+    share = changed(a[0][0], b[0][0])
+    kept = [re.findall(r"Kept memory .*", t) for _, t in (a, b)]
+    return share < 1e-3 and kept[0] == kept[1] and len(kept[0]) == 2, f"{share:.4%} of pixels differ, {len(kept[0])} shapes kept"
+
+
+def bookmark017():
+    """017 must still look as it did at the tag evolve-017."""
+    # The reference run also drew frames 300 and 600. The jitter counts drawn frames, so this must too.
+    # With other captures sharing the GPU, a run occasionally differs by a few pixels and the fluid
+    # enlarges that. Changed code would never match, so one exact match in three runs is proof.
+    for _ in range(3):
+        shots, _ = capture("TBookmark017", 15, "-CurrentReview -Every=300 -Until=900", "om.Hour 12")
+        share = changed(shots[2], np.asarray(Image.open(ROOT / "Tests/reference/017_0900.png").convert("RGB")).astype(np.int16))
+        if share < 1e-3:
+            break
+    return share < 1e-3, f"{share:.4%} of pixels differ from the tagged build"
+
+
+def returning():
+    """A kept shape must come back where it was laid, darkness must come before it, and the return must alter it."""
+    with ThreadPoolExecutor(2) as pool:
+        (on, text), (off, _) = pool.map(lambda x: capture(x[0], 16, "-CurrentReview -Every=300 -Until=1800", "om.Hour 12" + x[1]),
+            (("TReturnOn", ""), ("TReturnOff", ",om.Recall 0")))
+    light = [float(s.mean()) for s in on]
+    share = changed(on[3], off[3])
+    altered = [float(x) for x in re.findall(r"altered by its return .*likeness to before ([\d.]+)", text)]
+    good = light[2] < .6 * light[0] and light[3] > 1.5 * light[2] and share > .1 and altered and .15 < altered[0] < .98
+    return bool(good), f"light {light[0]:.1f}, quiet {light[2]:.1f}, return {light[3]:.1f}; recall changes {share:.0%}; likeness after one return {altered}"
+
+
+def score(tag, seed, seconds):
+    """Write the music of 019 without playing it."""
+    out = ROOT / f"Saved/{tag}.wav"
+    subprocess.run([str(EDITOR), str(ROOT / "OceanicMemory.uproject"), "-game", "-windowed", "-ResX=640", "-ResY=360", "-NoSplash", "-NoSound",
+        "-NoLiveCoding", "-RenderOffscreen", "-unattended", "-NoCrashDialog", "-NoAnalytics", f"-ScoreWav={out}", f"-ScoreSeconds={seconds}",
+        f"-AbsLog={LOGS / (tag + '.log')}", f"-ExecCmds={BASE},om.Focus 17,om.Hour 12,om.Seed {seed}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=200)
+    with wave.open(str(out)) as w:
+        sound = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, 2) / 32768
+    with open(out.with_suffix(".csv")) as f:
+        notes = [(float(r[0]), r[1], int(r[2]), r[5]) for r in csv.reader(f)]
+    return sound, notes
+
+
+def music():
+    """The same seed plays the same piece, nothing clips or clicks, the quiet is quiet, and a phrase returns changed."""
+    with ThreadPoolExecutor(3) as pool:
+        (a, notes), (b, _), (c, _) = pool.map(lambda x: score(*x), (("TScoreA", 71, 180), ("TScoreB", 71, 180), ("TScoreC", 5, 180)))
+    level = lambda s, t0, t1: 20 * np.log10(s[int(t0 * 48000):int(t1 * 48000)].std() + 1e-9)
+    # At the live speed the first quiet is deepest near 82 s and the first return peaks near 120 s.
+    drop = level(a, 112, 134) - level(a, 78, 90)
+    peak, jump = np.abs(a).max(), np.abs(np.diff(a, axis=0)).max()
+    first = [n % 12 for t, v, n, why in notes if why == "first heard" and t < 24]
+    back = [n % 12 for t, v, n, why in notes if why == "returning" and v == "piano" and t < 111]
+    shared = len(set(first) & set(back)) / max(1, len(set(first)))
+    good = np.array_equal(a, b) and not np.array_equal(a, c) and .05 < peak < .9 and jump < .15 and drop > 12 and shared >= .5 and first != back
+    return bool(good), f"peak {20 * np.log10(peak):.1f} dB, largest step {jump:.3f}, quiet {drop:.0f} dB below the return, phrase {first} returns as {back}"
 
 
 def bookmark():
@@ -90,15 +155,18 @@ def order():
 
 def exposure():
     """No blank or burnt-out frames, and true black stays in the picture."""
-    shots, _ = capture("TExposure", 15, "-CurrentReview -Every=150 -Until=3000", "om.Hour 12,om.ActPeriod 32,om.BiomePeriod 30")
+    with ThreadPoolExecutor(2) as pool:
+        runs = pool.map(lambda x: capture(x[0], x[1], "-CurrentReview -Every=150 -Until=3000", "om.Hour 12,om.BiomePeriod 30" + x[2])[0],
+            (("TExposure", 15, ",om.ActPeriod 32"), ("TExposure018", 16, "")))
+        shots = [s for r in runs for s in r]
     mean = [float(s.mean()) for s in shots]
     white = max(float((s.min(2) > 245).mean()) for s in shots)
     black = min(float((s.max(2) < 3).mean()) for s in shots)
-    return len(shots) == 20 and min(mean) > .3 and max(mean) < 110 and white < .05 and black > .01, \
+    return len(shots) == 40 and min(mean) > .3 and max(mean) < 110 and white < .05 and black > .01, \
         f"{len(shots)} frames, mean {min(mean):.1f}-{max(mean):.1f}, most white {white:.2%}, least black {black:.1%}"
 
 
-CHECKS = {f.__name__: f for f in (bookmark, repeatable, memory, order, exposure, steady)}
+CHECKS = {f.__name__: f for f in (bookmark, bookmark017, repeatable, memory, order, returning, exposure, music, steady, steady018)}
 
 
 def run(name):
@@ -110,10 +178,10 @@ def run(name):
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CHECKS)
-    # The live-cadence check runs by itself so other captures cannot disturb its timing.
+    # The live-cadence checks run one at a time so other captures cannot disturb their timing.
     with ThreadPoolExecutor(3) as pool:
-        results = list(pool.map(run, [n for n in names if n != "steady"]))
-    results += [run(n) for n in names if n == "steady"]
+        results = list(pool.map(run, [n for n in names if not n.startswith("steady")]))
+    results += [run(n) for n in names if n.startswith("steady")]
     for name, good, detail in results:
         print(f"{'pass' if good else 'FAIL'}  {name:11}{detail}")
     sys.exit(not all(r[1] for r in results))

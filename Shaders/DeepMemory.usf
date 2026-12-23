@@ -51,6 +51,23 @@ float4 Sun;
 float4 Grade;
 float3 Camera;
 
+#if WATER_MEMORY
+// 018 compiles these blocks alone, so 007-017 keep their own arithmetic.
+float4 Recall; // x=shape leaving, y=shape arriving, z=shape the sparks know, w=grains per shape
+float4 Water;  // x=whirlpool, y=parting, z=thinning, w=slot being written
+float4 Frame;  // xy=centre of the kept body, z=scale, w=1 to bring it toward the middle
+StructuredBuffer<uint2> Kept;
+RWStructuredBuffer<uint2> KeptOut;
+StructuredBuffer<float> Tally;
+RWStructuredBuffer<float> TallyOut;
+StructuredBuffer<float> MaskIn;
+StructuredBuffer<uint> Grains;  // four real grains per cell: 8 bits of chance, 15 of place, 8 of pigment
+// Water lit as water, with only a little of the figure's rim.
+#define FIGURE_LIGHT (0.45*Act.z)
+#else
+#define FIGURE_LIGHT Act.z
+#endif
+
 SamplerState LinearSampler;
 Texture3D<float4> Flow;
 Texture3D<float4> SpinField;
@@ -473,6 +490,37 @@ float eroded(float a, float b, float pick)
 
 uint PrimaryPopulation() { return Population - Population/9u; }
 
+#if WATER_MEMORY
+// xyz=where this grain belongs in a kept shape, w=its pigment band.
+float4 recalled(float slot, uint pid)
+{
+    uint2 k = Kept[uint(slot)*uint(Recall.w) + pid];
+    return float4(k.x & 65535u, k.x >> 16, k.y & 65535u, k.y >> 16) / 65535.0;
+}
+
+// Every shape is laid out left to right, then upward, then inward. The same grain therefore
+// holds a comparable place in each, and one shape can flow into the next.
+float4 remembered(uint pid)
+{
+    float4 a = recalled(Recall.x, pid);
+    if (Turn.y <= 0.0) return a;
+    float4 b = recalled(Recall.y, pid);
+    float go = smoothstep(0.0, 1.0, saturate(Turn.y*1.6 - 0.6*(0.5 + 0.5*sin(a.x*7.0 + a.y*5.0 + Stage.w))));
+    float2 mid = (0.5*(a.xy + b.xy) - 0.5)*BoxScale.xy;
+    a = lerp(a, b, go);
+    a.xyz += float3(-mid.y, mid.x, -0.25) * 0.40*sin(3.14159*go) / BoxScale;
+    return a;
+}
+
+// Some of it is always missing, and which part is missing wanders.
+bool missing(float3 at, float pick)
+{
+    float3 q = at*BoxScale;
+    float n = sin(q.x*5.3 + Stage.w + 0.05*Time)*sin(q.y*6.1 + 2.0*Stage.w + 1.7*q.x) + 0.45*sin(q.x*14.0 - q.y*11.0 + 0.07*Time);
+    return pick > 0.93*smoothstep(-1.15, -0.25, n);
+}
+#endif
+
 float3 velocity(float3 uv)
 {
     float h = 0.5 / float(N);
@@ -693,9 +741,9 @@ void spawnParticle(uint key, float t, out float3 uv, out float packedBiomeStratu
 // ============================================================================
 // Compute Stages (0..12)
 // ============================================================================
-#if PIGMENT_STAGE == 6 || PIGMENT_STAGE == 7 || PIGMENT_STAGE == 13
+#if PIGMENT_STAGE == 6 || PIGMENT_STAGE == 7 || PIGMENT_STAGE == 13 || PIGMENT_STAGE == 19 || PIGMENT_STAGE == 20
 [numthreads(128, 1, 1)]
-#elif PIGMENT_STAGE == 11 || PIGMENT_STAGE == 12
+#elif PIGMENT_STAGE == 11 || PIGMENT_STAGE == 12 || (PIGMENT_STAGE >= 15 && PIGMENT_STAGE <= 18)
 [numthreads(8, 8, 1)]
 #else
 [numthreads(8, 8, 4)]
@@ -792,9 +840,45 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
         if (dust) life = 9.0 + Rand(key+4u)*8;
         else life *= 1.0 + 5.0*Motion.x;
 #endif
+#if WATER_MEMORY
+        // Water thins by letting grains sleep once their life is over. They wake inside a returning
+        // shape, or in the current when the quiet has passed.
+        float ret = Act.z;
+        bool holder = !dust && Rand(key + 205u) < 0.66;
+        float4 own = holder && ret > 0.001 ? remembered(pid) : 0.0;
+        bool absent = missing(own.xyz, Rand(key + 203u));
+        float roll = Rand(MixBits(key ^ (uint(Time*30.0 + 0.5)*7349u)));
+        bool sleepy = !dust && Rand(key + 206u) < Water.z;
+        if (pa.w < 0.0)
+        {
+            if (holder && ret > 0.04 && !absent && roll < 0.05*ret)
+            {
+                pa = float4(own.xyz, 0.0);
+                va = float4(0, 0, 0, floor(Season.z > Rand(key + 19u) ? Season.y : Season.x) + own.w);
+                if (BiomeMode >= 0) va.w = float(BiomeMode) + own.w;
+            }
+            else if (!sleepy && roll < 0.012) pa.w = 1.0;
+            else
+            {
+                ParticlesUAV[pid * 2u] = pa;
+                ParticlesUAV[pid * 2u + 1u] = va;
+                return;
+            }
+        }
+        if (sleepy && !(holder && ret > 0.2)) life = min(life, 7.5);
+        if (holder && ret > 0.2 && !absent) life = max(life, 14.0);
+#endif
         pa.w += dt / life;
 
         bool outOfBounds = any(pa.xyz < 0.008) || any(pa.xyz > 0.992);
+#if WATER_MEMORY
+        if (sleepy && !(holder && ret > 0.12 && !absent) && (pa.w >= 1.0 || outOfBounds))
+        {
+            ParticlesUAV[pid * 2u] = float4(0.5, 0.5, 0.5, -1.0);
+            ParticlesUAV[pid * 2u + 1u] = float4(0, 0, 0, va.w);
+            return;
+        }
+#endif
         if (pa.w >= 1.0 || outOfBounds)
         {
             uint gen = uint(Time * 30.0) * 17u + pid;
@@ -815,6 +899,14 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
 #endif
             va = float4(velocity(uvNew), packedBS);
 #if EARTH_ENABLED == 3
+#if WATER_MEMORY
+            if (holder && !absent && ret > 0.12 && Rand(key ^ (gen + 55u)) < 0.9*ret)
+            {
+                pa.xyz = own.xyz;
+                va.xyz = 0.0;
+                va.w = fmod(floor(packedBS), 6.0) + own.w;
+            }
+#else
             if (EarthPass >= 18 && Act.z > 0.25 && !dust)
             {
                 float ra = Rand(key + 201u), rb = Rand(key + 202u), rc = Rand(key + 203u);
@@ -828,6 +920,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
                     if (floor(packedBS) >= 6.0) va.w -= 6.0;
                 }
             }
+#endif
 #endif
         }
         else
@@ -861,12 +954,22 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
                     v1 = 0.55*v1 + float3(0.006*sin(key%71u + Time*0.45),0.036*lift-0.012*pa.w,-0.006);
                     v1 = lerp(va.xyz, v1, 0.085);
 #if EARTH_ENABLED == 3
+#if WATER_MEMORY
+                    // 018: sparks trace the shape that is about to return, and stay a while after it.
+                    if (Turn.z > 0.001 && Rand(key + 210u) < 0.62)
+                    {
+                        float3 to = recalled(Turn.w, MixBits(pid) % uint(Recall.w)).xyz - mid;
+                        to *= min(1.1, 0.10/max(length(to), 1e-4));
+                        v1 = lerp(v1, to + 0.12*velocity(mid), 0.88*smoothstep(0.0, 0.8, Turn.z*1.3 - 0.3*Rand(key + 204u)));
+                    }
+#else
                     if (EarthPass >= 20 && Turn.z > 0.001 && Rand(key + 210u) < 0.70)
                     {
                         float3 to = clamp(form(int(Turn.w), Rand(key + 201u), Rand(key + 202u), Rand(key + 203u), Omen)/BoxScale + 0.5, 0.02, 0.98) - mid;
                         to *= min(1.1, 0.10/max(length(to), 1e-4));
                         v1 = lerp(v1, to + 0.10*velocity(mid), 0.90*smoothstep(0.0, 0.8, Turn.z*1.3 - 0.3*Rand(key + 204u)));
                     }
+#endif
 #endif
                 }
                 else
@@ -907,6 +1010,52 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
                     along.xy += float2(-cg.y, cg.x) * sqrt(inv) * 0.030 * (frac(floor(c0)*0.5) < 0.25 ? 1.0 : -0.65);
                     v1 = lerp(v1, along*0.85 + pull, 0.94*Act.y);
                 }
+#if WATER_MEMORY
+                float2 pw = (mid.xy - 0.5)*BoxScale.xy;
+                if (Water.x > 0.001)
+                {
+                    // A slow whirlpool, hollow at the eye and drawn down behind it.
+                    float2 wd = pw - 0.55*Stage.xy;
+                    // Lopsided, so it reads as water turning and never as a disc.
+                    wd += 0.13*sin(wd.yx*float2(3.1, 2.7) + float2(0.13, -0.17)*Time + Stage.w);
+                    float wa = Stage.w + 0.05*Time;
+                    wd = float2(wd.x*cos(wa) + wd.y*sin(wa), wd.y*cos(wa) - wd.x*sin(wa)) * float2(0.86, 1.24);
+                    wd = float2(wd.x*cos(wa) - wd.y*sin(wa), wd.y*cos(wa) + wd.x*sin(wa));
+                    float wr = length(wd) + 1e-3, reach = Water.x*exp(-pow(wr/(1.25*Stage.z), 4.0));
+                    float2 around = float2(-wd.y, wd.x)/wr * 0.30*wr/(wr*wr + 0.14);
+                    // Two arms wind in toward a small eye. Water between them thins.
+                    float arm = 2.0*atan2(wd.y, wd.x) + 5.5*log(wr) - 1.15*Time;
+                    float2 inward = -wd/wr * (0.085*(1.0 - 0.012/(wr*wr + 0.004)) + 0.11*smoothstep(0.08, 0.35, wr)*sin(arm));
+                    v1 = lerp(v1, 0.50*v1 + float3((around + inward)/BoxScale.xy, 0.10*(0.30 + 0.50*exp(-3.0*wr*wr) - mid.z)), 0.92*reach);
+                }
+                if (Water.y > 0.001)
+                {
+                    // The current divides around something that is never shown.
+                    float lean = 0.5*sin(Stage.w), side = frac(Stage.w) < 0.5 ? -1.0 : 1.0;
+                    float2 pd = pw - 0.45*Stage.xy - float2(side*0.018*(Time - Past.x), 0.05*sin(0.31*Time));
+                    pd = float2(pd.x*cos(lean) + pd.y*sin(lean), pd.y*cos(lean) - pd.x*sin(lean)) * float2(0.70, 1.15);
+                    pd += 0.15*sin(pd.yx*float2(4.3, 3.1) + Stage.w*float2(1.0, 2.3) + float2(0.10, -0.08)*Time);
+                    float pr = length(pd) + 1e-3, R = 0.42*Stage.z*(0.4 + 0.6*Water.y)*(1.0 + 0.20*sin(2.0*atan2(pd.y, pd.x) + Stage.w + 0.11*Time) + 0.13*sin(3.0*atan2(pd.y, pd.x) - 0.17*Time) + 0.07*sin(5.0*atan2(pd.y, pd.x) + 0.23*Time));
+                    float q = min(1.0, R*R/(pr*pr));
+                    float2 c2 = pd/pr;
+                    float2 pass = 0.20*side*float2(1.0 - q*(c2.x*c2.x - c2.y*c2.y), -2.0*q*c2.x*c2.y);
+                    pass += c2*(pr < R ? 0.42*(1.0 - pr/R) + 0.05 : -0.05*exp(-7.0*(pr - R)));
+                    pass = float2(pass.x*cos(lean) - pass.y*sin(lean), pass.y*cos(lean) + pass.x*sin(lean));
+                    v1 = lerp(v1, 0.35*v1 + float3(pass/BoxScale.xy, 0.0), 0.90*Water.y*exp(-pow(pr/1.15, 4.0)));
+                }
+                if (ret > 0.001 && !dust)
+                {
+                    // Old shape, present water: each grain is drawn home and carried off its mark by the current.
+                    float hold = holder && !absent ? smoothstep(0.0, 1.0, ret*1.35 - 0.35*Rand(key + 204u)) : 0.0;
+                    float3 to = clamp(own.xyz + 0.35*velocity(own.xyz), 0.02, 0.98) - mid;
+                    float far = length(to);
+                    hold *= lerp(0.45, 1.0, smoothstep(0.42, 0.16, far));
+                    to *= min(1.6, 0.120/max(far, 1e-4));
+                    v1 = lerp(v1, 0.14*v1 + to, 0.96*hold);
+                    float2 off = (mid.xy - 0.5)*float2(1.5, 1.0);
+                    v1 += (1.0 - hold) * ret * float3(off*exp(-5.0*dot(off, off))*0.34, 0.11*(0.86 - mid.z));
+                }
+#else
                 if (EarthPass >= 18 && Act.z > 0.001 && !dust)
                 {
                     float ra = Rand(key + 201u), rb = Rand(key + 202u), rc = Rand(key + 203u);
@@ -919,6 +1068,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
                     float2 off = (mid.xy - 0.5)*float2(1.5, 1.0) - Stage.xy*0.2;
                     v1 += (1.0 - hold) * Act.z * float3(off*exp(-5.0*dot(off, off))*0.42, 0.11*(0.86 - mid.z));
                 }
+#endif
                 if (EarthPass >= 14 && Memory.z > 0.001 && !dust)
                 {
                     // Pull toward the kept silhouette from far and near, then let go.
@@ -1002,6 +1152,109 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     // Place does the remembering. The trace never moves; it only soaks in and fades.
     float4 was = TraceIn.SampleLevel(LinearSampler, (float3(i) + 0.5) / 64.0, 0);
     Result[i] = lerp(was, ink, Past.y);
+#endif
+
+#elif PIGMENT_STAGE == 15
+#if WATER_MEMORY
+    // A coarse look at the water from the front. Near folds count for more than far ones.
+    if (id.x >= 64u || id.y >= 36u) return;
+    float seen = 0;
+    [loop] for (int z = 0; z < 64; ++z)
+        [unroll] for (int t = 0; t < 4; ++t)
+        {
+            float3 at = float3((float(id.x) + 0.25 + 0.5*(t & 1))/64.0, (float(id.y) + 0.25 + 0.5*(t >> 1))/36.0, (z + 0.5)/64.0);
+            seen += max(0.0, DensityIn.SampleLevel(LinearSampler, at, 0) - 0.12) * smoothstep(0.90, 0.35, at.z);
+        }
+    TallyOut[id.x + 64u*id.y] = seen;
+#endif
+
+#elif PIGMENT_STAGE == 16
+#if WATER_MEMORY
+    // Count the kept body inward along each line of sight, then up each column, then across.
+    if (any(int2(id.xy) >= D)) return;
+    float2 at = (float2(id.xy) + 0.5)/float(D);
+    float2 cell = clamp(at*float2(64, 36) - 0.5, 0.0, float2(62.999, 34.999));
+    uint2 c = uint2(cell); float2 f = cell - float2(c);
+    float body = lerp(lerp(MaskIn[c.x + 64u*c.y], MaskIn[c.x + 1u + 64u*c.y], f.x),
+        lerp(MaskIn[c.x + 64u*(c.y + 1u)], MaskIn[c.x + 1u + 64u*(c.y + 1u)], f.x), f.y);
+    float sum = 0;
+    [loop] for (int z = 0; z < D; ++z)
+    {
+        float d = max(0.0, DensityIn[int3(id.xy, z)] - 0.22);
+        uint cell4 = 4u*(id.x + D*(id.y + D*z));
+        bool real = min(min(Grains[cell4], Grains[cell4 + 1u]), min(Grains[cell4 + 2u], Grains[cell4 + 3u])) != 0xffffffffu;
+        sum += real ? body * d/(1.0 + 0.6*d) : 0.0;
+        TallyOut[id.x + D*(id.y + D*z)] = sum;
+    }
+    TallyOut[D*D*D + id.x + D*id.y] = sum;
+#endif
+
+#elif PIGMENT_STAGE == 17
+#if WATER_MEMORY
+    if (int(id.x) >= D || id.y != 0u) return;
+    float sum = 0;
+    [loop] for (int y = 0; y < D; ++y) { uint at = D*D*D + id.x + D*y; sum += TallyOut[at]; TallyOut[at] = sum; }
+    TallyOut[D*D*D + D*D + id.x] = sum;
+#endif
+
+#elif PIGMENT_STAGE == 18
+#if WATER_MEMORY
+    if (id.x != 0u || id.y != 0u) return;
+    float sum = 0;
+    [loop] for (int x = 0; x < D; ++x) { uint at = D*D*D + D*D + x; sum += TallyOut[at]; TallyOut[at] = sum; }
+#endif
+
+#elif PIGMENT_STAGE == 19
+#if WATER_MEMORY
+    // Give every grain its place in the shape.
+    uint pid = id.x;
+    if (pid >= uint(Recall.w)) return;
+    uint key = MixBits(pid + RandomSeed * 2657u);
+    // A return rewrites under half of what was kept, so a shape changes each time without wearing away.
+    if (Frame.w < 0.5 && Rand(key + 214u + uint(Time)) > 0.42) return;
+    float3 r = float3(Rand(key + 201u), Rand(key + 202u), Rand(key + 207u));
+    float3 at = 0.5;
+    uint start = D*D*D + D*D, stride = 1u, hit[3] = {0u, 0u, 0u};
+    [unroll] for (int ax = 0; ax < 3; ++ax)
+    {
+        if (ax == 1) { start = D*D*D + hit[0]; stride = D; }
+        if (ax == 2) { start = hit[0] + D*hit[1]; stride = D*D; }
+        float want = r[ax]*Tally[start + stride*(D - 1)];
+        int lo = 0, hi = D - 1;
+        [loop] for (int n = 0; n < 7; ++n) { int m = (lo + hi) >> 1; if (Tally[start + stride*m] > want) hi = m; else lo = m + 1; lo = min(lo, hi); }
+        float below = hi > 0 ? Tally[start + stride*(hi - 1)] : 0.0, here = Tally[start + stride*hi];
+        at[ax] = (hi + saturate((want - below)/max(here - below, 1e-6)))/float(D);
+        hit[ax] = uint(hi);
+    }
+    // Stand where a real grain stood, carrying the pigment it carried.
+    uint cell4 = 4u*(hit[0] + D*(hit[1] + D*hit[2])), real = 0xffffffffu, turn = uint(Rand(key + 209u)*4.0);
+    [loop] for (uint g = 0u; g < 4u && real == 0xffffffffu; ++g) real = Grains[cell4 + ((turn + g) & 3u)];
+    float w = 0.3;
+    if (real != 0xffffffffu)
+    {
+        float3 inside = (float3((real >> 18) & 31u, (real >> 13) & 31u, (real >> 8) & 31u) + 0.5)/32.0;
+        float3 loose = float3(Rand(key + 211u), Rand(key + 212u), Rand(key + 213u)) - 0.5;
+        at = (float3(hit[0], hit[1], hit[2]) + inside + 0.30*loose)/float(D);
+        w = clamp(float(real & 255u)/255.0, 0.02, 0.86);
+    }
+    float2 middle = lerp(Frame.xy, 0.5, 0.72*Frame.w);
+    at.xy = middle + (at.xy - Frame.xy)*Frame.z;
+    uint4 q = uint4(round(saturate(float4(clamp(at, 0.02, 0.98), w))*65535.0));
+    KeptOut[uint(Water.w)*uint(Recall.w) + pid] = uint2(q.x | (q.y << 16), q.z | (q.w << 16));
+#endif
+
+#elif PIGMENT_STAGE == 20
+#if WATER_MEMORY
+    // Remember up to four grains per cell. Taking the minimum gives the same four on every run.
+    uint pid = id.x;
+    if (pid >= PrimaryPopulation()) return;
+    float4 pa = ParticlesSRV[pid * 2u];
+    if (pa.w < 0.03 || pa.w > 0.97) return;
+    float3 at = clamp(pa.xyz, 0.0, 0.99999)*float(D);
+    uint3 c = uint3(at), f = uint3(frac(at)*32.0);
+    uint chance = MixBits(pid*13u + 7u) % 255u;
+    uint ink = uint(frac(ParticlesSRV[pid * 2u + 1u].w)*255.0);
+    InterlockedMin(MassOut[4u*(c.x + D*(c.y + D*c.z)) + (pid & 3u)], (chance << 23) | (f.x << 18) | (f.y << 13) | (f.z << 8) | ink);
 #endif
 
 #elif PIGMENT_STAGE == 8 || PIGMENT_STAGE == 9 || PIGMENT_STAGE == 10
@@ -1206,7 +1459,7 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     float3 macroN = gradLen > 1e-4 ? (grad / gradLen) : float3(0.0, 0.0, -1.0);
 #if EARTH_ENABLED == 3
     // On a thin skin, turn the normal toward the viewer without a jump.
-    if (EarthPass >= 18 && Act.z > 0.0) { float3 facing = float3(macroN.xy, -abs(macroN.z)); macroN = normalize(lerp(macroN, facing, saturate(Act.z*3.0)) + float3(0, 0, -1e-3)); }
+    if (EarthPass >= 18 && FIGURE_LIGHT > 0.0) { float3 facing = float3(macroN.xy, -abs(macroN.z)); macroN = normalize(lerp(macroN, facing, saturate(FIGURE_LIGHT*3.0)) + float3(0, 0, -1e-3)); }
 #endif
     if (macroN.z > 0.25) macroN = normalize(float3(macroN.xy, -0.25));
 
@@ -1452,8 +1705,8 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     {
         // Light finds the edge of the figure first, and the deep water behind it dims.
         float skin = smoothstep(0.7, 3.0, localDensity);
-        color *= lerp(1.0, lerp(0.42, 1.25, skin) * (1.0 + 0.9*skin*smoothstep(0.34, 0.62, uvZ)), Act.z);
-        color += (1.0 - washed)*Act.z*skin*(0.30*pow(1.0 - saturate(dot(macroN, V)), 2.2) + 0.22*pow(saturate(dot(macroN, H)), 9.0)*shadow)*lerp(bp.crestColor, sqrt(max(0.0, albedo)), 0.45);
+        color *= lerp(1.0, lerp(0.42, 1.25, skin) * (1.0 + 0.9*skin*smoothstep(0.34, 0.62, uvZ)), FIGURE_LIGHT);
+        color += (1.0 - washed)*FIGURE_LIGHT*skin*(0.30*pow(1.0 - saturate(dot(macroN, V)), 2.2) + 0.22*pow(saturate(dot(macroN, H)), 9.0)*shadow)*lerp(bp.crestColor, sqrt(max(0.0, albedo)), 0.45);
     }
     // 010: In the quiet the body goes dark and one seam stays lit.
     if (Memory.w > 0.001) color *= lerp(1.0, 0.035 + 1.15*saturate(focalSeam*1.4) + 0.10*pow(1.0 - NdotV, 3.0)*shadow, Memory.w);

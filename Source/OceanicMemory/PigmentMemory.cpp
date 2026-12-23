@@ -1,6 +1,7 @@
 #include "PigmentMemory.h"
 #include "LiquidMemory.h"
 #include "LivingMatter.h"
+#include "Remembrance.h"
 #include "CommonRenderResources.h"
 #include "GlobalShader.h"
 #include "PipelineStateCache.h"
@@ -8,16 +9,18 @@
 #include "RenderGraphBuilder.h"
 #include "RenderGraphUtils.h"
 #include "RHIStaticStates.h"
+#include "RHIGPUReadback.h"
 #include "ShaderParameterStruct.h"
 
 namespace
 {
-TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010), 9 surge (011), 10 contours (012), 11 apparitions (013), 12 metamorphosis (014), 13 premonition (015), 14 the hour (016), 15 many and one (017)."));
+TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010), 9 surge (011), 10 contours (012), 11 apparitions (013), 12 metamorphosis (014), 13 premonition (015), 14 the hour (016), 15 many and one (017), 16 the water's own memory (018), 17 with sound (019)."));
 TAutoConsoleVariable<float> StainVar(TEXT("om.Stain"), 1.f, TEXT("008 how strongly old pigment tints new currents (0-2). Zero is the memory-off comparison."));
 TAutoConsoleVariable<float> RecallVar(TEXT("om.Recall"), 1.f, TEXT("009 how closely an earlier silhouette re-forms (0-2)."));
 TAutoConsoleVariable<float> RecallPeriodVar(TEXT("om.RecallPeriod"), 240.f, TEXT("009 simulated seconds between recollections (40-2000)."));
-TAutoConsoleVariable<int32> ActVar(TEXT("om.Act"), -1, TEXT("-1 seeded order, 0 none, 1 surge, 2 contours, 3 shell, 4 medusa, 5 bloom, 6 ray, 7 ribs, 8 shoal, 9 branches (8 and 9 need 017). A chosen act repeats every slot."));
+TAutoConsoleVariable<int32> ActVar(TEXT("om.Act"), -1, TEXT("-1 seeded order, 0 none, 1 surge, 2 contours, 3 shell, 4 medusa, 5 bloom, 6 ray, 7 ribs, 8 shoal, 9 branches (8 and 9 need 017). A chosen act repeats every slot. In 018 and 019: 1 surge, 2 contours, 3 whirlpool, 4 parting."));
 TAutoConsoleVariable<float> ActPeriodVar(TEXT("om.ActPeriod"), 42.f, TEXT("Simulated seconds between acts (32-400)."));
+TAutoConsoleVariable<float> ReturnPeriodVar(TEXT("om.ReturnPeriod"), 66.f, TEXT("018 simulated seconds between returning shapes (62-600). Multiply by 2.9 for real seconds."));
 TAutoConsoleVariable<float> HourVar(TEXT("om.Hour"), -1.f, TEXT("016 hour of the day, 0-24. -1 follows this computer's clock."));
 TAutoConsoleVariable<float> RestVar(TEXT("om.Rest"), 1.f, TEXT("010 depth of the quiet before a recollection (0-1)."));
 TAutoConsoleVariable<float> FocusResolveVar(TEXT("om.FocusResolve"), 0.15f, TEXT("006 spatial resolve smoothing blend (0-1)."));
@@ -50,6 +53,7 @@ enum EPigmentStage
 	PAdvect, PDeposit, PFilterX, PFilterY, PFilterZ, PShade, PResolve,
 	PStageCount,
 	PTraceDeposit = PStageCount, PTraceBlend,
+	PSurvey, PTallyIn, PTallyUp, PTallyAcross, PLay, PGrains,
 	PDeepStageCount
 };
 
@@ -115,6 +119,15 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, Daylight)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, TraceIn)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, KeepsakeIn)
+		SHADER_PARAMETER(FVector4f, Recall)
+		SHADER_PARAMETER(FVector4f, Water)
+		SHADER_PARAMETER(FVector4f, Frame)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, Kept)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint2>, KeptOut)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, Tally)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float>, TallyOut)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, MaskIn)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, Grains)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -146,13 +159,21 @@ class FPigmentVS : public FGlobalShader
 };
 
 // 007 onward compiles from its own file. Adding branches to the 006 source shifts its long seeded runs.
+// 018 is a separate permutation for the same reason.
+class FWaterMemory : SHADER_PERMUTATION_BOOL("WATER_MEMORY");
+
 class FDeepCS : public FGlobalShader
 {
 	DECLARE_GLOBAL_SHADER(FDeepCS);
 	using FParameters = FPigmentCS::FParameters;
 	SHADER_USE_PARAMETER_STRUCT(FDeepCS, FGlobalShader);
 	class FStage : SHADER_PERMUTATION_INT("PIGMENT_STAGE", PDeepStageCount);
-	using FPermutationDomain = TShaderPermutationDomain<FStage>;
+	using FPermutationDomain = TShaderPermutationDomain<FStage, FWaterMemory>;
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P)
+	{
+		const FPermutationDomain Domain(P.PermutationId);
+		return Domain.Get<FStage>() < PSurvey || Domain.Get<FWaterMemory>();
+	}
 	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& P, FShaderCompilerEnvironment& Env)
 	{
 		FGlobalShader::ModifyCompilationEnvironment(P, Env);
@@ -165,6 +186,7 @@ class FDeepVS : public FGlobalShader
 	DECLARE_GLOBAL_SHADER(FDeepVS);
 	using FParameters = FPigmentVS::FParameters;
 	SHADER_USE_PARAMETER_STRUCT(FDeepVS, FGlobalShader);
+	using FPermutationDomain = TShaderPermutationDomain<FWaterMemory>;
 	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& P, FShaderCompilerEnvironment& Env)
 	{
 		FGlobalShader::ModifyCompilationEnvironment(P, Env);
@@ -244,6 +266,20 @@ static void GeologyScore(FPigmentCS::FParameters& A)
 	A.Variation = Palette(K)*(1.f-Blend) + Palette(K+1)*Blend;
 }
 
+void FPigmentControls::Mood(double Time, uint32 Seed, int32& Landscape, FVector4f& Motion, FVector4f& Variation) const
+{
+	FPigmentCS::FParameters A;
+	A.Time = float(Time);
+	A.EarthPass = Pass;
+	A.RandomSeed = Seed;
+	A.BiomePeriod = BiomePeriod;
+	A.Phase = float(Seed % 65521u) * .137f;
+	GeologyScore(A);
+	Landscape = Biome >= 0 ? Biome : int32(A.Season.Z < .5f ? A.Season.X : A.Season.Y);
+	Motion = A.Motion;
+	Variation = A.Variation;
+}
+
 // Rise, hold and fall around a centre, with no corners at either end.
 static float Swell(double T, double Centre, double Rise, double Hold, double Fall)
 {
@@ -299,7 +335,7 @@ struct FAct
 	}
 	FAct(double T, const FPigmentControls& PC, uint32 Seed)
 	{
-		if (PC.Pass < 16 || PC.Act == 0) return;
+		if (PC.Pass < 16 || PC.Pass >= 23 || PC.Act == 0) return;
 		const int32 Slot = FMath::Max(0, FMath::FloorToInt(T / PC.ActPeriod));
 		Kind = PC.Act > 0 ? PC.Act : Choose(Slot, PC.Pass, Seed);
 		FRandomStream Stream(int32((Seed + uint32(Slot + 1) * 3571u) * 0x9E3779B1u));
@@ -323,7 +359,7 @@ struct FAct
 
 FPigmentControls FPigmentControls::Read()
 {
-	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 15);
+	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 17);
 	const int32 Geology = FMath::Clamp(GeologyVar.GetValueOnGameThread(), 0, 4);
 	return {
 		Focus ? 7 + Focus : (Geology ? 3 + Geology : FMath::Clamp(EarthVar.GetValueOnGameThread(), 0, 3)),
@@ -342,8 +378,9 @@ FPigmentControls FPigmentControls::Read()
 		FMath::Clamp(RecallVar.GetValueOnGameThread(), 0.f, 2.f),
 		FMath::Clamp(RecallPeriodVar.GetValueOnGameThread(), 40.f, 2000.f),
 		FMath::Clamp(RestVar.GetValueOnGameThread(), 0.f, 1.f),
-		FMath::Clamp(ActVar.GetValueOnGameThread(), -1, Focus >= 15 ? 9 : 7),
+		FMath::Clamp(ActVar.GetValueOnGameThread(), -1, Focus >= 16 ? 4 : Focus == 15 ? 9 : 7),
 		FMath::Clamp(ActPeriodVar.GetValueOnGameThread(), 32.f, 400.f),
+		FMath::Clamp(ReturnPeriodVar.GetValueOnGameThread(), 62.f, 600.f),
 		HourVar.GetValueOnGameThread() >= 0 ? FMath::Fmod(HourVar.GetValueOnGameThread(), 24.f) : float(FDateTime::Now().GetTimeOfDay().GetTotalHours())
 	};
 }
@@ -408,9 +445,21 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	}
 	FRDGTextureRef TraceTex = Trace ? Graph.RegisterExternalTexture(Trace) : Empty;
 	FRDGTextureRef KeepTex = Keepsake ? Graph.RegisterExternalTexture(Keepsake) : Empty;
+
+	// 018: where every grain belongs in each kept shape.
+	const bool bWater = Pass >= 23;
+	FRDGBufferRef KeptBuf = nullptr;
+	if (bWater && Kept) KeptBuf = Graph.RegisterExternalBuffer(Kept);
+	else if (bWater)
+	{
+		KeptBuf = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FUintVector2), FRemembrance::Slots * PC.Count), TEXT("Pigment.Kept"));
+		AddClearUAVPass(Graph, Graph.CreateUAV(KeptBuf), 0x7fff7fffu);
+		Kept = Graph.ConvertToExternalBuffer(KeptBuf);
+	}
 	auto SetMemory = [&](FPigmentCS::FParameters& A)
 	{
 		const FRecollection R(FMath::FloorToInt(A.Time / PC.RecallPeriod), PC.RecallPeriod, Seed);
+		A.Recall = A.Water = A.Frame = FVector4f(0, 0, 0, 0);
 		const float Recall = Pass >= 14 && Keepsake ? Swell(A.Time, R.Centre, 13, 9, 15) : 0.f;
 		const float Rest = Pass >= 15 ? Swell(A.Time, R.Centre - 27, 11, 8, 13) : 0.f;
 		A.Memory = FVector4f(Pass >= 13 ? PC.Stain : 0.f, Pass >= 13 ? 1.f : 0.f, Recall * PC.Recall, Rest * PC.Rest);
@@ -441,16 +490,39 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		}
 		// Remembered time, blend rate of the trace, tick index.
 		A.Past = FVector4f(float(R.Kept), float(FMath::Max(1.0 / (30.0 * 110.0), 1.0 / (Clock * 30.0 + 1.0))), float(FMath::RoundToInt(Clock * 30.0) & 3), 0);
+		if (!bWater) return;
+		const FRemembrance S(A.Time, PC.ReturnPeriod, Seed, PC.Act);
+		auto SlotOf = [](int32 Number) { return float(Number % FRemembrance::Slots); };
+		A.Memory = FVector4f(PC.Stain, 1.f, 0.f, .85f * S.Rest * PC.Rest);
+		// The change of shape rises a little toward the viewer, and it leaves along drawn lines.
+		const float Between = 4.f * S.Drift * (1.f - S.Drift);
+		A.Act = FVector4f((S.Event == 1 ? S.Strength : 0.f) + .30f * Between * S.Return, (S.Event == 2 ? S.Strength : 0.f) + .40f * S.Leave,
+			FMath::Clamp(S.Return * PC.Recall, 0.f, 1.f), 0);
+		A.Stage = S.Stage;
+		A.Turn = FVector4f(0, S.Drift, .8f * S.Omen, SlotOf(S.OmenOf));
+		A.Past.X = float(S.Centre - 29.0);
+		A.Recall = FVector4f(SlotOf(S.From), SlotOf(S.Into), 0, float(PC.Count));
+		A.Water = FVector4f(S.Event == 3 ? S.Strength : 0.f, S.Event == 4 ? S.Strength : 0.f, .93f * S.Thin, 0);
 	};
 
 	// Sample the same score at a given simulation time regardless of presentation rate.
 	auto Announce = [&]()
 	{
-		if (Pass >= 16 && LastSlot < 0)
+		if (Pass >= 16 && !bWater && LastSlot < 0)
 		{
 			FString Programme;
 			for (int32 I = 0; I < 40; ++I) Programme += FString::Printf(TEXT(" %d"), PC.Act >= 0 ? PC.Act : FAct::Choose(I, Pass, Seed));
 			UE_LOG(LogTemp, Display, TEXT("Programme:%s"), *Programme);
+		}
+		if (bWater)
+		{
+			const FRemembrance S(Clock, PC.ReturnPeriod, Seed, PC.Act);
+			if (S.Cycle == LastSlot) return;
+			LastSlot = S.Cycle;
+			static const TCHAR* Events[] = { TEXT("open water"), TEXT("surge"), TEXT("contours"), TEXT("whirlpool"), TEXT("parting") };
+			UE_LOG(LogTemp, Display, TEXT("Cycle %d: %s at %.1f, then memory %d (returned %d times) becoming %d at %.1f"), S.Cycle, Events[S.Event],
+				S.Centre - 29.0, S.From, FRemembrance::TimesReturned(S.From, S.Cycle, Seed), S.Into, S.Centre);
+			return;
 		}
 		const int32 Slot = FMath::FloorToInt(Clock / PC.ActPeriod);
 		if (Pass < 16 || Slot == LastSlot) return;
@@ -494,6 +566,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		A->PressureField = P;
 		A->TraceIn = TraceTex;
 		A->KeepsakeIn = KeepTex;
+		if (bWater) A->Kept = Graph.CreateSRV(KeptBuf);
 		SetMemory(*A);
 		return A;
 	};
@@ -504,6 +577,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		{
 			FDeepCS::FPermutationDomain Deep;
 			Deep.Set<FDeepCS::FStage>(Stage);
+			Deep.Set<FWaterMemory>(bWater);
 			FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Deep %d", int32(Stage)), TShaderMapRef<FDeepCS>(Shaders, Deep), A, Groups);
 			return;
 		}
@@ -556,6 +630,104 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 			Fz->Scalar = Graph.CreateUAV(Density);
 			RunStage(PFilterZ, Fz, DensityGroups);
 		}
+	};
+
+	// Write a kept body into its slot as one place per grain.
+	auto Lay = [&](const FKeptShape& Shape)
+	{
+		RDG_EVENT_SCOPE_STAT(Graph, OMPigmentTrace, "Pigment.Lay");
+		constexpr int32 Cells = DensityGrid * DensityGrid * DensityGrid + DensityGrid * DensityGrid + DensityGrid;
+		auto* Sums = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(float), Cells), TEXT("Pigment.Tally"));
+		auto* Mask = CreateStructuredBuffer(Graph, TEXT("Pigment.Mask"), sizeof(float), Shape.Body.Mask.Num(), Shape.Body.Mask.GetData(), Shape.Body.Mask.Num() * sizeof(float));
+		auto* Real = Graph.RegisterExternalBuffer(Shape.Grains);
+		const FIntVector Face(DensityGrid / 8, DensityGrid / 8, 1);
+		for (EPigmentStage Stage : { PTallyIn, PTallyUp, PTallyAcross })
+		{
+			auto* A = MakeParams();
+			A->DensityIn = Graph.RegisterExternalTexture(Shape.Volume);
+			A->MaskIn = Graph.CreateSRV(Mask);
+			A->Grains = Graph.CreateSRV(Real);
+			A->TallyOut = Graph.CreateUAV(Sums);
+			RunStage(Stage, A, Stage == PTallyIn ? Face : Stage == PTallyUp ? FIntVector(DensityGrid / 8, 1, 1) : FIntVector(1, 1, 1));
+		}
+		auto* A = MakeParams();
+		A->Tally = Graph.CreateSRV(Sums);
+		A->Grains = Graph.CreateSRV(Real);
+		A->KeptOut = Graph.CreateUAV(KeptBuf);
+		// A new shape is brought nearer and toward the middle. A returning one is taken as it stands.
+		const float Scale = Shape.bNew ? FMath::Clamp(FMath::Min(.36f / Shape.Body.Extent.Y, .36f / Shape.Body.Extent.X), .85f, 1.75f) : 1.f;
+		A->Frame = FVector4f(Shape.Body.Centre.X, Shape.Body.Centre.Y, Scale, Shape.bNew ? 1.f : 0.f);
+		A->Water.W = float(Shape.Number % FRemembrance::Slots);
+		A->Stage.W = float(Shape.Number) * 1.7f;
+		RunStage(PLay, A, FComputeShaderUtils::GetGroupCount(PC.Count, 128));
+	};
+
+	// Look at the water once a simulated second while a shape is being chosen. The answer is read
+	// twenty ticks later whatever the frame rate, so a seed always keeps the same shapes.
+	auto Remember = [&]()
+	{
+		const int64 Tick = FMath::RoundToInt64(Clock * 30.0);
+		const FRemembrance S(Clock, PC.ReturnPeriod, Seed, PC.Act);
+		if (Look.Readback && Tick >= Look.Due)
+		{
+			if (!Look.Readback->IsReady()) FRHICommandListImmediate::Get().SubmitAndBlockUntilGPUIdle();
+			constexpr int32 Bytes = FSilhouette::W * FSilhouette::H * sizeof(float);
+			TArray<const FSilhouette*> Others;
+			for (const FKeptShape& O : Shapes) if (O.Number >= 0 && O.Number != Look.Shape.Number) Others.Add(&O.Body);
+			FKeptShape& Own = Shapes[Look.Shape.Number % FRemembrance::Slots];
+			const bool bFollow = !Look.Shape.bNew && Own.Number == Look.Shape.Number;
+			Look.Shape.Body = FSilhouette::Judge(static_cast<const float*>(Look.Readback->Lock(Bytes)), Others, bFollow ? &Own.Body : nullptr);
+			Look.Readback->Unlock();
+			Look.Readback.Reset();
+			if (!Look.Shape.bNew) Altered.Add(Look.Shape);
+			else if (Look.Shape.Number != Chosen.Number || Look.Shape.Body.Score > Chosen.Body.Score) Chosen = Look.Shape;
+		}
+		if (Chosen.Number >= 0 && Clock > S.ChoiceEnds(Chosen.Number) + .7)
+		{
+			UE_LOG(LogTemp, Display, TEXT("Kept memory %d from %.1f: score %.3f, clarity %.2f, area %.2f, solidity %.2f, novelty %.2f, at %.2f %.2f, extent %.2f %.2f"),
+				Chosen.Number, Chosen.Seen, Chosen.Body.Score, Chosen.Body.Clarity, Chosen.Body.Area, Chosen.Body.Solidity, Chosen.Body.Novelty,
+				Chosen.Body.Centre.X, Chosen.Body.Centre.Y, Chosen.Body.Extent.X, Chosen.Body.Extent.Y);
+			Lay(Chosen);
+			Chosen.Forget();
+			Shapes[Chosen.Number % FRemembrance::Slots] = MoveTemp(Chosen);
+			Chosen = FKeptShape{};
+		}
+		// What came back this time is what will be remembered next time.
+		for (int32 I = Altered.Num() - 1; I >= 0; --I)
+		{
+			if (Clock < Altered[I].Seen + (Altered[I].Number == S.Into ? 11.2 : 16.0)) continue;
+			UE_LOG(LogTemp, Display, TEXT("Memory %d altered by its return at %.1f, likeness to before %.2f"), Altered[I].Number, Altered[I].Seen, Altered[I].Body.Score);
+			Lay(Altered[I]);
+			Altered[I].Forget();
+			Shapes[Altered[I].Number % FRemembrance::Slots] = Altered[I];
+			Altered.RemoveAt(I);
+		}
+		int32 Number = Tick % 30 == 0 ? S.Choosing(Clock) : -1;
+		const bool bNew = Number >= 0;
+		auto Passing = [&](double At) { return Clock <= S.Centre + At && S.Centre + At < Clock + 1.0 / 30.0; };
+		if (!bNew && Passing(1.2)) Number = S.From;
+		if (!bNew && Passing(8.3)) Number = S.Into;
+		if (Number < 0 || Look.Readback) return;
+		auto* Seen = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(float), FSilhouette::W * FSilhouette::H), TEXT("Pigment.Seen"));
+		auto* A = MakeParams();
+		A->DensityIn = Density;
+		A->TallyOut = Graph.CreateUAV(Seen);
+		RunStage(PSurvey, A, FComputeShaderUtils::GetGroupCount(FIntVector(FSilhouette::W, FSilhouette::H, 1), FIntVector(8, 8, 1)));
+		Look.Readback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Pigment.Seen"));
+		AddEnqueueCopyPass(Graph, Look.Readback.Get(), Seen, FSilhouette::W * FSilhouette::H * sizeof(float));
+		Look.Due = Tick + 20;
+		Look.Shape = FKeptShape{};
+		Look.Shape.Number = Number;
+		Look.Shape.Seen = Clock;
+		Look.Shape.bNew = bNew;
+		Graph.QueueTextureExtraction(Density, &Look.Shape.Volume);
+		auto* Real = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), 4 * DensityGrid * DensityGrid * DensityGrid), TEXT("Pigment.Grains"));
+		auto* G = MakeParams();
+		G->ParticlesSRV = Graph.CreateSRV(ParticleBuf);
+		G->MassOut = Graph.CreateUAV(Real);
+		AddClearUAVPass(Graph, G->MassOut, 0xffffffffu);
+		RunStage(PGrains, G, ParticleGroups);
+		Graph.QueueBufferExtraction(Real, &Look.Shape.Grains);
 	};
 
 	for (int32 Step = 0; Step < Steps || Initial; ++Step)
@@ -624,7 +796,8 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 			Soak->Result = Graph.CreateUAV(TraceTex);
 			RunStage(PTraceBlend, Soak, TraceGroups);
 		}
-		if (Pass >= 14)
+		if (bWater) Remember();
+		else if (Pass >= 14)
 		{
 			const FRecollection R(FMath::FloorToInt(Clock / PC.RecallPeriod), PC.RecallPeriod, Seed);
 			if (Clock <= R.Kept && R.Kept < Clock + 1.0 / 30.0)
@@ -709,13 +882,15 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 			DepthTex, ERenderTargetLoadAction::EClear, ERenderTargetLoadAction::ENoAction, FExclusiveDepthStencil::DepthWrite_StencilNop);
 
 		Graph.AddPass(RDG_EVENT_NAME("Pigment.RasterGrains"), Draw, ERDGPassFlags::Raster,
-		[Draw, Size, Shaders, Count](FRHICommandList& RHICmdList)
+		[Draw, Size, Shaders, Count, bWater](FRHICommandList& RHICmdList)
 		{
 			FPigmentVS::FPermutationDomain Perm;
 			const int32 Variant = Draw->Vertex.EarthPass;
 			Perm.Set<FEarthEnabled>(Variant >= 9 ? 3 : Variant >= 4 ? 2 : int32(Variant != 0));
 			TShaderMapRef<FPigmentVS> VS(Shaders, Perm);
-			TShaderMapRef<FDeepVS> DeepVS(Shaders);
+			FDeepVS::FPermutationDomain Deep;
+			Deep.Set<FWaterMemory>(bWater);
+			TShaderMapRef<FDeepVS> DeepVS(Shaders, Deep);
 			const bool bDeep = Variant >= 12;
 			TShaderMapRef<FPigmentPS> PS(Shaders);
 			FGraphicsPipelineStateInitializer Pipeline;

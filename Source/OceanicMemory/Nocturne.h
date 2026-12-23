@@ -1,0 +1,49 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/SynthComponent.h"
+#include "Nocturne.generated.h"
+
+// 019: what the music knows about the picture. Everything here is computed from time and seed.
+struct FScoreInput
+{
+	double Time = 0;          // simulated seconds
+	float Speed = .35f;       // simulated seconds per real second
+	double Period = 66;
+	uint32 Seed = 71;
+	int32 Act = -1;
+	int32 Landscape = 0;      // 0-5, the one most of the water belongs to
+	float Stillness = 0, Bloom = 0, Warmth = 0;
+	float Night = 0;          // 0 day, 1 deep night
+	float Volume = 1;
+};
+
+// Writes one piece of music as it plays it: felt piano, strings, a low voice, glass and air in one room.
+class FNocturne
+{
+public:
+	explicit FNocturne(double InRate);
+	~FNocturne();
+	void Render(float* Stereo, int32 Frames, const FScoreInput& In);
+	TArray<FString> Log;      // every note, when bLog is set
+	bool bLog = false;
+private:
+	struct FImpl;
+	TUniquePtr<FImpl> Impl;
+};
+
+// Sixteen-bit stereo file of the music alone, for listening and for the checks.
+bool WriteScore(const FString& Path, double Seconds, double StartTime, TFunctionRef<FScoreInput(double)> At);
+
+UCLASS()
+class UNocturneComponent : public USynthComponent
+{
+	GENERATED_BODY()
+public:
+	UNocturneComponent(const FObjectInitializer& Init);
+	void Tell(const FScoreInput& In);
+	virtual ISoundGeneratorPtr CreateSoundGenerator(const FSoundGeneratorInitParams& Params) override;
+	struct FShared { FCriticalSection Lock; FScoreInput Now; };
+private:
+	TSharedPtr<FShared, ESPMode::ThreadSafe> Shared;
+};

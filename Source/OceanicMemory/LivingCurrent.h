@@ -26,6 +26,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UTextureRenderTarget2D> Image;
 
+	UPROPERTY(Transient)
+	TObjectPtr<class UNocturneComponent> Music;
+	FIntVector MusicFor = FIntVector(0, 0, 0);
+	double MusicTime = 0;
+	double SkipTo = 0, Skipped = 0;
+
 	TSharedPtr<struct FCurrentState, ESPMode::ThreadSafe> State;
 	double Elapsed = 0;
 	double Accumulator = 0;

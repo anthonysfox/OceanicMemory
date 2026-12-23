@@ -1,6 +1,6 @@
 # Read the last completed UE CSV for each cap. No dependency on the local UE cache path.
 param([ValidateSet(60,120)][int[]] $Cap = @(60,120),
-      [ValidateSet('Earth','Geology','GeologyNative','Focus','Evolve')][string] $Series = 'Earth',
+      [ValidateSet('Earth','Geology','GeologyNative','Focus','Evolve','Remember')][string] $Series = 'Earth',
       [switch] $Stress,
       [switch] $InspectHitches)
 if ($Stress) {
@@ -13,8 +13,9 @@ $pass = switch ($Series) {
     'GeologyNative' { 7 }
     'Focus'         { 11 }
     'Evolve'        { 22 }
+    'Remember'      { 24 }
 }
-$requireFullscreen = $Series -in @('GeologyNative','Focus','Evolve')
+$requireFullscreen = $Series -in @('GeologyNative','Focus','Evolve','Remember')
 $ErrorActionPreference = 'Stop'
 foreach ($fps in $Cap) {
     $suffix = if ($Stress) { 'Stress' } else { "$fps" }

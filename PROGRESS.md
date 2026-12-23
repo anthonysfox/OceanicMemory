@@ -1,8 +1,27 @@
+# Prototypes 018 and 019 — The Water's Own Memory
+
+On `prototype-007-onward`. Run `.\LivingCurrent.cmd 019`, or `018` for silence. [EVOLUTION.md](EVOLUTION.md) says what to watch and listen for.
+
+- **Built:** all figures are gone from 018. The water keeps shapes its own current made, returns to them and changes them. 019 adds music composed and synthesized as it plays. 017 is untouched.
+- **Reviewed in stills at 1080p:** seed 71 through 252 s, seeds 20261223 and 137 through 165 s, seed 5 through 56 s in desert, and each new water event. After the last change to how a return alters a memory, seed 71 was viewed again every 8 s through 248 s, seed 5 every 5 s through 40 s, and only the first two returns of seed 20261223. These were contact sheets, not playback.
+- **Corrected along the way:** returning shapes were clouds until they kept real grain positions and pigment. The whirlpool and the parting current looked like perfect eyes. A shape turned to haze on its second return, so a return now rewrites 42% of its grains.
+- **Weakest point:** a loose, ragged shape is harder to recognize than a hollow, a spiral or a contour. How well a cycle lands depends on what the water happened to make.
+- **Music:** checked by measurement and by reading the notes. Nobody has listened to it yet. In a 180 s render for seed 71 the peak is -9.1 dB, the quiet falls 21 dB below the return, and the phrase F E D A comes back as F E F A.
+- **Checks:** `Tests/check.py` now has ten, and all ten pass on this build. Blinking pixels are 29,717 for 017 and 10,166 for 018, of 8.3M. `bookmark017` compares 017 with its tag. It matched exactly in six runs out of six, but twice differed when other captures shared the GPU, starting from about 60 pixels that the fluid then enlarged. It now allows three tries, since changed code could not match at all. The 017 steadiness check starts at a fixed simulated time, because a wall-clock warm-up measured a different moment on a busy machine.
+
+| CSV | Test of 019 at 4K, offscreen | Mean GPU | p95 GPU |
+| --- | --- | ---: | ---: |
+| 101403 | A shape returning, 60 cap: 59.98 fps, p99 frame 16.75 ms, none over 20 ms | 6.098 | 7.441 |
+| 101457 | A shape returning, uncapped | 6.018 | 7.304 |
+| 101521 | Whirlpool, uncapped | 6.480 | 8.239 |
+
+These were taken just before the 42% and thinning changes. 60 fps is comfortable. At 120 the whirlpool's p95 is right at the 8.3 ms limit, so expect an occasional missed frame. Native fullscreen at 120 was not measured for 018 or 019, and neither were hours of continuous running.
+
 # Prototypes 007–017 — What the Water Keeps
 
 On `prototype-007-onward`, branched from `last-seen-006`. Run `.\LivingCurrent.cmd evolve` or a single step such as `012`. [EVOLUTION.md](EVOLUTION.md) has the steps, stills, settings and next ideas.
 
-- **Reviewed in stills:** seed 71 at 1080p through 560 s, seed 20261223 through 560 s and seed 137 through 270 s. Each form was viewed at its peak. The strongest moments are the changes between forms and the first color after the quiet.
+- **Reviewed in stills:** seed 20261223 at 1080p through 560 s and seed 137 through 270 s. Seed 71 was captured through 560 s for 017, but not all of those stills were viewed. Each form was viewed at its peak. The strongest moments are the changes between forms and the first color after the quiet.
 - **Corrected along the way:** the underlayer caught highlights and sparkled. The premonition was first too solid, then invisible. New branches in the shared shader shifted 006, so 007 onward has its own file.
 - **Steadiness:** at 4K60 with a medusa on screen, the largest frame step is 1.03 times the median. About 29,000 of 8.3M pixels blink for one frame, against 155,000–220,000 without the resolve. A calm 006 scene has about 17,000.
 

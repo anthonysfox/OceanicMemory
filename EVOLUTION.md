@@ -1,3 +1,36 @@
+# 018 and 019: The water's own memory, and its music
+
+**Start here:** `.\LivingCurrent.cmd 019` (4K60, with sound) or `.\LivingCurrent.cmd 018` for the same picture in silence. Add `-120` for 120 fps. `remember1080` opens 019 in a window. Turn the volume down a little at first.
+
+**018** removes every figure. The water keeps shapes that its own current made, and later the grains gather toward one of them in whatever colors are there now. That shape drifts into a second one, then lets go. What came back is what gets remembered next time, so a shape is a little different at each return.
+
+**019** is 018 with a piece of music written as it plays: felt piano, strings, a low bowed voice, glass and a trace of air. It is synthesized on this computer from the same clock, seed and landscape as the picture. There are no samples.
+
+| Real time from launch | In the picture | In the music |
+| --- | --- | --- |
+| 0:10–0:55 | Water. Two shapes are kept without any sign of it | Each shape is given a short piano phrase |
+| 1:05–1:35 | The water thins and darkens. Faint sparks gather where the first shape will be | Almost silence. One low note, then a few glass notes from the phrase to come |
+| 1:35–2:00 | The first shape returns, worn away in places | Its phrase returns slower, with a note or more changed |
+| 2:00–2:20 | It becomes the second shape | The first half of one phrase joins the second half of the other. The fullest moment |
+| 2:20–3:00 | It lets go along drawn lines | The phrase thins into its last three notes |
+
+This repeats about every three minutes with one new shape each time. Most cycles also have a large water event: a surge, contours, a slow whirlpool, or the current parting around something you never see. Those often become the shapes that return.
+
+![A desert current at 5 s, and the same shape returning at 40 s](Docs/evolution/018-return.jpg)
+![About four minutes of simulated time. The hollow left by the parting current returns twice, in ice and in desert](Docs/evolution/018-sequence.jpg)
+![The whirlpool and the parting current](Docs/evolution/018-events.jpg)
+
+| Setting | Effect |
+| --- | --- |
+| `om.Sound 0.8` | Loudness of 019, 0 to 1. Zero is silent |
+| `om.ReturnPeriod 66` | Simulated seconds between returns. Multiply by 2.9 for real seconds. Try 110 for a rarer event |
+| `om.Act 3` | In 018 and 019: 1 surge, 2 contours, 3 whirlpool, 4 parting, 0 none, -1 the seeded order |
+| `om.Recall 0.6`, `om.Rest 0.5` | How firmly a shape returns, and how dark the quiet gets |
+
+`.\LivingCurrent.cmd score 600` writes ten minutes of the music to `Saved\Score.wav` for listening on its own.
+
+Next, if this direction holds: a key that marks a shape you want kept, so the piece slowly learns what you respond to. A sampled grand piano would sound more real than this one. Free recordings exist, but they would be the project's first outside asset, so that is your decision.
+
 # 007–017: Overnight evolution
 
 Written for Anthony, December 23, 2026. The version you last saw and liked is tagged `last-seen-006` and still launches with `.\LivingCurrent.cmd focus`.
