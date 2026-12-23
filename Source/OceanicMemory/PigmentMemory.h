@@ -7,24 +7,16 @@
 struct FPigmentControls
 {
 	int32 Count;
-	int32 Biome;
-	float BiomePeriod;
+	int32 Palette;
 	float GrainSize;
 	float Relief;
-	float DepthOfField;
-	float Cohesion;
-	float BoxStrength;
-	float BoxTone;
-	float Glass;
-	float Bloom;
-	int32 HDR;
 	static FPigmentControls Read();
 };
 
-// Render-thread state for Prototype 003 (fluid-advected granular pigment & landscape metamorphosis).
+// Render-thread state for Prototype 003 (fluid-advected granular pigment).
 struct FPigmentState
 {
-	TRefCountPtr<IPooledRenderTarget> Velocity, Pressure, Density, History;
+	TRefCountPtr<IPooledRenderTarget> Velocity, Pressure, History;
 	TRefCountPtr<FRDGPooledBuffer> Particles;
 	uint32 Seed = 0;
 	int32 Grid = 0;

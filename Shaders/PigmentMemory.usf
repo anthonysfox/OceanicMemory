@@ -10,23 +10,13 @@ int D;
 uint Population;
 uint Initial;
 uint RandomSeed;
-int BiomeMode;
-int HDRMode;
-float BiomePeriod;
+int PaletteMode;
 float Time;
 float Phase;
 float Fraction;
-float FrameDelta;
 float GrainSize;
 float Relief;
-float DepthOfField;
-float Cohesion;
-float BoxStrength;
-float BoxTone;
-float GlassStrength;
-float BloomStrength;
 float HasHistory;
-int2 BloomSize;
 float4 Dynamics;
 float4 Medium;
 float4 Sun;
@@ -38,9 +28,9 @@ Texture3D<float4> Flow;
 Texture3D<float4> SpinField;
 Texture3D<float> PressureField;
 Texture3D<float> DivField;
-Texture3D<float4> DensityIn;
-StructuredBuffer<uint4> MassIn;
-RWStructuredBuffer<uint4> MassOut;
+Texture3D<float> DensityIn;
+StructuredBuffer<uint> MassIn;
+RWStructuredBuffer<uint> MassOut;
 RWStructuredBuffer<float4> ParticlesUAV;
 StructuredBuffer<float4> ParticlesSRV;
 RWTexture3D<float4> Result;
@@ -49,27 +39,15 @@ Texture2D<float4> GBufferA;
 Texture2D<float4> GBufferB;
 Texture2D<float4> CurrentLit;
 Texture2D<float4> PrevLit;
-Texture2D<float4> BloomIn;
 RWTexture2D<float4> OutputImage;
-RWTexture2D<float4> FinalOutput;
 
 static const float dt = 1.0 / 30.0;
 static const int3 X = int3(1, 0, 0);
 static const int3 Y = int3(0, 1, 0);
 static const int3 Z = int3(0, 0, 1);
 
-// Exact 1-to-1 physical dimensions of the recessed gallery vitrine / box.
-// At z = -1.12 (top rim), Camera.x = 4.2 sees ~[-1.30, 1.30] x [-0.73, 0.73].
-// Setting BoxScale = (2.42, 1.36, 2.24) insets the opening ~93% inside the 16:9 frame
-// so the outer top lip, all 4 receding interior walls, and the base floor are visible!
-static const float3 BoxScale = float3(2.50, 1.405, 2.24);
-static const float3 VoidScale = float3(3.96, 2.24, 2.24);
-static const int NUM_BIOMES = 10;
-
-float3 activeDomainScale()
-{
-    return (BoxStrength > 0.005) ? BoxScale : VoidScale;
-}
+// Wide sculptural relief box filling the 16:9 viewport with deep 3D overhangs and abyssal hollows.
+static const float3 BoxScale = float3(4.30, 2.48, 2.20);
 
 uint MixBits(uint v)
 {
@@ -83,431 +61,6 @@ uint MixBits(uint v)
 float Rand(uint key)
 {
     return float(MixBits(key) >> 8) * (1.0 / 16777216.0);
-}
-
-// Interleaved Gradient Noise (IGN) for artifact-free blue-noise soft area shadows & subtle film grain.
-float IGN(float2 px, float frameJitter)
-{
-    return frac(52.9829189 * frac(dot(px + frameJitter * 5.588238, float2(0.06711056, 0.00583715))));
-}
-
-// Physical Oren-Nayar rough diffuse (gives dry sand & matte plaster authentic powdery response).
-float OrenNayar(float3 N, float3 V, float3 L, float rough)
-{
-    float ndl = saturate(dot(N, L));
-    float ndv = saturate(dot(N, V));
-    float s2 = rough * rough;
-    float A = 1.0 - 0.5 * (s2 / (s2 + 0.33));
-    float B = 0.45 * (s2 / (s2 + 0.09));
-    float sinL = sqrt(saturate(1.0 - ndl * ndl));
-    float sinV = sqrt(saturate(1.0 - ndv * ndv));
-    float3 Lp = normalize(L - N * ndl + 1e-5);
-    float3 Vp = normalize(V - N * ndv + 1e-5);
-    float cosPhi = max(0.0, dot(Lp, Vp));
-    float sinA = max(sinL, sinV);
-    float tanB = min(sinL, sinV) / max(max(ndl, ndv), 0.05);
-    return ndl * (A + B * cosPhi * sinA * tanB);
-}
-
-// Physical Cook-Torrance GGX microfacet specular with Schlick Fresnel (F0 = 0.04 dielectric).
-float GGXSpecular(float3 N, float3 V, float3 L, float rough)
-{
-    float ndl = saturate(dot(N, L));
-    float ndv = max(0.001, saturate(dot(N, V)));
-    if (ndl <= 0.0) return 0.0;
-    float3 H = normalize(L + V);
-    float ndh = saturate(dot(N, H));
-    float vdh = saturate(dot(V, H));
-    float a = max(0.06, rough * rough);
-    float a2 = a * a;
-    float denom = ndh * ndh * (a2 - 1.0) + 1.0;
-    float D = a2 / (3.14159265 * denom * denom + 1e-5);
-    float k = (rough + 1.0);
-    k = (k * k) * 0.125;
-    float G = (ndl / (ndl * (1.0 - k) + k)) * (ndv / (ndv * (1.0 - k) + k));
-    float F = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
-    return (D * G * F) / (4.0 * ndl * ndv + 1e-4) * ndl;
-}
-
-float sampleRho(float3 uv)
-{
-    return DensityIn.SampleLevel(LinearSampler, uv, 0).a;
-}
-
-float3 sampleVoxelColor(float3 uv)
-{
-    float4 v = DensityIn.SampleLevel(LinearSampler, uv, 0);
-    return v.rgb / max(v.a, 0.08);
-}
-
-// Smooth HSV-like pastel hue shift for the evolving Galaxy biome.
-float3 hueRotate(float3 col, float angle)
-{
-    float3 k = float3(0.57735, 0.57735, 0.57735);
-    float c = cos(angle), s = sin(angle);
-    return col * c + cross(k, col) * s + k * dot(k, col) * (1.0 - c);
-}
-
-// ============================================================================
-// 7-Landscape Physics, Cohesion & Material Profiles
-// 0: Ocean, 1: Icelandic, 2: Desert, 3: Volcanic, 4: Woodlands, 5: Aurora, 6: Pastel Galaxy
-// ============================================================================
-struct FBiomePhysics
-{
-    float windX;
-    float buoyancy;
-    float confine;
-    float shearGain;
-    float upwellZ;
-    float swirlGain;
-    float speedScale;
-    float verticalBias;
-    float cohesion;
-    float specGain;
-    float roughness;
-    float emissiveGain;
-    float grainScale;
-    float3 keyTint;
-    float3 ambLow;
-    float3 ambHigh;
-    float3 crestColor;
-    float3 rimTint;
-};
-
-FBiomePhysics getSingleBiome(int b, float t)
-{
-    FBiomePhysics p;
-    if (b == 1)
-    {
-        // 1: Astral Navy & Champagne Gold (Deep Space Luxury)
-        p.windX = 0.30; p.buoyancy = -0.004; p.confine = 0.92; p.shearGain = 1.25;
-        p.upwellZ = 1.25; p.swirlGain = 0.45; p.speedScale = 0.88; p.verticalBias = 0.08; p.cohesion = 1.22;
-        p.specGain = 1.48; p.roughness = 0.24; p.emissiveGain = 0.18; p.grainScale = 0.98;
-        p.keyTint    = float3(1.16, 1.06, 0.86);
-        p.ambLow     = float3(0.008, 0.014, 0.042);
-        p.ambHigh    = float3(0.055, 0.095, 0.195);
-        p.crestColor = float3(1.00, 0.92, 0.62);
-        p.rimTint    = float3(0.96, 0.80, 0.38);
-    }
-    else if (b == 2)
-    {
-        // 2: Retro Sunset & Warm Charcoal (Solarized Desert)
-        p.windX = 1.95; p.buoyancy = -0.008; p.confine = 0.52; p.shearGain = 1.30;
-        p.upwellZ = 0.85; p.swirlGain = 0.15; p.speedScale = 1.05; p.verticalBias = -0.20; p.cohesion = 0.72;
-        p.specGain = 0.55; p.roughness = 0.68; p.emissiveGain = 0.16; p.grainScale = 0.90;
-        p.keyTint    = float3(1.22, 0.96, 0.72);
-        p.ambLow     = float3(0.024, 0.014, 0.016);
-        p.ambHigh    = float3(0.185, 0.088, 0.045);
-        p.crestColor = float3(1.00, 0.84, 0.58);
-        p.rimTint    = float3(1.00, 0.54, 0.18);
-    }
-    else if (b == 3)
-    {
-        // 3: Cyber-Organic Teal & Acid Coral (Neo-Tokyo Bioluminescence)
-        p.windX = 0.45; p.buoyancy = 0.004; p.confine = 1.05; p.shearGain = 1.15;
-        p.upwellZ = 1.65; p.swirlGain = 0.35; p.speedScale = 0.86; p.verticalBias = 0.10; p.cohesion = 1.25;
-        p.specGain = 0.95; p.roughness = 0.36; p.emissiveGain = 0.52; p.grainScale = 1.02;
-        p.keyTint    = float3(1.14, 0.96, 0.92);
-        p.ambLow     = float3(0.008, 0.024, 0.032);
-        p.ambHigh    = float3(0.045, 0.135, 0.155);
-        p.crestColor = float3(1.00, 0.46, 0.44);
-        p.rimTint    = float3(1.00, 0.72, 0.24);
-    }
-    else if (b == 4)
-    {
-        // 4: Carbon Mint & Thermal Peach (High-Velocity Dark Mode)
-        p.windX = 0.75; p.buoyancy = 0.008; p.confine = 1.12; p.shearGain = 1.10;
-        p.upwellZ = 1.20; p.swirlGain = 0.38; p.speedScale = 0.96; p.verticalBias = 0.18; p.cohesion = 1.15;
-        p.specGain = 1.05; p.roughness = 0.34; p.emissiveGain = 0.42; p.grainScale = 0.96;
-        p.keyTint    = float3(0.96, 1.14, 1.06);
-        p.ambLow     = float3(0.014, 0.022, 0.024);
-        p.ambHigh    = float3(0.042, 0.145, 0.125);
-        p.crestColor = float3(0.98, 0.94, 0.86);
-        p.rimTint    = float3(0.18, 0.98, 0.78);
-    }
-    else if (b == 5)
-    {
-        // 5: Vapor & Void (Midnight Violet, Electric Lavender & Ice Blue)
-        p.windX = 0.85; p.buoyancy = 0.014; p.confine = 0.65; p.shearGain = 1.05;
-        p.upwellZ = 1.05; p.swirlGain = 0.28; p.speedScale = 0.94; p.verticalBias = 0.82; p.cohesion = 0.95;
-        p.specGain = 0.92; p.roughness = 0.38; p.emissiveGain = 0.68; p.grainScale = 0.94;
-        p.keyTint    = float3(0.94, 0.92, 1.20);
-        p.ambLow     = float3(0.016, 0.007, 0.042);
-        p.ambHigh    = float3(0.115, 0.055, 0.215);
-        p.crestColor = float3(0.84, 0.82, 1.00);
-        p.rimTint    = float3(0.46, 0.68, 1.00);
-    }
-    else if (b == 6)
-    {
-        // 6: Cyber Rose & Liquid Iridescence (Color-Shifting Pastel Galaxy)
-        float gShift = 0.55 * sin(0.11 * t + Phase) + 0.35 * cos(0.07 * t);
-        p.windX = 0.00; p.buoyancy = 0.000; p.confine = 0.75; p.shearGain = 0.65;
-        p.upwellZ = 0.70; p.swirlGain = 2.60; p.speedScale = 0.92; p.verticalBias = 0.00; p.cohesion = 0.95;
-        p.specGain = 0.82; p.roughness = 0.32; p.emissiveGain = 0.52; p.grainScale = 0.90;
-        p.keyTint    = float3(0.96, 0.86, 1.00);
-        p.ambLow     = float3(0.022, 0.010, 0.052);
-        p.ambHigh    = saturate(hueRotate(float3(0.28, 0.12, 0.36), gShift));
-        p.crestColor = saturate(hueRotate(float3(1.00, 0.52, 0.78), gShift * 0.9));
-        p.rimTint    = saturate(hueRotate(float3(0.42, 0.92, 0.96), gShift * 1.2));
-    }
-    else if (b == 7)
-    {
-        // 7: Mermaidcore / Acid Pastel Dream (Deep Navy, Iridescent Aqua, Lilac & Acid Lime)
-        p.windX = 0.55; p.buoyancy = 0.005; p.confine = 1.02; p.shearGain = 1.15;
-        p.upwellZ = 1.30; p.swirlGain = 0.55; p.speedScale = 0.98; p.verticalBias = 0.12; p.cohesion = 1.08;
-        p.specGain = 1.18; p.roughness = 0.28; p.emissiveGain = 0.45; p.grainScale = 0.96;
-        p.keyTint    = float3(1.02, 1.12, 1.06);
-        p.ambLow     = float3(0.008, 0.016, 0.055);
-        p.ambHigh    = float3(0.055, 0.165, 0.215);
-        p.crestColor = float3(0.88, 1.00, 0.26);
-        p.rimTint    = float3(0.98, 0.72, 0.88);
-    }
-    else if (b == 8)
-    {
-        // 8: Tangerine Disco & Vapor Blue (Midnight Indigo, Neon Tangerine & Buttercream)
-        p.windX = 1.10; p.buoyancy = 0.006; p.confine = 0.88; p.shearGain = 1.35;
-        p.upwellZ = 1.35; p.swirlGain = 0.42; p.speedScale = 1.06; p.verticalBias = 0.05; p.cohesion = 1.05;
-        p.specGain = 1.00; p.roughness = 0.34; p.emissiveGain = 0.48; p.grainScale = 0.96;
-        p.keyTint    = float3(1.18, 0.96, 0.88);
-        p.ambLow     = float3(0.016, 0.014, 0.068);
-        p.ambHigh    = float3(0.145, 0.055, 0.185);
-        p.crestColor = float3(1.00, 0.95, 0.82);
-        p.rimTint    = float3(0.68, 0.94, 1.00);
-    }
-    else if (b == 9)
-    {
-        // 9: Obsidian Graphite & Signal Mint (Minimalist Monochrome + Luminous Mint)
-        p.windX = 0.50; p.buoyancy = 0.000; p.confine = 1.18; p.shearGain = 1.20;
-        p.upwellZ = 1.15; p.swirlGain = 0.32; p.speedScale = 0.90; p.verticalBias = 0.00; p.cohesion = 1.24;
-        p.specGain = 1.32; p.roughness = 0.28; p.emissiveGain = 0.30; p.grainScale = 0.94;
-        p.keyTint    = float3(1.00, 1.08, 1.06);
-        p.ambLow     = float3(0.012, 0.014, 0.018);
-        p.ambHigh    = float3(0.065, 0.082, 0.098);
-        p.crestColor = float3(0.42, 0.98, 0.86);
-        p.rimTint    = float3(0.32, 0.94, 0.80);
-    }
-    else
-    {
-        // 0: Ocean (Rolling Breaking Waves & Swells)
-        p.windX = 0.65; p.buoyancy = 0.000; p.confine = 1.05; p.shearGain = 1.05;
-        p.upwellZ = 1.45; p.swirlGain = 0.25; p.speedScale = 1.00; p.verticalBias = 0.00; p.cohesion = 1.12;
-        p.specGain = 1.12; p.roughness = 0.26; p.emissiveGain = 0.00; p.grainScale = 1.00;
-        p.keyTint    = float3(1.10, 1.06, 1.00);
-        p.ambLow     = float3(0.010, 0.028, 0.095);
-        p.ambHigh    = float3(0.052, 0.170, 0.320);
-        p.crestColor = float3(0.90, 0.98, 1.00);
-        p.rimTint    = float3(0.32, 0.92, 1.00);
-    }
-    return p;
-}
-
-void getBiomeCycle(float t, out int b0, out int b1, out float blend)
-{
-    if (BiomeMode >= 0)
-    {
-        b0 = clamp(BiomeMode, 0, NUM_BIOMES - 1);
-        b1 = b0;
-        blend = 0.0;
-        return;
-    }
-    float period = max(BiomePeriod, 10.0);
-    float cyc = fmod(max(t, 0.0) / period, float(NUM_BIOMES));
-    b0 = int(floor(cyc)) % NUM_BIOMES;
-    b1 = (b0 + 1) % NUM_BIOMES;
-    blend = smoothstep(0.62, 1.0, frac(cyc));
-}
-
-FBiomePhysics getActiveBiomePhysics(float t)
-{
-    int b0, b1;
-    float w;
-    getBiomeCycle(t, b0, b1, w);
-    FBiomePhysics a = getSingleBiome(b0, t);
-    if (w <= 0.001 || b0 == b1) return a;
-    FBiomePhysics b = getSingleBiome(b1, t);
-    FBiomePhysics r;
-    r.windX        = lerp(a.windX, b.windX, w);
-    r.buoyancy     = lerp(a.buoyancy, b.buoyancy, w);
-    r.confine      = lerp(a.confine, b.confine, w);
-    r.shearGain    = lerp(a.shearGain, b.shearGain, w);
-    r.upwellZ      = lerp(a.upwellZ, b.upwellZ, w);
-    r.swirlGain    = lerp(a.swirlGain, b.swirlGain, w);
-    r.speedScale   = lerp(a.speedScale, b.speedScale, w);
-    r.verticalBias = lerp(a.verticalBias, b.verticalBias, w);
-    r.cohesion     = lerp(a.cohesion, b.cohesion, w);
-    r.specGain     = lerp(a.specGain, b.specGain, w);
-    r.roughness    = lerp(a.roughness, b.roughness, w);
-    r.emissiveGain = lerp(a.emissiveGain, b.emissiveGain, w);
-    r.grainScale   = lerp(a.grainScale, b.grainScale, w);
-    r.keyTint      = lerp(a.keyTint, b.keyTint, w);
-    r.ambLow       = lerp(a.ambLow, b.ambLow, w);
-    r.ambHigh      = lerp(a.ambHigh, b.ambHigh, w);
-    r.crestColor   = lerp(a.crestColor, b.crestColor, w);
-    r.rimTint      = lerp(a.rimTint, b.rimTint, w);
-    return r;
-}
-
-float projectedLightMask(int b, float3 uv, float t)
-{
-    if (b == 0)
-    {
-        float c1 = sin(16.0 * uv.x + 11.0 * uv.y + 0.55 * t + 1.8 * sin(9.0 * uv.z - 0.32 * t));
-        float c2 = cos(14.0 * uv.y - 13.0 * uv.x - 0.42 * t + 1.6 * cos(11.0 * uv.x + 0.28 * t));
-        float caustic = pow(saturate(1.0 - abs(c1 + c2) * 0.65), 2.5);
-        return 0.76 + 0.62 * caustic;
-    }
-    if (b == 1)
-    {
-        float shaft = 0.5 + 0.5 * sin(7.5 * (uv.x * 0.8 + uv.y * 0.6) + 0.22 * t + Phase);
-        return 0.60 + 0.78 * smoothstep(0.25, 0.85, shaft);
-    }
-    if (b == 4)
-    {
-        float d1 = sin(19.0 * uv.x + 13.0 * uv.y + 0.25 * t) * cos(17.0 * uv.y - 11.0 * uv.z - 0.19 * t);
-        float d2 = sin(9.0 * uv.x - 8.0 * uv.y + 0.14 * t + Phase);
-        float dapple = smoothstep(0.05, 0.75, 0.5 + 0.5 * (d1 * 0.65 + d2 * 0.35));
-        return 0.56 + 0.90 * dapple;
-    }
-    if (b == 5)
-    {
-        float band = 0.5 + 0.5 * sin(14.0 * uv.x + 2.2 * sin(5.0 * uv.y + 0.3 * t) + 0.45 * t);
-        return 0.70 + 0.58 * band;
-    }
-    if (b == 6)
-    {
-        // Radial galactic core radiance
-        float2 dp = (uv.xy - 0.5) * float2(1.4, 1.0);
-        float core = exp(-dot(dp, dp) * 5.5);
-        return 0.80 + 0.85 * core;
-    }
-    return 1.0;
-}
-
-float getActiveLightMask(float3 uv, float t)
-{
-    int b0, b1;
-    float w;
-    getBiomeCycle(t, b0, b1, w);
-    float m0 = projectedLightMask(b0, uv, t);
-    if (w <= 0.001 || b0 == b1) return m0;
-    return lerp(m0, projectedLightMask(b1, uv, t), w);
-}
-
-float3 sampleBiomePalette(int biome, float s, float grainVar, float t)
-{
-    s = saturate(s);
-    float3 c0, c1, c2, c3, c4, c5;
-    if (biome == 1)
-    {
-        // 1: Astral Navy & Champagne Gold (#060913 -> #152238 -> #2d4059 -> #b88c32 -> #e5c158 -> #fdfbf7)
-        c0 = float3(0.006, 0.012, 0.035);
-        c1 = float3(0.018, 0.042, 0.115);
-        c2 = float3(0.055, 0.110, 0.220);
-        c3 = float3(0.440, 0.295, 0.065);
-        c4 = float3(0.840, 0.620, 0.165);
-        c5 = float3(0.980, 0.955, 0.880);
-    }
-    else if (biome == 2)
-    {
-        // 2: Retro Sunset & Warm Charcoal (#121113 -> #2c382b -> #8c3b28 -> #ff7b00 -> #f0a35e -> #fff0db)
-        c0 = float3(0.018, 0.016, 0.020);
-        c1 = float3(0.055, 0.068, 0.048);
-        c2 = float3(0.320, 0.075, 0.038);
-        c3 = float3(0.820, 0.240, 0.025);
-        c4 = float3(0.920, 0.520, 0.195);
-        c5 = float3(0.980, 0.880, 0.740);
-    }
-    else if (biome == 3)
-    {
-        // 3: Cyber-Organic Teal & Acid Coral (#0a1518 -> #1b3b4b -> #4a7c59 -> #fabc3c -> #ff5964 -> #ffd6d0)
-        c0 = float3(0.008, 0.022, 0.028);
-        c1 = float3(0.024, 0.095, 0.135);
-        c2 = float3(0.095, 0.265, 0.175);
-        c3 = float3(0.880, 0.540, 0.085);
-        c4 = float3(0.960, 0.155, 0.195);
-        c5 = float3(0.980, 0.780, 0.740);
-    }
-    else if (biome == 4)
-    {
-        // 4: Carbon Mint & Thermal Peach (#181d1f -> #2d3436 -> #00b894 -> #00ffc2 -> #ff7e5f -> #f7f1e3)
-        c0 = float3(0.015, 0.020, 0.024);
-        c1 = float3(0.045, 0.065, 0.072);
-        c2 = float3(0.020, 0.460, 0.360);
-        c3 = float3(0.040, 0.920, 0.680);
-        c4 = float3(0.940, 0.320, 0.195);
-        c5 = float3(0.960, 0.920, 0.840);
-    }
-    else if (biome == 5)
-    {
-        // 5: Vapor & Void (#0b0716 -> #281c3d -> #5c224c -> #8f5ce6 -> #c4a1ff -> #7aa2ff)
-        c0 = float3(0.010, 0.006, 0.032);
-        c1 = float3(0.052, 0.026, 0.125);
-        c2 = float3(0.240, 0.038, 0.180);
-        c3 = float3(0.420, 0.195, 0.780);
-        c4 = float3(0.680, 0.480, 0.980);
-        c5 = float3(0.420, 0.640, 1.000);
-    }
-    else if (biome == 6)
-    {
-        // 6: Cyber Rose & Liquid Iridescence (Shifting Pastel Galaxy: #281e5d -> #ef5777 -> #e8d7f1 -> #a0e7e5)
-        float shift = 0.85 * sin(0.13 * t + Phase) + 0.55 * cos(0.071 * t + 1.1);
-        c0 = float3(0.022, 0.014, 0.058);
-        c1 = saturate(hueRotate(float3(0.160, 0.085, 0.420), shift * 0.8));
-        c2 = saturate(hueRotate(float3(0.840, 0.145, 0.285), shift));
-        c3 = saturate(hueRotate(float3(0.920, 0.460, 0.680), shift * 1.1));
-        c4 = saturate(hueRotate(float3(0.360, 0.840, 0.840), shift * 0.95));
-        c5 = saturate(hueRotate(float3(0.950, 0.880, 0.960), shift * 0.6));
-    }
-    else if (biome == 7)
-    {
-        // 7: Mermaidcore / Acid Pastel Dream (#0b132b -> #16cad6 -> #a2d2ff -> #ffcbe6 -> #dfff00 -> #f8ffe5)
-        c0 = float3(0.008, 0.018, 0.062);
-        c1 = float3(0.022, 0.340, 0.480);
-        c2 = float3(0.055, 0.680, 0.760);
-        c3 = float3(0.940, 0.560, 0.780);
-        c4 = float3(0.760, 0.960, 0.045);
-        c5 = float3(0.960, 0.980, 0.860);
-    }
-    else if (biome == 8)
-    {
-        // 8: Tangerine Disco & Vapor Blue (#1e1e5a -> #3b3b98 -> #fa153f -> #ff5722 -> #b8f2ff -> #fff5e4)
-        c0 = float3(0.018, 0.016, 0.085);
-        c1 = float3(0.068, 0.068, 0.380);
-        c2 = float3(0.880, 0.045, 0.145);
-        c3 = float3(0.960, 0.220, 0.055);
-        c4 = float3(0.560, 0.880, 0.980);
-        c5 = float3(0.980, 0.940, 0.840);
-    }
-    else if (biome == 9)
-    {
-        // 9: Obsidian Graphite & Signal Mint (#0f1115 -> #262b35 -> #4f5d75 -> #8d99ae -> #5eead4 -> #ccfbf1)
-        c0 = float3(0.012, 0.014, 0.020);
-        c1 = float3(0.036, 0.044, 0.062);
-        c2 = float3(0.115, 0.145, 0.205);
-        c3 = float3(0.320, 0.360, 0.420);
-        c4 = float3(0.165, 0.860, 0.720);
-        c5 = float3(0.780, 0.980, 0.940);
-    }
-    else
-    {
-        c0 = float3(0.005, 0.016, 0.068);
-        c1 = float3(0.012, 0.065, 0.215);
-        c2 = float3(0.018, 0.220, 0.400);
-        c3 = float3(0.028, 0.460, 0.480);
-        c4 = float3(0.140, 0.700, 0.690);
-        c5 = float3(0.860, 0.940, 0.960);
-    }
-
-    float st = s * 5.0;
-    float3 col;
-    if (st < 1.0)      col = lerp(c0, c1, smoothstep(0.0, 1.0, st));
-    else if (st < 2.0) col = lerp(c1, c2, smoothstep(0.0, 1.0, st - 1.0));
-    else if (st < 3.0) col = lerp(c2, c3, smoothstep(0.0, 1.0, st - 2.0));
-    else if (st < 4.0) col = lerp(c3, c4, smoothstep(0.0, 1.0, st - 3.0));
-    else               col = lerp(c4, c5, smoothstep(0.0, 1.0, st - 4.0));
-
-    col *= (0.96 + 0.08 * grainVar);
-    return col;
 }
 
 float3 velocity(float3 uv)
@@ -524,389 +77,145 @@ float activity()
     return smoothstep(-1.1, 1.3, sin(0.27 * Time + Phase) + 0.65 * sin(0.119 * Time + 1.4) + 0.32 * cos(0.47 * Time));
 }
 
-// Nature-event-driven 3D fluid forcing inside the flat recessed box (floor at z=+0.5, open top toward camera at z=-0.5).
+// Coherent, bold, large-scale 3D billowing currents + shear crests (Unsupervised-style sculptural flow).
 float3 tide(float3 p)
 {
     float t = Time;
     float a = activity();
-    FBiomePhysics bp = getActiveBiomePhysics(t);
+    float3 q = p + 0.085 * sin(p.yzx * 6.2 + t * float3(0.19, -0.24, 0.15) + Phase);
 
-    float3 q = p + 0.080 * sin(p.yzx * 6.0 + t * float3(0.19, -0.24, 0.15) + Phase);
+    // Large sweeping architectural waves that fold sheets dramatically in X, Y, and Z.
+    float3 u = 1.15 * sin(q.yzx * float3(4.2, 5.1, 3.8) + t * float3(0.18, -0.25, 0.21) + Phase);
+    u += 0.82 * cos(q.zxy * float3(6.8, 5.8, 7.2) + t * float3(-0.19, 0.28, 0.16) + Phase * 0.41);
+    u += (0.36 + a * 0.58) * sin(13.5 * q.zxy + 1.6 * cos(q.yzx * 8.5 - t * 0.31) + t * 0.42);
+    u += (0.18 + a * 0.32) * cos(28.0 * q.yzx + sin(18.0 * q.zxy + t * 0.48) + Phase);
 
-    // Base organic billows
-    float3 u = 1.05 * sin(q.yzx * float3(4.2, 5.1, 3.8) + t * float3(0.18, -0.25, 0.21) + Phase);
-    u += 0.78 * cos(q.zxy * float3(6.8, 5.8, 7.2) + t * float3(-0.19, 0.28, 0.16) + Phase * 0.41);
-    u += (0.32 + a * 0.48) * sin(13.5 * q.zxy + 1.6 * cos(q.yzx * 8.5 - t * 0.31) + t * 0.42);
-
-    // Migrating shear plane
+    // Migrating shear plane for peeling overhangs and counter-flowing pigment strata.
     float shear = sin(6.5 * q.y + 4.2 * q.z + 0.25 * t) + 0.62 * cos(7.8 * q.x - 0.16 * t + Phase);
     float active = exp(-2.5 * shear * shear);
-    u += active * bp.shearGain * (0.68 * sin(q.zxy * 22.0 + q.yzx * 7.0 + 0.31 * t)
-                                + 0.26 * cos(q.yzx * 42.0 + sin(q.zxy * 21.0 + 0.24 * t) - 0.39 * t));
+    u += active * (0.72 * sin(q.zxy * 22.0 + q.yzx * 7.0 + 0.31 * t)
+                 + 0.30 * cos(q.yzx * 42.0 + sin(q.zxy * 21.0 + 0.24 * t) - 0.39 * t));
 
-    // When the gallery box is active, seat waves onto the floor & surge out of the back wall;
-    // when BoxStrength == 0 (void mode), keep the fluid completely weightless and unconstrained in 3D space!
-    if (BoxStrength > 0.005)
-    {
-        float floorLift = smoothstep(-0.10, 0.48, p.z);
-        u.z -= floorLift * (0.80 + 0.72 * bp.upwellZ);
-        if (bp.swirlGain < 1.2 && bp.verticalBias < 0.6)
-        {
-            u.y -= 0.55 * smoothstep(-0.48, 0.35, p.y);
-        }
-    }
+    // Broad slow circulation + gentle Z-billowing so ridges surge toward and away from the viewer.
+    u.xy += float2(-p.y, p.x) * float2(2.2, 3.8) * sin(t * 0.16 + Phase * 0.7);
+    u.z += 1.45 * sin(4.5 * p.x - 3.2 * p.y + 0.22 * t + Phase);
+    u += float3(p.x, -p.y, 0.0) * 1.9 * cos(0.26 * t + Phase);
 
-    // Biome-specific natural dynamics:
-    // - Ocean: rolling wave curl (X-Z orbital wave motion!)
-    // - Desert: strong cross-box wind blowing sand over dunes
-    // - Volcanic: heavy central convective upwelling + radial spread near top
-    // - Galaxy: Keplerian differential spiral rotation around the center of the box!
-    u.x += bp.windX * (1.25 + 0.65 * sin(7.0 * p.y + 0.26 * t + Phase));
-    u.y += bp.verticalBias * 1.35 * sin(8.5 * p.x + 0.31 * t + Phase);
-    u.z += bp.upwellZ * 1.05 * sin(5.2 * p.x - 3.6 * p.y + 0.26 * t + Phase);
-
-    // Swirling galactic / vortex rotation around the box center (strongest in Pastel Galaxy!)
-    float2 centerOffset = float2(0.08 * sin(0.11 * t + Phase), 0.06 * cos(0.13 * t));
-    float2 dp = p.xy - centerOffset;
-    float rLen = length(dp) + 0.045;
-    float2 tangent = float2(-dp.y, dp.x) / rLen;
-    // Differential Keplerian curve: faster near core, sweeping majestically outward
-    float kepler = (1.6 / (rLen + 0.18)) * exp(-rLen * 0.65);
-    u.xy += tangent * bp.swirlGain * kepler * 1.85;
-    // Gentle inward spiral pull in Galaxy so arms stay coherent instead of hitting walls
-    if (bp.swirlGain > 1.2)
-    {
-        u.xy -= dp * (bp.swirlGain * 0.45 * smoothstep(0.16, 0.46, rLen));
-        // Slow 3D galactic disk warp
-        u.z += 0.65 * sin(atan2(dp.y, dp.x) * 2.0 + rLen * 7.0 - 0.35 * t);
-    }
-
-    float3 flowVec = u * float3(0.036, 0.048, 0.046) * (0.55 + 0.55 * a) * bp.speedScale * Dynamics.x;
-    flowVec.y += (BoxStrength > 0.005) ? bp.buoyancy : max(bp.buoyancy, 0.0) * 0.4;
-    return flowVec;
+    return u * float3(0.036, 0.052, 0.048) * (0.55 + 0.58 * a) * Dynamics.x;
 }
 
-// Nature-event-specific spawning from the BASE / FLOOR of the recessed box (z ~ 0.68..0.94, rising toward camera -Z)!
-void spawnParticle(uint key, float t, bool isInit, out float3 uv, out float packedBiomeStratum)
+// Stratified oceanic pigment palette (0..1 -> rich unmixed linear RGB).
+float3 samplePalette(float s, float grainVar)
 {
-    float u = Rand(key + 1u);
-    float v = Rand(key + 2u);
-    float w = Rand(key + 3u);
-    float thick = (Rand(key + 4u) + Rand(key + 5u) - 1.0);
-    float spray = pow(Rand(key + 6u), 5.0);
-
-    int b0, b1;
-    float blend;
-    getBiomeCycle(t, b0, b1, blend);
-    float frontWave = u + 0.18 * sin(6.0 * v + 0.4 * t) + 0.08 * (Rand(key + 19u) - 0.5);
-    int b = (blend > 0.001 && frontWave < blend * 1.15) ? b1 : b0;
-
-    float x = 0.5, y = 0.5, z = 0.82;
-    float stratum = 0.5;
-
-    if (b == 6)
+    s = saturate(s);
+    float3 c0, c1, c2, c3, c4, c5;
+    if (PaletteMode == 1)
     {
-        // PASTEL GALAXY: 2-3 logarithmic spiral arms + luminous core spawning from the base of the box!
-        float armCount = (sin(0.06 * t + Phase) > 0.15) ? 3.0 : 2.0;
-        float armIdx = floor(w * armCount);
-        float radius = pow(u, 0.72) * 0.46;
-        float baseAngle = (armIdx / armCount) * 6.2831853 + 0.22 * t + Phase;
-        float spiralAngle = baseAngle + radius * 10.5 + (v - 0.5) * (0.48 + 0.95 * radius);
-        // Slight elliptical tilt for cosmic 3D depth inside the box
-        x = 0.5 + cos(spiralAngle) * radius * 0.96;
-        y = 0.5 + sin(spiralAngle) * radius * 0.92;
-        float diskWarp = 0.12 * sin(spiralAngle * 2.0 + 0.3 * t) * radius;
-        float baseZ = isInit ? lerp(0.32, 0.88, Rand(key + 23u)) : lerp(0.62, 0.92, Rand(key + 23u));
-        z = clamp(baseZ + diskWarp + thick * (0.04 + 0.09 * spray), 0.12, 0.94);
-
-        // Deep cosmic dust lanes between arms + vivid pastel rose/lavender/mint spiral arms + peach-gold core
-        float coreGlow = exp(-radius * 6.0);
-        float armRidge = exp(-pow((v - 0.5) * 5.2, 2.0));
-        float colorBand = 0.5 + 0.5 * sin(spiralAngle * 1.5 + radius * 12.0 - 0.3 * t);
-        stratum = saturate(0.05 + 0.52 * armRidge * (0.55 + 0.45 * colorBand) + 0.42 * coreGlow);
+        // Abyssal Indigo
+        c0 = float3(0.002, 0.006, 0.032);
+        c1 = float3(0.006, 0.028, 0.130);
+        c2 = float3(0.010, 0.098, 0.275);
+        c3 = float3(0.018, 0.255, 0.370);
+        c4 = float3(0.140, 0.540, 0.670);
+        c5 = float3(0.760, 0.900, 0.960);
     }
-    else if (BoxStrength <= 0.005)
+    else if (PaletteMode == 2)
     {
-        // BOX-FREE VOID MODE: full-window weightless, unconstrained 3D folded currents filling the entire 16:9 canvas!
-        float sheet = w < 0.52 ? 0.0 : 1.0;
-        float rx = lerp(0.02, 0.98, u);
-        float ry = 0.5 + 0.34 * sin(3.8 * rx + 0.24 * t + sheet * 1.9 + Phase)
-                       + (v - 0.5) * 0.72
-                       + 0.09 * cos(7.2 * rx - 0.31 * t);
-        float rz = 0.5 + 0.28 * cos(3.6 * rx - 2.8 * ry + 0.22 * t + sheet * 1.4)
-                       + thick * (0.10 + 0.14 * spray);
-
-        if (b == 5)
-        {
-            // Weightless full-frame Aurora curtains
-            rx = lerp(0.02, 0.98, u);
-            ry = clamp(0.5 + (v - 0.5) * 0.92 + 0.09 * sin(4.8 * rx + 0.3 * t), 0.02, 0.98);
-            rz = clamp(0.48 + 0.22 * sin(4.0 * rx + 0.28 * t + sheet * 2.4 + Phase) + thick * 0.09, 0.10, 0.90);
-        }
-
-        x = clamp(rx, 0.02, 0.98);
-        y = clamp(ry, 0.03, 0.97);
-        z = clamp(rz, 0.08, 0.92);
-
-        float bandPhase = 7.4 * (v - 0.5) + 2.6 * sin(4.8 * x + 0.22 * t + sheet * 1.8 + Phase);
-        float ribbon = smoothstep(0.10, 0.90, 0.5 + 0.5 * sin(bandPhase));
-        float seam = exp(-pow((frac(bandPhase * 0.3183 + 0.25) - 0.5) * 14.0, 2.0));
-        stratum = saturate(ribbon * 0.66 + (1.0 - abs(y - 0.5) * 1.4) * 0.16 + seam * 0.20);
-    }
-    else if (b == 2)
-    {
-        // DESERT: sand dunes physically resting on the floor (y ~ 0.01..0.38) with cross-wind blowing sand across them!
-        x = lerp(0.02, 0.98, u);
-        float zCoord = lerp(0.12, 0.96, v);
-        float duneWave = 0.5 + 0.5 * sin(5.2 * x + 3.4 * zCoord + 0.35 * t + Phase);
-        float height = (0.04 + 0.34 * duneWave * duneWave) * (0.45 + 0.55 * w);
-        y = clamp(isInit ? height : lerp(0.015, 0.14, w) + 0.10 * duneWave, 0.012, 0.92);
-        z = clamp(zCoord + thick * 0.04, 0.08, 0.98);
-        stratum = saturate(0.12 + 0.68 * duneWave + 0.14 * smoothstep(0.05, 0.35, y));
-    }
-    else if (b == 3)
-    {
-        // VOLCANIC: magma erupting directly from glowing fissures across the box floor (y ~ 0.01..0.16)
-        float branch = floor(w * 3.0);
-        float a = (u - 0.5) * 0.94;
-        float ang = branch * 2.094 + 0.12 * sin(0.15 * t + Phase);
-        float cr = cos(ang), sr = sin(ang);
-        float wiggle = 0.09 * sin(9.0 * a + 0.25 * t + branch * 2.1);
-        float2 p2 = float2(a * cr - wiggle * sr, a * sr + wiggle * cr);
-        float spread = (v - 0.5) * (0.16 + 0.26 * Rand(key + 29u));
-        x = clamp(0.5 + p2.x - spread * sr, 0.02, 0.98);
-        z = clamp(0.56 + p2.y + spread * cr, 0.12, 0.98);
-        float seamHot = exp(-pow((v - 0.5) * 5.5, 2.0));
-        y = clamp(isInit ? lerp(0.015, 0.52, pow(Rand(key + 23u), 1.4)) : lerp(0.012, 0.12, Rand(key + 23u)) + seamHot * 0.08, 0.012, 0.92);
-        stratum = saturate(0.08 + 0.78 * seamHot + 0.10 * sin(12.0 * a - 0.3 * t));
-    }
-    else if (b == 4)
-    {
-        // WOODLANDS: mossy organic clusters growing directly up from the floor & back wall!
-        float cluster = floor(w * 5.0);
-        float2 cPos = float2(0.5 + 0.36 * sin(cluster * 1.9 + 0.09 * t + Phase),
-                             0.55 + 0.30 * cos(cluster * 2.7 - 0.08 * t + Phase));
-        float rad = sqrt(u) * 0.28;
-        float th = v * 6.2831853;
-        x = clamp(cPos.x + cos(th) * rad, 0.02, 0.98);
-        z = clamp(cPos.y + sin(th) * rad, 0.10, 0.98);
-        y = clamp(isInit ? lerp(0.015, 0.62, pow(Rand(key + 23u), 1.3)) : lerp(0.012, 0.16, Rand(key + 23u)), 0.012, 0.92);
-        stratum = saturate(0.18 + 0.52 * (1.0 - rad / 0.28) + 0.22 * sin(th * 3.0 + 0.2 * t));
-    }
-    else if (b == 5)
-    {
-        // AURORA: sweeping magnetic arcs along the floor lifting into vertical curtains
-        float arcIdx = floor(w * 2.0);
-        x = lerp(0.04, 0.96, u);
-        float arcZ = 0.42 + arcIdx * 0.34 + 0.14 * sin(4.5 * x + 0.28 * t + arcIdx * 2.5 + Phase);
-        z = clamp(arcZ + (v - 0.5) * 0.18, 0.12, 0.98);
-        y = clamp(isInit ? lerp(0.04, 0.86, Rand(key + 23u)) : lerp(0.015, 0.18, Rand(key + 23u)), 0.012, 0.95);
-        stratum = saturate(0.22 + 0.60 * exp(-pow((v - 0.5) * 3.5, 2.0)) + 0.15 * sin(10.0 * x + 0.4 * t));
+        // Pelagic Mineral (oceanic + jade & warm bone-pearl)
+        c0 = float3(0.003, 0.010, 0.038);
+        c1 = float3(0.006, 0.058, 0.180);
+        c2 = float3(0.008, 0.230, 0.310);
+        c3 = float3(0.024, 0.480, 0.400);
+        c4 = float3(0.220, 0.770, 0.780);
+        c5 = float3(0.950, 0.935, 0.870);
     }
     else
     {
-        // OCEAN (0) & ICELANDIC (1): waves physically grounded on the floor (y ~ 0.01..0.68) & surging out of the back wall!
-        float sheet = w < 0.55 ? 0.0 : 1.0;
-        x = lerp(0.02, 0.98, u);
-        float zCoord = lerp(0.18, 0.98, v);
-        float swell = 0.5 + 0.5 * sin(4.8 * x + 3.2 * zCoord + 0.28 * t + sheet * 2.2 + Phase)
-                    + 0.25 * cos(9.0 * x - 4.5 * zCoord - 0.22 * t);
-        float crestH = saturate(swell * 0.58);
-        // Grounded on the floor (y=0.012) up to curling crests (y~0.68); respawns pour out of the floor/back seam!
-        float yInit = lerp(0.012, 0.16 + 0.56 * crestH, pow(Rand(key + 23u), 1.15));
-        float yRespawn = (Rand(key + 29u) < 0.65)
-            ? lerp(0.012, 0.14, Rand(key + 23u))            // floor origin pool
-            : lerp(0.015, 0.48 * crestH, Rand(key + 23u));  // back-wall surge
-        y = clamp(isInit ? yInit : yRespawn, 0.012, 0.90);
-        z = clamp(isInit ? zCoord : (Rand(key + 29u) < 0.65 ? zCoord : lerp(0.84, 0.985, Rand(key + 31u))), 0.08, 0.988);
-
-        float bandPhase = 7.0 * (v - 0.5) + 2.4 * sin(4.6 * x + 0.21 * t + sheet * 1.9 + Phase);
-        float ribbon = smoothstep(0.12, 0.88, 0.5 + 0.5 * sin(bandPhase));
-        float seam = exp(-pow((frac(bandPhase * 0.3183 + 0.25) - 0.5) * 14.0, 2.0));
-        stratum = saturate(ribbon * 0.64 + smoothstep(0.08, 0.58, y) * 0.20 + seam * 0.18);
+        // Default Oceanic: abyssal navy -> deep indigo -> cerulean -> vivid turquoise -> sea emerald -> pearl crest
+        c0 = float3(0.002, 0.008, 0.044);
+        c1 = float3(0.006, 0.044, 0.175);
+        c2 = float3(0.008, 0.195, 0.365);
+        c3 = float3(0.012, 0.455, 0.445);
+        c4 = float3(0.095, 0.720, 0.690);
+        c5 = float3(0.880, 0.970, 0.990);
     }
 
-    // Keep packed stratum up to 0.99 so pure creamy white foam (0.96) stays pure white!
+    float t = s * 5.0;
+    float3 col;
+    if (t < 1.0)      col = lerp(c0, c1, smoothstep(0.0, 1.0, t));
+    else if (t < 2.0) col = lerp(c1, c2, smoothstep(0.0, 1.0, t - 1.0));
+    else if (t < 3.0) col = lerp(c2, c3, smoothstep(0.0, 1.0, t - 2.0));
+    else if (t < 4.0) col = lerp(c3, c4, smoothstep(0.0, 1.0, t - 3.0));
+    else              col = lerp(c4, c5, smoothstep(0.0, 1.0, t - 4.0));
+
+    // Subtle per-grain mineral texture without breaking ribbon cohesion.
+    col *= (0.93 + 0.15 * grainVar);
+    return col;
+}
+
+// Spawn a particle tightly packed onto 2 sculpted, undulating, frame-filling 3D pigment ribbons
+// separated by dramatic abyssal cavities so ridges cast real shadows into dark hollows.
+void spawnParticle(uint key, float t, out float3 uv, out float stratum)
+{
+    float u = Rand(key + 1u);
+    float v = Rand(key + 2u);
+    float sheetPick = Rand(key + 3u);
+    float thick = (Rand(key + 4u) + Rand(key + 5u) - 1.0);
+    float edgeSpray = pow(Rand(key + 6u), 6.0);
+
+    // Slowly rotating sculptural orientation across the full 16:9 canvas.
+    float tilt = 0.62 * sin(0.093 * t + Phase) + 0.31 * cos(0.151 * t + 1.2);
+    float cs = cos(tilt), sn = sin(tilt);
+
+    // Map (u, v) across two sweeping, overlapping sculptural curtains that span the frame
+    // while leaving organic black channels/hollows that open and close over time.
+    float sheet = sheetPick < 0.54 ? 0.0 : 1.0;
+    float a = (u - 0.5) * 1.12;
+    // Ribbon width varies organically along its length so openings breathe across the screen.
+    float widthMod = 0.24 + 0.13 * sin(5.2 * a + 0.23 * t + sheet * 2.4 + Phase)
+                          + 0.06 * cos(11.0 * a - 0.19 * t + sheet * 1.7);
+    float b = (v - 0.5) * 2.0 * widthMod;
+
+    // Curve the ribbon spine across the canvas.
+    float spineY = (sheet < 0.5 ? -0.15 : 0.17)
+                 + 0.21 * sin(3.6 * a + 0.21 * t + sheet * 3.1 + Phase)
+                 + 0.11 * cos(7.4 * a - 0.17 * t + sheet * 1.9);
+    float2 r = float2(a, spineY + b);
+
+    float x = 0.5 + r.x * cs - r.y * sn;
+    float y = 0.5 + r.x * sn + r.y * cs;
+    x = clamp(x, 0.015, 0.985);
+    y = clamp(y, 0.015, 0.985);
+
+    // Strong 3D sculptural Z-relief: ridges billow forward (z~0.16) and plunge deep (z~0.84).
+    float waveZ = 0.22 * sin(5.4 * r.x + 2.8 * r.y + 0.24 * t + sheet * 2.1 + Phase)
+                + 0.11 * cos(10.5 * r.y - 4.6 * r.x - 0.18 * t + sheet * 1.3)
+                + 0.045 * sin(19.0 * r.x + 15.0 * r.y + 0.31 * t);
+    float baseZ = sheet < 0.5 ? 0.42 : 0.60;
+    // Tight sheet core + delicate granular spray peeling off the surface.
+    float sheetThick = 0.022 + 0.075 * edgeSpray;
+    float z = clamp(baseZ + waveZ + thick * sheetThick, 0.08, 0.92);
+
     uv = float3(x, y, z);
-    stratum = clamp(stratum, 0.002, 0.995);
-    packedBiomeStratum = float(b) + stratum;
+
+    // Crisp, coherent stratified color bands along the ribbon (kept in rich oceanic range 0..0.82
+    // so pearl-white highlights stay locked to physical 3D crests rather than scattering as stray dots).
+    float bandPhase = 7.2 * (v - 0.5) + 2.5 * sin(4.6 * a + 0.21 * t + sheet * 1.9 + Phase)
+                    + 1.15 * cos(9.8 * a - 0.15 * t) + sheet * 1.65;
+    float waveBand = 0.5 + 0.5 * sin(bandPhase);
+    float ribbon = smoothstep(0.12, 0.88, waveBand);
+    float emeraldSeam = exp(-pow((frac(bandPhase * 0.3183 + 0.25) - 0.5) * 14.0, 2.0));
+    float frontBoost = smoothstep(0.80, 0.18, z);
+    stratum = saturate(ribbon * (0.56 + 0.24 * frontBoost) + (1.0 - sheet) * 0.09 + emeraldSeam * 0.16);
+    stratum = min(stratum, 0.83);
 }
 
 // ============================================================================
-// Recessed Matte Off-White Box Lit by Two Mid-Strength Lights OUTSIDE & ABOVE the Top Rim
-// (Real geometric shadow cast by the top edge of the box into the interior!)
-// ============================================================================
-float boxRimApertureShadow(float3 worldP, float3 lightPos, float3 halfB)
-{
-    // Ray from worldP inside the box toward lightPos outside/above the front plane z = -halfB.z.
-    // If the ray exits outside [-halfB.x, +halfB.x] x [-halfB.y, +halfB.y], the top/side box rim casts a shadow!
-    float denom = lightPos.z - worldP.z;
-    if (denom >= -1e-4) return 0.0;
-    float tRim = (-halfB.z - worldP.z) / denom;
-    if (tRim < 0.0 || tRim > 1.0) return 1.0;
-    float2 crossXY = worldP.xy + (lightPos.xy - worldP.xy) * tRim;
-    // Soft penumbra proportional to distance from the rim (realistic area-light shadow edge!)
-    float penumbra = 0.045 + 0.14 * saturate((worldP.z + halfB.z) / (2.0 * halfB.z));
-    float visX = smoothstep(-penumbra, penumbra, halfB.x - abs(crossXY.x));
-    float visY = smoothstep(-penumbra, penumbra, halfB.y - abs(crossXY.y));
-    return visX * visY;
-}
-
-float traceBoxShadow(float3 uvStart, float3 worldStart, float3 lightWorld, float jitter)
-{
-    float3 dirW = lightWorld - worldStart;
-    float distW = length(dirW);
-    if (distW < 1e-4) return 1.0;
-    float3 stepUV = (dirW / BoxScale) / 16.0;
-    float tau = 0.0;
-    [unroll] for (int s = 1; s <= 15; ++s)
-    {
-        float3 sp = uvStart + stepUV * (float(s) - 0.5 + jitter);
-        if (any(sp < 0.0) || any(sp > 1.0)) break;
-        float d = sampleRho(sp);
-        tau += d * 0.046;
-    }
-    return exp(-tau * 1.15 * Sun.w * Relief);
-}
-
-// Subtle museum vitrine front glass grazing reflection of the two overhead studio lights.
-float3 sampleVitrineGlass(float2 pixelCentered, float focal, float3 halfB)
-{
-    if (GlassStrength <= 0.005 || BoxStrength <= 0.005) return 0.0;
-    float3 ro = float3(0.0, 0.0, -Camera.x);
-    float3 rd = normalize(float3(pixelCentered / focal, 1.0));
-    float tFront = (-halfB.z - ro.z) / max(rd.z, 1e-4);
-    float3 hit = ro + rd * tFront;
-    if (abs(hit.x) > halfB.x || abs(hit.y) > halfB.y) return 0.0;
-    float3 L1Pos = float3(-halfB.x * 0.68, +halfB.y * 1.55, -halfB.z * 1.48);
-    float3 L2Pos = float3(+halfB.x * 0.68, +halfB.y * 1.55, -halfB.z * 1.48);
-    float3 N = float3(0.0, 0.0, -1.0);
-    float3 V = -rd;
-    float g1 = GGXSpecular(N, V, normalize(L1Pos - hit), 0.14);
-    float g2 = GGXSpecular(N, V, normalize(L2Pos - hit), 0.14);
-    float edgeFres = pow(1.0 - saturate(dot(N, V)), 3.0);
-    return float3(0.98, 0.99, 1.0) * ((g1 + g2) * 0.032 + edgeFres * 0.018) * GlassStrength;
-}
-
-float3 shadeGalleryBox(float2 pixelCentered, float focal, FBiomePhysics bp, float3 L, float jitter)
-{
-    if (BoxStrength <= 0.005) return 0.0;
-
-    float3 halfB = BoxScale * 0.5;
-    // Gentle OLED pixel-shift orbit in HDR mode so static box edges never retain on OLED panels.
-    float2 oledShift = (HDRMode != 0) ? float2(sin(0.071 * Time), cos(0.053 * Time)) * (12.0 * (focal / 1920.0)) : 0.0;
-    float3 ro = float3(0.0, 0.0, -Camera.x);
-    float3 rd = normalize(float3((pixelCentered + oledShift) / focal, 1.0));
-
-    float3 L1Pos = float3(-halfB.x * 0.68, +halfB.y * 1.55, -halfB.z * 1.48);
-    float3 L2Pos = float3(+halfB.x * 0.68, +halfB.y * 1.55, -halfB.z * 1.48);
-
-    // True deep OLED black floor at BoxTone=0 (0.012 linear) up to calm matte off-white at BoxTone=0.65 (0.62 linear).
-    float tone = lerp(0.012, 0.62, pow(saturate(BoxTone / 0.65), 1.5));
-    float3 whiteMat = float3(0.95, 0.945, 0.935) * tone * BoxStrength;
-
-    float tFront = (-halfB.z - ro.z) / max(rd.z, 1e-4);
-    float3 frontHit = ro + rd * tFront;
-    if (abs(frontHit.x) > halfB.x || abs(frontHit.y) > halfB.y)
-    {
-        float2 dOut = max(abs(frontHit.xy) - halfB.xy, 0.0);
-        float rimDist = length(dOut);
-        float dropEdge = lerp(0.84, 1.0, smoothstep(0.0, 0.007, rimDist));
-        float d1 = length(L1Pos - frontHit);
-        float d2 = length(L2Pos - frontHit);
-        float frontLit = 0.24 + 0.55 / (1.0 + 0.35 * d1 * d1) + 0.55 / (1.0 + 0.35 * d2 * d2);
-        return whiteMat * frontLit * dropEdge * Grade.z;
-    }
-
-    float tMin = 1e6;
-    float3 wallN = float3(0.0, 0.0, -1.0);
-    if (rd.z > 1e-4)
-    {
-        float t = (halfB.z - ro.z) / rd.z;
-        if (t > 0.0 && t < tMin) { tMin = t; wallN = float3(0.0, 0.0, -1.0); }
-    }
-    if (abs(rd.x) > 1e-4)
-    {
-        float sx = rd.x > 0.0 ? 1.0 : -1.0;
-        float t = (sx * halfB.x - ro.x) / rd.x;
-        float3 hit = ro + rd * t;
-        if (t > 0.0 && t < tMin && hit.z >= -halfB.z && hit.z <= halfB.z)
-        {
-            tMin = t; wallN = float3(-sx, 0.0, 0.0);
-        }
-    }
-    if (abs(rd.y) > 1e-4)
-    {
-        float sy = rd.y > 0.0 ? 1.0 : -1.0;
-        float t = (sy * halfB.y - ro.y) / rd.y;
-        float3 hit = ro + rd * t;
-        if (t > 0.0 && t < tMin && hit.z >= -halfB.z && hit.z <= halfB.z)
-        {
-            tMin = t; wallN = float3(0.0, -sy, 0.0);
-        }
-    }
-
-    float3 hitP = ro + rd * tMin;
-    float3 uvWall = saturate(hitP / BoxScale + 0.5);
-    float3 V = -rd;
-
-    // Subtle physical micro-plaster normal perturbation (breaks CG smoothness without any grid pattern)
-    int3 pCell = int3(floor(hitP * 190.0));
-    uint pHash = uint(pCell.x * 73856093) ^ uint(pCell.y * 19349663) ^ uint(pCell.z * 83492791);
-    float3 microBump = float3(Rand(pHash) - 0.5, Rand(pHash + 17u) - 0.5, Rand(pHash + 37u) - 0.5) * 0.022;
-    float3 bumpedN = normalize(wallN + microBump);
-
-    // Mid-strength overhead lights using Oren-Nayar rough plaster diffuse + blue-noise jittered soft shadows!
-    float3 v1 = L1Pos - hitP;
-    float d1 = length(v1);
-    float3 dir1 = v1 / max(d1, 1e-4);
-    float att1 = 1.0 / (1.0 + 0.22 * d1 * d1);
-    float ndl1 = OrenNayar(bumpedN, V, dir1, 0.85);
-    float rim1 = boxRimApertureShadow(hitP, L1Pos, halfB);
-    float psh1 = traceBoxShadow(uvWall, hitP, L1Pos, jitter);
-
-    float3 v2 = L2Pos - hitP;
-    float d2 = length(v2);
-    float3 dir2 = v2 / max(d2, 1e-4);
-    float att2 = 1.0 / (1.0 + 0.22 * d2 * d2);
-    float ndl2 = OrenNayar(bumpedN, V, dir2, 0.85);
-    float rim2 = boxRimApertureShadow(hitP, L2Pos, halfB);
-    float psh2 = traceBoxShadow(uvWall, hitP, L2Pos, frac(jitter + 0.5));
-
-    float3 light1 = float3(1.01, 1.00, 0.98) * (ndl1 * att1 * 1.24) * rim1 * lerp(0.46, 1.0, psh1);
-    float3 light2 = float3(0.98, 1.00, 1.01) * (ndl2 * att2 * 1.24) * rim2 * lerp(0.46, 1.0, psh2);
-
-    // Gentle, soft physical contact AO (anchored softly on the floor)
-    float nearDens = sampleRho(saturate(uvWall + wallN * 0.030)) * 0.65
-                   + sampleRho(saturate(uvWall + wallN * 0.080)) * 0.55;
-    bool isBottomFloor = (wallN.y > 0.5);
-    float aoMin = isBottomFloor ? 0.58 : 0.84;
-    float contactAO = lerp(aoMin, 1.0, exp(-nearDens * 0.62 * Relief));
-
-    // Real 3D Voxel Colored Global Illumination: broad, smooth multi-bounce color bleed from the fluid onto the white walls!
-    float4 gi1 = DensityIn.SampleLevel(LinearSampler, saturate(uvWall + wallN * 0.14), 0);
-    float4 gi2 = DensityIn.SampleLevel(LinearSampler, saturate(uvWall + wallN * 0.28), 0);
-    float giMass = gi1.a * 0.6 + gi2.a * 0.4;
-    float3 giColor = (gi1.rgb * 0.6 + gi2.rgb * 0.4) / max(giMass, 0.25);
-    float3 bounceGI = giColor * smoothstep(0.05, 1.8, giMass) * 0.14;
-
-    float3 dEdge = (halfB - abs(hitP)) / halfB;
-    float aoXY = smoothstep(0.0, 0.16, dEdge.x + dEdge.y);
-    float aoXZ = smoothstep(0.0, 0.16, dEdge.x + dEdge.z);
-    float aoYZ = smoothstep(0.0, 0.16, dEdge.y + dEdge.z);
-    float cornerAO = lerp(0.76, 1.0, aoXY * aoXZ * aoYZ);
-
-    float3 ambient = (float3(0.22, 0.225, 0.235) + bounceGI) * lerp(0.72, 1.0, 0.5 * (psh1 + psh2));
-
-    return whiteMat * (light1 + light2 + ambient) * cornerAO * contactAO * Grade.z;
-}
-
-// ============================================================================
-// Compute Stages (0..15)
+// Compute Stages (0..12)
 // ============================================================================
 #if PIGMENT_STAGE == 6 || PIGMENT_STAGE == 7
 [numthreads(128, 1, 1)]
-#elif PIGMENT_STAGE >= 11
+#elif PIGMENT_STAGE == 11 || PIGMENT_STAGE == 12
 [numthreads(8, 8, 1)]
 #else
 [numthreads(8, 8, 4)]
@@ -920,17 +229,19 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
 #endif
 
 #if PIGMENT_STAGE == 0
+    // Fluid Transport
     float3 p = uv - 0.5;
     float h = 0.5 / float(N);
     float3 advected;
     advected.x = Flow.SampleLevel(LinearSampler, uv - dt * velocity(uv + float3(h, 0, 0)), 0).x;
     advected.y = Flow.SampleLevel(LinearSampler, uv - dt * velocity(uv + float3(0, h, 0)), 0).y;
     advected.z = Flow.SampleLevel(LinearSampler, uv - dt * velocity(uv + float3(0, 0, h)), 0).z;
-    float3 driven = lerp(advected, tide(p), Initial ? 0.78 : 0.038);
-    float3 wall = smoothstep((BoxStrength > 0.005) ? 0.43 : 0.475, 0.50, abs(p));
-    Result[i] = float4(driven * (1.0 - ((BoxStrength > 0.005) ? 0.24 : 0.12) * wall), 0.0);
+    float3 driven = lerp(advected, tide(p), Initial ? 0.78 : 0.032);
+    float3 wall = smoothstep(0.43, 0.50, abs(p));
+    Result[i] = float4(driven * (1.0 - 0.24 * wall), 0.0);
 
 #elif PIGMENT_STAGE == 1
+    // Curl / Vorticity
     float3 dx = Flow[min(i + X, N - 1)].xyz - Flow[max(i - X, 0)].xyz;
     float3 dy = Flow[min(i + Y, N - 1)].xyz - Flow[max(i - Y, 0)].xyz;
     float3 dz = Flow[min(i + Z, N - 1)].xyz - Flow[max(i - Z, 0)].xyz;
@@ -938,30 +249,33 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     Result[i] = float4(w, length(w));
 
 #elif PIGMENT_STAGE == 2
-    FBiomePhysics bp = getActiveBiomePhysics(Time);
+    // Vorticity Confinement
     float3 g = float3(
         SpinField[min(i + X, N - 1)].w - SpinField[max(i - X, 0)].w,
         SpinField[min(i + Y, N - 1)].w - SpinField[max(i - Y, 0)].w,
         SpinField[min(i + Z, N - 1)].w - SpinField[max(i - Z, 0)].w);
-    float3 v = Flow[i].xyz + (0.028 + 0.040 * activity()) * Dynamics.y * bp.confine
+    float3 v = Flow[i].xyz + (0.028 + 0.040 * activity()) * Dynamics.y
              * cross(g * rsqrt(dot(g, g) + 0.000013), SpinField[i].xyz);
     float strength = smoothstep(0.002, 0.012, SpinField[i].w) * (1.0 - smoothstep(0.018, 0.05, SpinField[i].w));
-    v += Dynamics.y * bp.confine * 0.055 * strength * cross(g * rsqrt(dot(g, g) + 0.000006), SpinField[i].xyz);
+    v += Dynamics.y * 0.055 * strength * cross(g * rsqrt(dot(g, g) + 0.000006), SpinField[i].xyz);
     Result[i] = float4(clamp(v, -0.24, 0.24) * float3(i < N - 1), 0.0);
 
 #elif PIGMENT_STAGE == 3
+    // Divergence
     Scalar[i] = dot(Flow[i].xyz, 1.0)
               - (i.x > 0 ? Flow[i - X].x : 0.0)
               - (i.y > 0 ? Flow[i - Y].y : 0.0)
               - (i.z > 0 ? Flow[i - Z].z : 0.0);
 
 #elif PIGMENT_STAGE == 4
+    // Jacobi Pressure Solve
     float sum = PressureField[min(i + X, N - 1)] + PressureField[max(i - X, 0)]
               + PressureField[min(i + Y, N - 1)] + PressureField[max(i - Y, 0)]
               + PressureField[min(i + Z, N - 1)] + PressureField[max(i - Z, 0)];
     Scalar[i] = lerp(PressureField[i], (sum - DivField[i]) / 6.0, 0.86);
 
 #elif PIGMENT_STAGE == 5
+    // Pressure Projection
     float3 grad = float3(
         PressureField[min(i + X, N - 1)],
         PressureField[min(i + Y, N - 1)],
@@ -969,440 +283,281 @@ void PigmentMain(uint3 id : SV_DispatchThreadID)
     Result[i] = float4((Flow[i].xyz - grad) * float3(i < N - 1), 0.0);
 
 #elif PIGMENT_STAGE == 6
+    // Coherent RK2 advection of 2M Lagrangian micro-grains through the 96^3 velocity field.
+    // Identical velocity for neighboring particles preserves razor-sharp color strata without salt-and-pepper mixing!
     uint pid = id.x;
     if (pid >= Population) return;
     uint key = MixBits(pid + RandomSeed * 2657u);
-    float baseLife = 11.0 + 10.0 * Rand(key + 9u);
+    float life = 11.0 + 10.0 * Rand(key + 9u);
 
     float4 pa, va;
     if (Initial)
     {
         float3 uv0;
-        float packedBS;
-        spawnParticle(key, Time, true, uv0, packedBS);
+        float stratum;
+        spawnParticle(key, Time, uv0, stratum);
         float age0 = Rand(key + 7u);
         pa = float4(uv0, age0);
-        va = float4(velocity(uv0), packedBS);
+        va = float4(velocity(uv0), stratum);
     }
     else
     {
         pa = ParticlesUAV[pid * 2u];
         va = ParticlesUAV[pid * 2u + 1u];
+        pa.w += dt / life;
 
-        float rho = sampleRho(pa.xyz);
-        float ageRate = lerp(1.22, 0.56, smoothstep(0.28, 1.85, rho));
-        pa.w += (dt / baseLife) * ageRate;
-
-        bool outOfBounds = any(pa.xyz < 0.012) || any(pa.xyz > 0.988);
+        bool outOfBounds = any(pa.xyz < 0.008) || any(pa.xyz > 0.992);
         if (pa.w >= 1.0 || outOfBounds)
         {
             uint gen = uint(Time * 30.0) * 17u + pid;
             float3 uvNew;
-            float packedBS;
-            spawnParticle(MixBits(key ^ gen), Time, false, uvNew, packedBS);
+            float stratumNew;
+            spawnParticle(MixBits(key ^ gen), Time, uvNew, stratumNew);
             pa = float4(uvNew, frac(pa.w));
-            va = float4(velocity(uvNew), packedBS);
+            va = float4(velocity(uvNew), stratumNew);
         }
         else
         {
+            // Pure coherent RK2 midpoint fluid advection (preserves sharp Unsupervised marbling!).
             float3 v0 = velocity(pa.xyz);
             float3 mid = saturate(pa.xyz + 0.5 * dt * v0);
             float3 v1 = velocity(mid);
-
-            float3 cohVel = 0.0;
-            if (Cohesion > 0.001)
-            {
-                int pBiome = clamp(int(floor(va.w)), 0, NUM_BIOMES - 1);
-                FBiomePhysics bp = getSingleBiome(pBiome, Time);
-                float h = 1.8 / float(D);
-                float3 gradRho = float3(
-                    sampleRho(pa.xyz + float3(h, 0, 0)) - sampleRho(pa.xyz - float3(h, 0, 0)),
-                    sampleRho(pa.xyz + float3(0, h, 0)) - sampleRho(pa.xyz - float3(0, h, 0)),
-                    sampleRho(pa.xyz + float3(0, 0, h)) - sampleRho(pa.xyz - float3(0, 0, h)));
-                float gLen = length(gradRho);
-                if (gLen > 1e-4)
-                {
-                    float3 gDir = gradRho / gLen;
-                    // Balanced clumping: Cohesion directly scales attraction while gentle core pressure prevents pinpoint collapse.
-                    // 0 = pure airy mist, 1.0 = organic breathing clusters, 2.0-2.5 = thick sticky clumps.
-                    float attract = smoothstep(0.06, 0.42, rho) * (1.0 - smoothstep(1.30, 2.55, rho));
-                    float repel   = smoothstep(1.45, 3.15, rho);
-                    float breath  = 0.82 + 0.26 * sin(0.21 * Time + Phase);
-                    float shearMag = length(v1 - v0) * 18.0;
-                    float shatter  = smoothstep(0.20, 0.74, shearMag);
-                    float pull = attract * 0.0132 * (1.0 - 0.62 * shatter) * bp.cohesion * Cohesion * breath;
-                    float push = repel * 0.0068 * bp.cohesion;
-                    cohVel = clamp(gDir * (pull - push), -0.016, 0.030);
-                }
-            }
-
-            // Airy dispersion weakens as Cohesion increases, so higher om.Cohesion feels genuinely stickier.
-            float driftScale = lerp(1.0, 0.16, saturate(Cohesion * 0.60));
-            float3 dPhase = float3(Rand(key + 41u), Rand(key + 43u), Rand(key + 47u)) * 6.2831853;
-            float3 microDrift = sin(dPhase + Time * float3(0.73, 0.61, 0.67)) * (0.0024 + 0.0034 * smoothstep(0.4, 1.6, rho)) * driftScale;
-
-            float3 vFinal = v1 + cohVel + microDrift;
-            pa.xyz = clamp(pa.xyz + dt * vFinal, 0.010, 0.990);
-            va.xyz = lerp(va.xyz, vFinal, 0.45);
+            pa.xyz = saturate(pa.xyz + dt * v1);
+            va.xyz = lerp(va.xyz, v1, 0.45);
         }
     }
     ParticlesUAV[pid * 2u] = pa;
     ParticlesUAV[pid * 2u + 1u] = va;
 
 #elif PIGMENT_STAGE == 7
-    // Fast 1-in-4 subsampled 1-tap deposit of RGB pigment + mass into L2-resident 64^3 Voxel GI buffer
+    // Deposit particle mass into 128^3 grid for 3D self-shadowing, AO, and macro relief normals
     uint pid = id.x;
-    if (pid >= Population || (pid & 3u) != 0u) return;
+    if (pid >= Population) return;
     float4 pa = ParticlesSRV[pid * 2u];
     float4 va = ParticlesSRV[pid * 2u + 1u];
     float fade = smoothstep(0.0, 0.14, pa.w) * smoothstep(0.0, 0.16, 1.0 - pa.w);
     if (fade <= 0.001) return;
 
     float3 uv = saturate(pa.xyz + Fraction * dt * va.xyz);
-    int3 k = clamp(int3(uv * float(D)), 0, D - 1);
-    uint addM = uint(256.0 * fade + 0.5);
-    if (addM > 0u)
+    float3 g = uv * float(D) - 0.5;
+    int3 base = int3(floor(g));
+    float3 f = frac(g);
+    float scale = 256.0 * fade;
+
+    [unroll] for (int j = 0; j < 8; ++j)
     {
-        int pBiome = clamp(int(floor(va.w)), 0, NUM_BIOMES - 1);
-        float3 col = sampleBiomePalette(pBiome, frac(va.w), 0.5, Time);
-        uint3 addRGB = uint3(col * 256.0 * fade + 0.5);
-        uint idx = uint(k.x) + uint(D) * (uint(k.y) + uint(D) * uint(k.z));
-        InterlockedAdd(MassOut[idx].x, addRGB.x);
-        InterlockedAdd(MassOut[idx].y, addRGB.y);
-        InterlockedAdd(MassOut[idx].z, addRGB.z);
-        InterlockedAdd(MassOut[idx].w, addM);
+        int3 k = base + int3(j & 1, (j >> 1) & 1, j >> 2);
+        if (all(k >= 0) && all(k < D))
+        {
+            float3 w = lerp(1.0 - f, f, float3(j & 1, (j >> 1) & 1, j >> 2));
+            uint add = uint(scale * w.x * w.y * w.z + 0.5);
+            if (add > 0u)
+            {
+                uint idx = uint(k.x) + uint(D) * (uint(k.y) + uint(D) * uint(k.z));
+                InterlockedAdd(MassOut[idx], add);
+            }
+        }
     }
 
 #elif PIGMENT_STAGE == 8 || PIGMENT_STAGE == 9 || PIGMENT_STAGE == 10
+    // 3-axis separable 5-tap Gaussian filter of 128^3 density grid
     int3 i = int3(id);
     if (any(i >= D)) return;
     static const float w0 = 0.34, w1 = 0.24, w2 = 0.09;
-    float normScale = (1.0 / 256.0) * (1500000.0 / max(float(Population), 1.0)) * 0.5;
+    float normScale = (1.0 / 256.0) * (1500000.0 / max(float(Population), 1.0));
 #if PIGMENT_STAGE == 8
     int3 axis = X;
-    float4 s = 0.0;
+    float s = 0.0;
     [unroll] for (int o = -2; o <= 2; ++o)
     {
         int3 c = clamp(i + axis * o, 0, D - 1);
         float wt = (o == 0) ? w0 : (abs(o) == 1 ? w1 : w2);
         uint idx = uint(c.x) + uint(D) * (uint(c.y) + uint(D) * uint(c.z));
-        s += float4(MassIn[idx]) * normScale * wt;
+        s += float(MassIn[idx]) * normScale * wt;
     }
-    Result[i] = s;
+    Scalar[i] = s;
 #elif PIGMENT_STAGE == 9
     int3 axis = Y;
-    float4 s = 0.0;
+    float s = 0.0;
     [unroll] for (int o = -2; o <= 2; ++o)
     {
         int3 c = clamp(i + axis * o, 0, D - 1);
         float wt = (o == 0) ? w0 : (abs(o) == 1 ? w1 : w2);
         s += DensityIn[c] * wt;
     }
-    Result[i] = s;
+    Scalar[i] = s;
 #else
     int3 axis = Z;
-    float4 s = 0.0;
+    float s = 0.0;
     [unroll] for (int o = -2; o <= 2; ++o)
     {
         int3 c = clamp(i + axis * o, 0, D - 1);
         float wt = (o == 0) ? w0 : (abs(o) == 1 ? w1 : w2);
         s += DensityIn[c] * wt;
     }
-    Result[i] = s;
+    Scalar[i] = s;
 #endif
 
 #elif PIGMENT_STAGE == 11
+    // Full-screen deferred sculptural relief lighting over opaque micro-grains
     uint2 px = id.xy;
     uint2 size = uint2(round(1.0 / Grade.xy));
     if (any(px >= size)) return;
 
-    FBiomePhysics bp = getActiveBiomePhysics(Time);
-    float2 screenSize = float2(size);
-    float scale = min(screenSize.y, screenSize.x * 0.5625) / 1080.0;
-    float focal = 1920.0 * Camera.y * scale;
-    float2 pixelCentered = float2(float(px.x) + 0.5 - 0.5 * screenSize.x, 0.5 * screenSize.y - (float(px.y) + 0.5));
-    float3 L = normalize(Sun.xyz);
-
-    float jitter = IGN(float2(px), frac(Time * 7.3));
-    float3 halfB = BoxScale * 0.5;
-    float3 glassSpec = sampleVitrineGlass(pixelCentered, focal, halfB);
-
-    // Always render the flush outer white gallery frame in front of any overflowing grains!
-    if (BoxStrength > 0.005)
-    {
-        float2 oledShift = (HDRMode != 0) ? float2(sin(0.071 * Time), cos(0.053 * Time)) * (12.0 * (focal / 1920.0)) : 0.0;
-        float3 ro = float3(0.0, 0.0, -Camera.x);
-        float3 rd = normalize(float3((pixelCentered + oledShift) / focal, 1.0));
-        float tFront = (-halfB.z - ro.z) / max(rd.z, 1e-4);
-        float3 frontHit = ro + rd * tFront;
-        if (abs(frontHit.x) > halfB.x || abs(frontHit.y) > halfB.y)
-        {
-            OutputImage[px] = float4(shadeGalleryBox(pixelCentered, focal, bp, L, jitter), 1.0);
-            return;
-        }
-    }
-
     float4 gA = GBufferA[px];
     if (gA.a <= 0.0001)
     {
-        float3 boxCol = shadeGalleryBox(pixelCentered, focal, bp, L, jitter) + glassSpec * Grade.z;
-        OutputImage[px] = float4(boxCol, 1.0);
+        OutputImage[px] = float4(0.0, 0.0, 0.0, 1.0);
         return;
     }
 
-    // Crisp fine micro-grain shading with GGX/Oren-Nayar PBR + 3D Voxel Colored GI!
     float4 gB = GBufferB[px];
     float3 albedo = gA.rgb;
     float uvZ = saturate(gA.a - 0.01);
 
-    float3 domScale = activeDomainScale();
-    float pz = (uvZ - 0.5) * domScale.z;
+    // Reconstruct exact 3D UV position in the unit cube.
+    float2 screenSize = float2(size);
+    float scale = min(screenSize.y, screenSize.x * 0.5625) / 1080.0;
+    float focal = 1920.0 * Camera.y * scale;
+    float pz = (uvZ - 0.5) * BoxScale.z;
     float viewZ = max(0.5, Camera.x + pz);
+    float2 pixelCentered = float2(float(px.x) + 0.5 - 0.5 * screenSize.x, 0.5 * screenSize.y - (float(px.y) + 0.5));
     float2 pxy = pixelCentered * (viewZ / focal);
-    float3 uv = saturate(float3(pxy / domScale.xy + 0.5, uvZ));
+    float3 uv = saturate(float3(pxy / BoxScale.xy + 0.5, uvZ));
 
+    // Macro relief normal from multi-scale 128^3 density gradient (pointing outward from mass).
     float h1 = 1.5 / float(D);
     float h2 = 3.5 / float(D);
     float3 grad1 = float3(
-        sampleRho(uv + float3(h1, 0, 0)) - sampleRho(uv - float3(h1, 0, 0)),
-        sampleRho(uv + float3(0, h1, 0)) - sampleRho(uv - float3(0, h1, 0)),
-        sampleRho(uv + float3(0, 0, h1)) - sampleRho(uv - float3(0, 0, h1)));
+        DensityIn.SampleLevel(LinearSampler, uv + float3(h1, 0, 0), 0) - DensityIn.SampleLevel(LinearSampler, uv - float3(h1, 0, 0), 0),
+        DensityIn.SampleLevel(LinearSampler, uv + float3(0, h1, 0), 0) - DensityIn.SampleLevel(LinearSampler, uv - float3(0, h1, 0), 0),
+        DensityIn.SampleLevel(LinearSampler, uv + float3(0, 0, h1), 0) - DensityIn.SampleLevel(LinearSampler, uv - float3(0, 0, h1), 0));
     float3 grad2 = float3(
-        sampleRho(uv + float3(h2, 0, 0)) - sampleRho(uv - float3(h2, 0, 0)),
-        sampleRho(uv + float3(0, h2, 0)) - sampleRho(uv - float3(0, h2, 0)),
-        sampleRho(uv + float3(0, 0, h2)) - sampleRho(uv - float3(0, 0, h2)));
+        DensityIn.SampleLevel(LinearSampler, uv + float3(h2, 0, 0), 0) - DensityIn.SampleLevel(LinearSampler, uv - float3(h2, 0, 0), 0),
+        DensityIn.SampleLevel(LinearSampler, uv + float3(0, h2, 0), 0) - DensityIn.SampleLevel(LinearSampler, uv - float3(0, h2, 0), 0),
+        DensityIn.SampleLevel(LinearSampler, uv + float3(0, 0, h2), 0) - DensityIn.SampleLevel(LinearSampler, uv - float3(0, 0, h2), 0));
     float3 grad = -(grad1 * 0.55 + grad2 * 0.45);
     float gradLen = length(grad);
     float3 macroN = gradLen > 1e-4 ? (grad / gradLen) : float3(0.0, 0.0, -1.0);
     if (macroN.z > 0.25) macroN = normalize(float3(macroN.xy, -0.25));
 
-    int stepPx = max(1, int(round(2.0 * scale)));
-    int2 iSize = int2(size) - 1;
-    float zL = GBufferA[clamp(int2(px) - int2(stepPx, 0), 0, iSize)].a;
-    float zR = GBufferA[clamp(int2(px) + int2(stepPx, 0), 0, iSize)].a;
-    float zD = GBufferA[clamp(int2(px) + int2(0, stepPx), 0, iSize)].a;
-    float zU = GBufferA[clamp(int2(px) - int2(0, stepPx), 0, iSize)].a;
-    float dzX = (zR > 0.0001 && zL > 0.0001) ? clamp((zR - zL) * 18.0, -1.2, 1.2) : 0.0;
-    float dzY = (zU > 0.0001 && zD > 0.0001) ? clamp((zU - zD) * 18.0, -1.2, 1.2) : 0.0;
-    float3 ssN = normalize(float3(-dzX, -dzY, -1.0));
-
+    // Subtle micro-sphere impostor normal (Z points toward camera = -Z).
     float2 localXY = clamp(gB.xy, -1.0, 1.0);
     float localZ = -sqrt(saturate(1.0 - dot(localXY, localXY)));
     float3 grainN = normalize(float3(localXY.x, localXY.y, localZ));
 
-    float3 N = normalize(macroN * 0.68 + ssN * 0.22 + grainN * 0.10);
+    // Strongly favor macro sculptural normal (78%) + subtle tactile grain normal (22%)
+    // so folds read like gallery-lit silk/ferrofluid sand rather than speckled glitter.
+    float3 N = normalize(lerp(macroN, grainN, 0.22));
     float3 V = normalize(float3(-pxy, -viewZ));
+    float3 L = normalize(Sun.xyz);
+    float3 H = normalize(L + V);
 
-    float3 worldP = (uv - 0.5) * BoxScale;
-    float3 L1Pos = float3(-halfB.x * 0.68, +halfB.y * 1.55, -halfB.z * 1.48);
-    float3 L2Pos = float3(+halfB.x * 0.68, +halfB.y * 1.55, -halfB.z * 1.48);
-    float3 L1 = normalize(L1Pos - worldP);
-    float3 L2 = normalize(L2Pos - worldP);
-    float rim1 = lerp(1.0, boxRimApertureShadow(worldP, L1Pos, halfB), saturate(BoxStrength));
-    float rim2 = lerp(1.0, boxRimApertureShadow(worldP, L2Pos, halfB), saturate(BoxStrength));
-
-    // Blue-noise jittered soft volumetric self-shadowing
-    float localDensity = sampleRho(uv);
+    // 12-step volumetric self-shadowing through the 128^3 density grid toward the key light.
+    float localDensity = DensityIn.SampleLevel(LinearSampler, uv, 0);
     float tau = 0.0;
-    float stepDist = 0.012 + 0.008 * jitter;
+    float stepDist = 0.012;
     [unroll] for (int s = 0; s < 12; ++s)
     {
         float3 sp = uv + L * stepDist;
         if (any(sp < 0.0) || any(sp > 1.0)) break;
-        float d = sampleRho(sp);
-        tau += d * (0.050 + 0.036 * float(s));
+        float d = DensityIn.SampleLevel(LinearSampler, sp, 0);
+        tau += d * (0.055 + 0.042 * float(s));
         stepDist += 0.013 + 0.005 * float(s);
     }
-    float shadow = exp(-tau * 1.68 * Sun.w * Relief * Medium.x);
+    float shadow = exp(-tau * 1.65 * Sun.w * Relief * Medium.x);
 
-    float occNear  = sampleRho(saturate(uv + macroN * 0.025));
-    float occFar   = sampleRho(saturate(uv + macroN * 0.065));
-    float occFront = sampleRho(saturate(uv + float3(0.0, 0.0, -0.055)));
-    float ao = saturate(exp(-(occNear * 0.55 + occFar * 0.45 + occFront * 0.80) * 0.82 * Relief));
+    // Multi-scale crevice Ambient Occlusion: deep velvety dark troughs between overlapping waves.
+    float occNear  = DensityIn.SampleLevel(LinearSampler, saturate(uv + macroN * 0.025), 0);
+    float occFar   = DensityIn.SampleLevel(LinearSampler, saturate(uv + macroN * 0.065), 0);
+    float occFront = DensityIn.SampleLevel(LinearSampler, saturate(uv + float3(0.0, 0.0, -0.055)), 0);
+    float ao = exp(-(occNear * 0.55 + occFar * 0.45 + occFront * 0.85) * 0.68 * Relief);
+    ao = saturate(ao);
 
+    // Lighting response: rich velvety pigment + crisp wet sheen along tight sculptural crests.
+    float NdotL = saturate(dot(N, L));
+    float wrapL = saturate((dot(N, L) + 0.16) / 1.16);
+    float NdotV = saturate(dot(N, V));
+    float NdotH = saturate(dot(N, H));
+
+    // Pigment saturation contrast (om.Pigment) + coherent pearl-crest lift on sunlit foreground ridges.
     float lum = dot(albedo, float3(0.2126, 0.7152, 0.0722));
-    albedo = max(0.0, lerp(lum.xxx, albedo, lerp(0.88, 1.14, saturate(Medium.w * 0.75))));
+    albedo = max(0.0, lerp(lum.xxx, albedo, lerp(0.92, 1.44, saturate(Medium.w * 0.75))));
+    float crestFactor = smoothstep(0.22, 0.78, NdotL * shadow * ao) * smoothstep(0.58, 0.22, uvZ) * smoothstep(0.35, 1.8, localDensity);
+    albedo = lerp(albedo, float3(0.88, 0.97, 0.99), crestFactor * 0.52);
 
-    float3 hdrColor;
-    if (BoxStrength > 0.005)
-    {
-        // Gallery Box PBR lighting: two overhead studio lights + floor bounce + voxel colored GI
-        float diff1 = OrenNayar(N, V, L1, bp.roughness) * lerp(0.42, 1.0, rim1);
-        float diff2 = OrenNayar(N, V, L2, bp.roughness) * lerp(0.42, 1.0, rim2);
-        float3 diffuse = albedo * bp.keyTint * (diff1 + diff2) * 0.96 * shadow;
+    // Dramatic raking key light + soft subsurface translucency on thin backlit edges.
+    float3 keyColor = float3(1.08, 1.04, 0.99);
+    float3 diffuse = albedo * keyColor * (wrapL * 1.85 * shadow + 0.05 * NdotL);
 
-        float ggx1 = GGXSpecular(N, V, L1, bp.roughness) * rim1;
-        float ggx2 = GGXSpecular(N, V, L2, bp.roughness) * rim2;
-        float3 specular = bp.keyTint * (ggx1 + ggx2) * bp.specGain * 0.68 * shadow * (0.28 + 0.72 * ao);
+    float thinness = exp(-localDensity * 0.55);
+    float backScatter = pow(saturate(dot(-L, V) * 0.5 + 0.5), 2.0) * thinness * (0.25 + 0.75 * shadow);
+    float3 sss = albedo * float3(0.18, 0.88, 0.96) * backScatter * 0.42 * Medium.z;
 
-        float floorBounceMask = saturate(-N.y * 0.65 + 0.35) * smoothstep(0.55, 0.02, uv.y) * (0.45 + 0.55 * shadow);
-        float3 floorBounce = albedo * float3(0.32, 0.325, 0.335) * floorBounceMask * BoxStrength;
-        float3 selfGI = sampleVoxelColor(saturate(uv + macroN * 0.045));
-        float upFactor = 0.5 + 0.5 * N.y;
-        float3 ambient = albedo * lerp(float3(0.14, 0.15, 0.17) + selfGI * 0.22, float3(0.30, 0.31, 0.33), upFactor) * (0.34 + 0.66 * ao);
+    // Deep abyssal navy shadow fill so dark undersides keep oceanic depth without lifting blacks.
+    float upFactor = 0.5 + 0.5 * N.y;
+    float3 ambient = albedo * lerp(float3(0.012, 0.032, 0.10), float3(0.05, 0.16, 0.30), upFactor) * (0.18 + 0.82 * ao);
 
-        hdrColor = (diffuse + ambient + floorBounce) * (0.30 + 0.70 * ao) + specular + glassSpec;
-    }
-    else
-    {
-        // Pre-Box Sculpted Velvety-Pigment Void Lighting:
-        // Deep dark sculptural valleys + silky wet-pigment ridge sheen + projected caustics + luminous rim/crests!
-        float lightMask = getActiveLightMask(uv, Time);
-        float ndl = saturate(dot(N, L));
-        float wrapDiff = saturate((dot(N, L) + 0.28) / 1.28);
-        float3 diffuse = albedo * bp.keyTint * (0.14 + 1.42 * wrapDiff * shadow * lightMask);
+    // Satin sculptural ridge sheen + subtle micro-grain glint.
+    float fresnel = pow(1.0 - NdotV, 3.8);
+    float specBroad = pow(NdotH, 22.0) * 0.28;
+    float specTight = pow(NdotH, 84.0) * 0.52;
+    float3 specTint = lerp(float3(0.45, 0.90, 1.0), float3(1.0, 0.99, 0.97), saturate(lum * 1.4));
+    float3 specular = specTint * (specBroad + specTight) * shadow * (0.25 + 0.75 * ao) * (0.25 + 0.75 * fresnel);
 
-        float3 H = normalize(L + V);
-        float silkySpec = GGXSpecular(N, V, L, max(0.16, bp.roughness * 0.78)) * bp.specGain * 1.15 * shadow * lightMask;
-        float3 specular = lerp(bp.keyTint, bp.crestColor, 0.52) * silkySpec * (0.25 + 0.75 * ao);
+    // Grazing oceanic rim to separate overlapping layers against dark hollows.
+    float rim = pow(1.0 - NdotV, 3.0) * (0.20 + 0.80 * ao) * (0.25 + 0.75 * shadow);
+    float3 rimLight = lerp(albedo, float3(0.28, 0.86, 0.98), 0.52) * rim * 0.36;
 
-        float upFactor = 0.5 + 0.5 * N.y;
-        float3 selfGI = sampleVoxelColor(saturate(uv + macroN * 0.045));
-        float3 ambient = albedo * (lerp(bp.ambLow, bp.ambHigh, upFactor) * 1.55 + selfGI * 0.24) * (0.25 + 0.75 * ao);
+    float3 color = (diffuse + sss + ambient) * (0.15 + 0.85 * ao) + specular + rimLight;
 
-        float rim = pow(1.0 - saturate(dot(N, V)), 2.5) * (0.30 + 0.70 * shadow);
-        float3 rimLight = bp.rimTint * rim * 0.62 * (0.35 + 0.65 * ao);
+    // Strong abyssal depth separation: foreground billows pop, deep background fades into dark water.
+    float depthFade = lerp(1.18, 0.22, smoothstep(0.16, 0.92, uvZ));
+    color *= depthFade * Grade.z;
 
-        float crestMask = smoothstep(0.42, 0.90, lum) * smoothstep(0.28, 0.85, ndl * shadow);
-        float3 crestLift = bp.crestColor * crestMask * 0.34;
-        float3 emissive = albedo * bp.emissiveGain * smoothstep(0.22, 0.82, lum) * 1.15;
-
-        hdrColor = (diffuse + ambient) * (0.20 + 0.80 * ao) + specular + rimLight + crestLift + emissive;
-    }
-    float wallProx = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.z));
-    float wallContact = lerp(1.0, lerp(0.84, 1.0, smoothstep(0.0, 0.055, wallProx)), saturate(BoxStrength));
-    float depthFade = lerp(1.06, 0.52, smoothstep(0.15, 0.94, uvZ));
-    hdrColor *= depthFade * wallContact * Grade.z;
-
-    OutputImage[px] = float4(max(0.0, hdrColor), 1.0);
-
-#elif PIGMENT_STAGE == 13
-    uint2 px = id.xy;
-    if (any(px >= uint2(BloomSize))) return;
-    float2 uv = (float2(px) + 0.5) / float2(BloomSize);
-    float2 texel = Grade.xy * 2.0;
-    float3 c = 0.25 * (
-        CurrentLit.SampleLevel(LinearSampler, uv + float2(-texel.x, -texel.y), 0).rgb +
-        CurrentLit.SampleLevel(LinearSampler, uv + float2( texel.x, -texel.y), 0).rgb +
-        CurrentLit.SampleLevel(LinearSampler, uv + float2(-texel.x,  texel.y), 0).rgb +
-        CurrentLit.SampleLevel(LinearSampler, uv + float2( texel.x,  texel.y), 0).rgb);
-    float l = max(c.r, max(c.g, c.b));
-    float knee = smoothstep(0.62, 1.45, l);
-    OutputImage[px] = float4(c * knee, 1.0);
-
-#elif PIGMENT_STAGE == 14 || PIGMENT_STAGE == 15
-    uint2 px = id.xy;
-    if (any(px >= uint2(BloomSize))) return;
-    static const float weights[5] = { 0.227027, 0.194595, 0.121622, 0.054054, 0.016216 };
-    float2 uv = (float2(px) + 0.5) / float2(BloomSize);
-#if PIGMENT_STAGE == 14
-    float2 stepUV = float2(1.45 / float(BloomSize.x), 0.0);
-#else
-    float2 stepUV = float2(0.0, 1.45 / float(BloomSize.y));
-#endif
-    float3 sum = BloomIn.SampleLevel(LinearSampler, uv, 0).rgb * weights[0];
-    [unroll] for (int k = 1; k < 5; ++k)
-    {
-        float2 off = stepUV * float(k);
-        sum += BloomIn.SampleLevel(LinearSampler, saturate(uv + off), 0).rgb * weights[k];
-        sum += BloomIn.SampleLevel(LinearSampler, saturate(uv - off), 0).rgb * weights[k];
-    }
-    OutputImage[px] = float4(sum, 1.0);
+    // Filmic ACES-like tone curve preserving deep blacks, vivid turquoise, and clean pearl crests.
+    color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+    OutputImage[px] = float4(saturate(color), 1.0);
 
 #elif PIGMENT_STAGE == 12
+    // Velocity-reprojected temporal stabilization (clamped 3x3 neighborhood)
     uint2 px = id.xy;
     uint2 size = uint2(round(1.0 / Grade.xy));
     if (any(px >= size)) return;
 
-    float2 uv = (float2(px) + 0.5) * Grade.xy;
-    float4 gA = GBufferA[px];
     float3 cur = CurrentLit[px].rgb;
-
-    // 12-tap Vogel-disk circular macro bokeh Depth of Field (smooth authentic lens defocus!)
-    float resScale = min(float(size.y), float(size.x) * 0.5625) / 1080.0;
-    float dofEff = (BoxStrength <= 0.005) ? max(DepthOfField, 0.75) : DepthOfField;
-    if (dofEff > 0.01 && gA.a > 0.0001)
+    if (HasHistory < 0.5)
     {
-        float uvZ = saturate(gA.a - 0.01);
-        float coc = (smoothstep(0.74, 0.99, uvZ) + 0.35 * smoothstep(0.10, 0.02, uvZ)) * 1.4 * dofEff * resScale;
-        if (coc > 0.18)
-        {
-            float rot = IGN(float2(px), frac(Time * 3.1)) * 6.2831853;
-            float3 blurSum = cur;
-            float wSum = 1.0;
-            [unroll] for (int k = 0; k < 12; ++k)
-            {
-                float r = sqrt((float(k) + 0.5) / 12.0);
-                float a = float(k) * 2.3999632 + rot;
-                float2 off = float2(cos(a), sin(a)) * (r * coc) * Grade.xy;
-                float3 sCol = CurrentLit.SampleLevel(LinearSampler, saturate(uv + off), 0).rgb;
-                blurSum += sCol;
-                wSum += 1.0;
-            }
-            cur = lerp(cur, blurSum / wSum, saturate(coc * 0.42));
-        }
+        OutputImage[px] = float4(cur, 1.0);
+        return;
     }
 
-    float3 hdrStable = cur;
-    if (HasHistory > 0.5)
+    float2 velUV = GBufferB[px].zw;
+    float2 prevUV = (float2(px) + 0.5) * Grade.xy - velUV;
+    if (any(prevUV < 0.0) || any(prevUV > 1.0))
     {
-        float2 velUV = GBufferB[px].zw;
-        float2 prevUV = uv - velUV;
-        if (all(prevUV >= 0.0) && all(prevUV <= 1.0))
-        {
-            float3 lo = cur, hi = cur;
-            [unroll] for (int dy = -1; dy <= 1; ++dy)
-            [unroll] for (int dx = -1; dx <= 1; ++dx)
-            {
-                int2 c = clamp(int2(px) + int2(dx, dy), int2(0, 0), int2(size) - 1);
-                float3 n = CurrentLit[c].rgb;
-                lo = min(lo, n);
-                hi = max(hi, n);
-            }
-            float3 hist = clamp(PrevLit.SampleLevel(LinearSampler, prevUV, 0).rgb, lo, hi);
-            hdrStable = lerp(cur, hist, 0.28);
-        }
+        OutputImage[px] = float4(cur, 1.0);
+        return;
     }
 
-    OutputImage[px] = float4(hdrStable, 1.0);
-
-    float3 bloom = BloomIn.SampleLevel(LinearSampler, uv, 0).rgb * (0.12 * BloomStrength);
-    float3 finalHDR = hdrStable + bloom;
-
-    float2 vDist = (uv - 0.5) * float2(1.12, 1.0);
-    float vignette = 1.0 - 0.15 * dot(vDist, vDist);
-    finalHDR *= vignette;
-
-    float3 outColor;
-    // Rich ACES filmic tone curve (deep contrasty blacks & saturated midtones; zero washed-out lift!).
-    float3 aces = saturate((finalHDR * (2.51 * finalHDR + 0.03)) / (finalHDR * (2.43 * finalHDR + 0.59) + 0.14));
-    if (HDRMode != 0)
+    float3 lo = cur, hi = cur;
+    [unroll] for (int dy = -1; dy <= 1; ++dy)
+    [unroll] for (int dx = -1; dx <= 1; ++dx)
     {
-        // Deep OLED contrast curve: anchors shadows to true infinite black while keeping saturated pigments punchy!
-        float3 oled = pow(aces, 1.22);
-        float lHDR = max(finalHDR.r, max(finalHDR.g, finalHDR.b));
-        float hiBoost = 1.0 + 0.45 * smoothstep(0.75, 2.5, lHDR);
-        outColor = oled * hiBoost;
-        // Preserve true zero black for OLED pixel shutoff; apply ultra-fine grain only on lit pixels.
-        float lumOut = max(outColor.r, max(outColor.g, outColor.b));
-        if (lumOut > 0.006)
-        {
-            float grain = (IGN(float2(px), frac(Time * 11.7)) - 0.5) * 0.006;
-            outColor = max(0.0, outColor + grain);
-        }
+        int2 c = clamp(int2(px) + int2(dx, dy), int2(0, 0), int2(size) - 1);
+        float3 n = CurrentLit[c].rgb;
+        lo = min(lo, n);
+        hi = max(hi, n);
     }
-    else
-    {
-        outColor = aces;
-        float grain = (IGN(float2(px), frac(Time * 11.7)) - 0.5) * 0.011;
-        outColor = saturate(outColor + grain);
-    }
-    FinalOutput[px] = float4(outColor, 1.0);
+
+    float3 hist = clamp(PrevLit.SampleLevel(LinearSampler, prevUV, 0).rgb, lo, hi);
+    float3 finalCol = lerp(cur, hist, 0.32);
+    OutputImage[px] = float4(finalCol, 1.0);
 #endif
 }
 
 // ============================================================================
-// Hardware Rasterization of 2.5M Ultra-Fine Opaque Micro-Grains (VS + PS)
+// Hardware Rasterization of 2M Fine Opaque Micro-Grains (VS + PS)
 // ============================================================================
 struct FPigmentV2P
 {
@@ -1433,14 +588,9 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
         return o;
     }
 
-    int pBiome = clamp(int(floor(va.w)), 0, NUM_BIOMES - 1);
-    float stratum = frac(va.w);
-    FBiomePhysics bp = getSingleBiome(pBiome, Time);
-
-    float3 domScale = activeDomainScale();
     float3 uv = saturate(pa.xyz + Fraction * dt * va.xyz);
-    float3 p = (uv - 0.5) * domScale;
-    float3 velWorld = va.xyz * domScale;
+    float3 p = (uv - 0.5) * BoxScale;
+    float3 velWorld = va.xyz * BoxScale;
 
     float2 screenSize = round(1.0 / Grade.xy);
     float scale = min(screenSize.y, screenSize.x * 0.5625) / 1080.0;
@@ -1455,16 +605,10 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     float rGrain = Rand(id * 17u + 131u);
     float rTone  = Rand(id * 31u + 977u);
 
-    // Lush overlapping sculpted velvety-pigment grains (continuous marbled waves instead of noisy stipple!)
-    float baseRadius = lerp(1.38, 2.28, rGrain * rGrain) * scale * GrainSize * bp.grainScale * fade;
-    baseRadius *= clamp(4.2 / viewZ, 0.74, 1.35);
-    float stretch = min(baseRadius * 1.45, speedPx * 0.011 * scale);
-
-    if (pBiome == 5)
-    {
-        axis = normalize(lerp(axis, float2(0.0, 1.0), 0.72));
-        stretch = max(stretch, baseRadius * 1.35);
-    }
+    // Ultra-fine tactile micro-sand sizing (1.05..1.72 px) with subtle silky flow cohesion.
+    float baseRadius = lerp(1.05, 1.72, rGrain * rGrain) * scale * GrainSize * fade;
+    baseRadius *= clamp(4.2 / viewZ, 0.76, 1.30);
+    float stretch = min(baseRadius * 1.15, speedPx * 0.0052 * scale);
 
     float2 corner = corners[vertex];
     float2 offsetPx = axis * corner.x * (baseRadius + stretch) + float2(-axis.y, axis.x) * corner.y * baseRadius;
@@ -1474,11 +618,12 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     o.Position = float4(2.0 * px / screenSize, ndcZ, 1.0);
     o.LocalUV = corner;
 
-    float speedBoost = smoothstep(0.04, 0.15, length(va.xyz)) * (pBiome == 3 || pBiome == 6 ? 0.18 : 0.09);
-    float3 albedo = sampleBiomePalette(pBiome, min(stratum + speedBoost, 0.92), rTone, Time);
+    // Persistent stratified oceanic pigment (turquoise/emerald/navy strata stay crisp without white-dot scatter).
+    float speedBoost = smoothstep(0.04, 0.15, length(va.xyz)) * 0.09;
+    float3 albedo = samplePalette(min(va.w + speedBoost, 0.86), rTone);
     o.ColorZ = float4(albedo, uv.z + 0.01);
 
-    o.VelUV = float2(velPx.x, -velPx.y) * FrameDelta * Grade.xy;
+    o.VelUV = float2(velPx.x, -velPx.y) * dt * Grade.xy;
     return o;
 }
 

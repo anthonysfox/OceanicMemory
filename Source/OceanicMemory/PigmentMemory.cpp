@@ -12,18 +12,10 @@
 
 namespace
 {
-TAutoConsoleVariable<int32> PigmentCountVar(TEXT("om.PigmentCount"), 5000000, TEXT("Granular particle count for mode 7, 100000-8000000."));
-TAutoConsoleVariable<int32> BiomeVar(TEXT("om.Biome"), -1, TEXT("-1 auto cycle across 10 curated palettes, or lock 0-9."));
-TAutoConsoleVariable<float> BiomePeriodVar(TEXT("om.BiomePeriod"), 45.f, TEXT("Simulated seconds per landscape in auto cycle, 10-600."));
+TAutoConsoleVariable<int32> PigmentCountVar(TEXT("om.PigmentCount"), 2000000, TEXT("Granular particle count for mode 7, 100000-2500000."));
 TAutoConsoleVariable<float> GrainSizeVar(TEXT("om.GrainSize"), 1.f, TEXT("Micro-grain radius multiplier, 0.4-2.5."));
 TAutoConsoleVariable<float> ReliefVar(TEXT("om.Relief"), 1.f, TEXT("Relief depth and shadow contrast multiplier, 0.2-2.5."));
-TAutoConsoleVariable<float> DoFVar(TEXT("om.DoF"), 0.f, TEXT("Macro depth-of-field strength, 0-2 (0 = deep sharp focus)."));
-TAutoConsoleVariable<float> CohesionVar(TEXT("om.Cohesion"), 1.f, TEXT("Particle clumping and surface-tension strength, 0-2.5."));
-TAutoConsoleVariable<float> BoxVar(TEXT("om.Box"), 1.f, TEXT("Recessed 3D gallery box visibility, 0-2 (0 = pure black void)."));
-TAutoConsoleVariable<float> BoxToneVar(TEXT("om.BoxTone"), .65f, TEXT("Gallery box wall tone: 0 dark charcoal, 0.65 matte off-white, 1 bright plaster."));
-TAutoConsoleVariable<float> GlassVar(TEXT("om.Glass"), .35f, TEXT("Subtle museum vitrine front glass reflection, 0-1.5."));
-TAutoConsoleVariable<float> BloomVar(TEXT("om.Bloom"), 1.f, TEXT("Physical HDR bloom strength, 0-2.5."));
-TAutoConsoleVariable<int32> HDRVar(TEXT("om.HDR"), 0, TEXT("0 SDR ACES tone map, 1 wide-dynamic-range HDR10 output shoulder."));
+TAutoConsoleVariable<int32> PaletteVar(TEXT("om.Palette"), 0, TEXT("Pigment palette preset: 0 Oceanic, 1 Abyssal Indigo, 2 Pelagic Mineral."));
 
 DECLARE_GPU_STAT(OMPigmentFlow);
 DECLARE_GPU_STAT(OMPigmentPressure);
@@ -32,14 +24,12 @@ DECLARE_GPU_STAT(OMPigmentDeposit);
 DECLARE_GPU_STAT(OMPigmentFilter);
 DECLARE_GPU_STAT(OMPigmentRaster);
 DECLARE_GPU_STAT(OMPigmentShade);
-DECLARE_GPU_STAT(OMPigmentBloom);
 DECLARE_GPU_STAT(OMPigmentResolve);
 
 enum EPigmentStage
 {
 	PTransport, PRotation, PConfine, PDivergence, PJacobi, PProject,
 	PAdvect, PDeposit, PFilterX, PFilterY, PFilterZ, PShade, PResolve,
-	PBloomDown, PBloomBlurH, PBloomBlurV,
 	PStageCount
 };
 
@@ -55,22 +45,13 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER(uint32, Population)
 		SHADER_PARAMETER(uint32, Initial)
 		SHADER_PARAMETER(uint32, RandomSeed)
-		SHADER_PARAMETER(int32, BiomeMode)
-		SHADER_PARAMETER(int32, HDRMode)
-		SHADER_PARAMETER(float, BiomePeriod)
+		SHADER_PARAMETER(int32, PaletteMode)
 		SHADER_PARAMETER(float, Time)
 		SHADER_PARAMETER(float, Phase)
 		SHADER_PARAMETER(float, Fraction)
 		SHADER_PARAMETER(float, GrainSize)
 		SHADER_PARAMETER(float, Relief)
-		SHADER_PARAMETER(float, DepthOfField)
-		SHADER_PARAMETER(float, Cohesion)
-		SHADER_PARAMETER(float, BoxStrength)
-		SHADER_PARAMETER(float, BoxTone)
-		SHADER_PARAMETER(float, GlassStrength)
-		SHADER_PARAMETER(float, BloomStrength)
 		SHADER_PARAMETER(float, HasHistory)
-		SHADER_PARAMETER(FIntPoint, BloomSize)
 		SHADER_PARAMETER(FVector4f, Dynamics)
 		SHADER_PARAMETER(FVector4f, Medium)
 		SHADER_PARAMETER(FVector4f, Sun)
@@ -82,8 +63,8 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, PressureField)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, DivField)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, DensityIn)
-		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, MassIn)
-		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint4>, MassOut)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, MassIn)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, MassOut)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, ParticlesUAV)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, ParticlesSRV)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture3D<float4>, Result)
@@ -92,9 +73,7 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GBufferB)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, CurrentLit)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, PrevLit)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, BloomIn)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutputImage)
-		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, FinalOutput)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -107,14 +86,10 @@ class FPigmentVS : public FGlobalShader
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Flow)
 		SHADER_PARAMETER_SAMPLER(SamplerState, LinearSampler)
 		SHADER_PARAMETER(int32, N)
-		SHADER_PARAMETER(int32, BiomeMode)
-		SHADER_PARAMETER(float, BiomePeriod)
+		SHADER_PARAMETER(int32, PaletteMode)
 		SHADER_PARAMETER(float, Fraction)
-		SHADER_PARAMETER(float, FrameDelta)
 		SHADER_PARAMETER(float, GrainSize)
-		SHADER_PARAMETER(float, BoxStrength)
 		SHADER_PARAMETER(float, Time)
-		SHADER_PARAMETER(float, Phase)
 		SHADER_PARAMETER(FVector4f, Grade)
 		SHADER_PARAMETER(FVector3f, Camera)
 	END_SHADER_PARAMETER_STRUCT()
@@ -141,27 +116,19 @@ IMPLEMENT_GLOBAL_SHADER(FPigmentPS, "/Project/PigmentMemory.usf", "PigmentPS", S
 FPigmentControls FPigmentControls::Read()
 {
 	return {
-		FMath::Clamp(PigmentCountVar.GetValueOnGameThread(), 100000, 8000000),
-		FMath::Clamp(BiomeVar.GetValueOnGameThread(), -1, 9),
-		FMath::Clamp(BiomePeriodVar.GetValueOnGameThread(), 10.f, 600.f),
+		FMath::Clamp(PigmentCountVar.GetValueOnGameThread(), 100000, 2500000),
+		FMath::Clamp(PaletteVar.GetValueOnGameThread(), 0, 2),
 		FMath::Clamp(GrainSizeVar.GetValueOnGameThread(), .4f, 2.5f),
-		FMath::Clamp(ReliefVar.GetValueOnGameThread(), .2f, 2.5f),
-		FMath::Clamp(DoFVar.GetValueOnGameThread(), 0.f, 2.f),
-		FMath::Clamp(CohesionVar.GetValueOnGameThread(), 0.f, 2.5f),
-		FMath::Clamp(BoxVar.GetValueOnGameThread(), 0.f, 2.f),
-		FMath::Clamp(BoxToneVar.GetValueOnGameThread(), 0.f, 1.f),
-		FMath::Clamp(GlassVar.GetValueOnGameThread(), 0.f, 1.5f),
-		FMath::Clamp(BloomVar.GetValueOnGameThread(), 0.f, 2.5f),
-		FMath::Clamp(HDRVar.GetValueOnGameThread(), 0, 1)
+		FMath::Clamp(ReliefVar.GetValueOnGameThread(), .2f, 2.5f)
 	};
 }
 
 void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiquidControls& C,
 	const FLivingMatter& M, const FPigmentControls& PC, uint32 RandomSeed, float Delta, FVector3f Camera, FVector4f Grade)
 {
-	constexpr int32 DensityGrid = 64;
+	constexpr int32 DensityGrid = 128;
 	const uint32 Count = uint32(PC.Count);
-	const bool Reset = !Velocity || !Particles || !Density || RandomSeed != Seed || Grid != C.Grid || Population != Count;
+	const bool Reset = !Velocity || !Particles || RandomSeed != Seed || Grid != C.Grid || Population != Count;
 	if (Reset)
 	{
 		*this = FPigmentState{};
@@ -185,7 +152,6 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 
 	auto* V = Restore(Velocity, Grid, PF_FloatRGBA, TEXT("Pigment.Velocity"));
 	auto* P = Restore(Pressure, Grid, PF_R32_FLOAT, TEXT("Pigment.Pressure"));
-	auto* Dens = Restore(Density, DensityGrid, PF_FloatRGBA, TEXT("Pigment.VoxelGI"));
 	FRDGBufferRef ParticleBuf = Particles
 		? Graph.RegisterExternalBuffer(Particles)
 		: Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), Count * 2), TEXT("Pigment.Particles"));
@@ -201,7 +167,6 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	const auto* Shaders = GetGlobalShaderMap(GMaxRHIFeatureLevel);
 	auto* LinearClamp = TStaticSamplerState<SF_Trilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 	const FIntPoint Size = Target->Desc.Extent;
-	const FIntPoint BloomExtent(FMath::Max(1, Size.X / 4), FMath::Max(1, Size.Y / 4));
 
 	auto MakeParams = [&]()
 	{
@@ -211,22 +176,13 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		A->Population = Count;
 		A->Initial = Initial ? 1u : 0u;
 		A->RandomSeed = Seed;
-		A->BiomeMode = PC.Biome;
-		A->HDRMode = PC.HDR;
-		A->BiomePeriod = PC.BiomePeriod;
+		A->PaletteMode = PC.Palette;
 		A->Time = float(Clock);
 		A->Phase = float(Seed % 65521u) * .137f;
 		A->Fraction = float(Remainder);
 		A->GrainSize = PC.GrainSize;
 		A->Relief = PC.Relief;
-		A->DepthOfField = PC.DepthOfField;
-		A->Cohesion = PC.Cohesion;
-		A->BoxStrength = PC.BoxStrength;
-		A->BoxTone = PC.BoxTone;
-		A->GlassStrength = PC.Glass;
-		A->BloomStrength = PC.Bloom;
 		A->HasHistory = 0.f;
-		A->BloomSize = BloomExtent;
 		A->Dynamics = C.Dynamics;
 		A->Medium = M.Medium;
 		A->Sun = M.Sun;
@@ -235,7 +191,6 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		A->LinearSampler = LinearClamp;
 		A->Flow = V;
 		A->PressureField = P;
-		A->DensityIn = Dens;
 		return A;
 	};
 
@@ -251,7 +206,6 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	const FIntVector ParticleGroups = FComputeShaderUtils::GetGroupCount(int32(Count), 128);
 	const FIntVector DensityGroups = FComputeShaderUtils::GetGroupCount(FIntVector(DensityGrid), FIntVector(8, 8, 4));
 	const FIntVector ScreenGroups = FComputeShaderUtils::GetGroupCount(Size, FIntPoint(8, 8));
-	const FIntVector BloomGroups = FComputeShaderUtils::GetGroupCount(BloomExtent, FIntPoint(8, 8));
 
 	for (int32 Step = 0; Step < Steps || Initial; ++Step)
 	{
@@ -300,37 +254,6 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 			Adv->ParticlesUAV = Graph.CreateUAV(ParticleBuf);
 			RunStage(PAdvect, Adv, ParticleGroups);
 		}
-		auto* MassBuf = Graph.CreateBuffer(
-			FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32) * 4, DensityGrid * DensityGrid * DensityGrid),
-			TEXT("Pigment.VoxelColorMass"));
-		{
-			RDG_EVENT_SCOPE_STAT(Graph, OMPigmentDeposit, "Pigment.Deposit");
-			auto* Dep = MakeParams();
-			Dep->ParticlesSRV = Graph.CreateSRV(ParticleBuf);
-			Dep->MassOut = Graph.CreateUAV(MassBuf);
-			AddClearUAVPass(Graph, Dep->MassOut, 0u);
-			RunStage(PDeposit, Dep, ParticleGroups);
-		}
-		{
-			RDG_EVENT_SCOPE_STAT(Graph, OMPigmentFilter, "Pigment.Filter");
-			auto* Fx = MakeParams();
-			Fx->MassIn = Graph.CreateSRV(MassBuf);
-			Dens = Volume(DensityGrid, PF_FloatRGBA, TEXT("Pigment.VoxelGIX"));
-			Fx->Result = Graph.CreateUAV(Dens);
-			RunStage(PFilterX, Fx, DensityGroups);
-
-			auto* Fy = MakeParams();
-			Fy->DensityIn = Dens;
-			Dens = Volume(DensityGrid, PF_FloatRGBA, TEXT("Pigment.VoxelGIY"));
-			Fy->Result = Graph.CreateUAV(Dens);
-			RunStage(PFilterY, Fy, DensityGroups);
-
-			auto* Fz = MakeParams();
-			Fz->DensityIn = Dens;
-			Dens = Volume(DensityGrid, PF_FloatRGBA, TEXT("Pigment.VoxelGIZ"));
-			Fz->Result = Graph.CreateUAV(Dens);
-			RunStage(PFilterZ, Fz, DensityGroups);
-		}
 		Clock += 1.0 / 30.0;
 		Initial = false;
 	}
@@ -339,7 +262,6 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 	{
 		Graph.QueueTextureExtraction(V, &Velocity);
 		Graph.QueueTextureExtraction(P, &Pressure);
-		Graph.QueueTextureExtraction(Dens, &Density);
 	}
 
 	if (C.SkipImage)
@@ -348,7 +270,42 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		return;
 	}
 
-	// Hardware depth-tested micro-grain G-Buffer rasterization (scales cleanly to 4K 3840x2160).
+	// 128^3 density grid for volumetric self-shadowing, crevice AO, and macro relief normals.
+	auto* MassBuf = Graph.CreateBuffer(
+		FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), DensityGrid * DensityGrid * DensityGrid),
+		TEXT("Pigment.Mass"));
+	{
+		RDG_EVENT_SCOPE_STAT(Graph, OMPigmentDeposit, "Pigment.Deposit");
+		auto* Dep = MakeParams();
+		Dep->ParticlesSRV = Graph.CreateSRV(ParticleBuf);
+		Dep->MassOut = Graph.CreateUAV(MassBuf);
+		AddClearUAVPass(Graph, Dep->MassOut, 0u);
+		RunStage(PDeposit, Dep, ParticleGroups);
+	}
+
+	FRDGTextureRef Density = nullptr;
+	{
+		RDG_EVENT_SCOPE_STAT(Graph, OMPigmentFilter, "Pigment.Filter");
+		auto* Fx = MakeParams();
+		Fx->MassIn = Graph.CreateSRV(MassBuf);
+		Density = Volume(DensityGrid, PF_R16F, TEXT("Pigment.DensityX"));
+		Fx->Scalar = Graph.CreateUAV(Density);
+		RunStage(PFilterX, Fx, DensityGroups);
+
+		auto* Fy = MakeParams();
+		Fy->DensityIn = Density;
+		Density = Volume(DensityGrid, PF_R16F, TEXT("Pigment.DensityY"));
+		Fy->Scalar = Graph.CreateUAV(Density);
+		RunStage(PFilterY, Fy, DensityGroups);
+
+		auto* Fz = MakeParams();
+		Fz->DensityIn = Density;
+		Density = Volume(DensityGrid, PF_R16F, TEXT("Pigment.DensityZ"));
+		Fz->Scalar = Graph.CreateUAV(Density);
+		RunStage(PFilterZ, Fz, DensityGroups);
+	}
+
+	// Hardware depth-tested micro-grain G-Buffer rasterization.
 	auto* GBufferA = Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_FloatRGBA,
 		FClearValueBinding::Transparent, TexCreate_RenderTargetable | TexCreate_ShaderResource), TEXT("Pigment.GBufferA"));
 	auto* GBufferB = Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_FloatRGBA,
@@ -363,14 +320,10 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		Draw->Vertex.Flow = V;
 		Draw->Vertex.LinearSampler = LinearClamp;
 		Draw->Vertex.N = Grid;
-		Draw->Vertex.BiomeMode = PC.Biome;
-		Draw->Vertex.BiomePeriod = PC.BiomePeriod;
+		Draw->Vertex.PaletteMode = PC.Palette;
 		Draw->Vertex.Fraction = float(Remainder);
-		Draw->Vertex.FrameDelta = FMath::Clamp(Delta, 0.f, 0.05f);
 		Draw->Vertex.GrainSize = PC.GrainSize;
-		Draw->Vertex.BoxStrength = PC.BoxStrength;
 		Draw->Vertex.Time = float(Clock);
-		Draw->Vertex.Phase = float(Seed % 65521u) * .137f;
 		Draw->Vertex.Grade = Grade;
 		Draw->Vertex.Camera = Camera;
 		Draw->RenderTargets[0] = FRenderTargetBinding(GBufferA, ERenderTargetLoadAction::EClear);
@@ -399,58 +352,33 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		});
 	}
 
-	// Deferred linear HDR sculptural lighting + recessed 3D architectural gallery box.
+	// Deferred sculptural relief lighting with 3D self-shadowing and crevice AO.
 	auto* LitTex = Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_FloatRGBA,
-		FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("Pigment.LitHDR"));
+		FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("Pigment.Lit"));
 	{
 		RDG_EVENT_SCOPE_STAT(Graph, OMPigmentShade, "Pigment.Shade");
 		auto* Shade = MakeParams();
-		Shade->DensityIn = Dens;
+		Shade->DensityIn = Density;
 		Shade->GBufferA = GBufferA;
 		Shade->GBufferB = GBufferB;
 		Shade->OutputImage = Graph.CreateUAV(LitTex);
 		RunStage(PShade, Shade, ScreenGroups);
 	}
 
-	// Quarter-res pre-tonemap physical HDR bloom.
-	auto* BloomA = Graph.CreateTexture(FRDGTextureDesc::Create2D(BloomExtent, PF_FloatRGBA,
-		FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("Pigment.BloomA"));
-	auto* BloomB = Graph.CreateTexture(FRDGTextureDesc::Create2D(BloomExtent, PF_FloatRGBA,
-		FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("Pigment.BloomB"));
-	{
-		RDG_EVENT_SCOPE_STAT(Graph, OMPigmentBloom, "Pigment.Bloom");
-		auto* Down = MakeParams();
-		Down->CurrentLit = LitTex;
-		Down->OutputImage = Graph.CreateUAV(BloomA);
-		RunStage(PBloomDown, Down, BloomGroups);
-
-		auto* BlurH = MakeParams();
-		BlurH->BloomIn = BloomA;
-		BlurH->OutputImage = Graph.CreateUAV(BloomB);
-		RunStage(PBloomBlurH, BlurH, BloomGroups);
-
-		auto* BlurV = MakeParams();
-		BlurV->BloomIn = BloomB;
-		BlurV->OutputImage = Graph.CreateUAV(BloomA);
-		RunStage(PBloomBlurV, BlurV, BloomGroups);
-	}
-
-	// Macro DoF + temporal stabilization (linear HDR -> History) + Bloom + ACES/HDR10 tonemap -> Target.
+	// Velocity-reprojected temporal stabilization to suppress sub-pixel grain shimmer.
 	const bool bHasHistory = !Reset && History && History->GetDesc().Extent == Size;
-	auto* ResolvedHDR = Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_FloatRGBA,
-		FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("Pigment.ResolvedHDR"));
+	auto* Resolved = Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_FloatRGBA,
+		FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("Pigment.Resolved"));
 	{
 		RDG_EVENT_SCOPE_STAT(Graph, OMPigmentResolve, "Pigment.Resolve");
 		auto* Res = MakeParams();
 		Res->HasHistory = bHasHistory ? 1.f : 0.f;
-		Res->GBufferA = GBufferA;
 		Res->GBufferB = GBufferB;
 		Res->CurrentLit = LitTex;
 		Res->PrevLit = bHasHistory ? Graph.RegisterExternalTexture(History) : LitTex;
-		Res->BloomIn = BloomA;
-		Res->OutputImage = Graph.CreateUAV(ResolvedHDR);
-		Res->FinalOutput = Graph.CreateUAV(Target);
+		Res->OutputImage = Graph.CreateUAV(Resolved);
 		RunStage(PResolve, Res, ScreenGroups);
 	}
-	Graph.QueueTextureExtraction(ResolvedHDR, &History);
+	Graph.QueueTextureExtraction(Resolved, &History);
+	AddCopyTexturePass(Graph, Resolved, Target);
 }
