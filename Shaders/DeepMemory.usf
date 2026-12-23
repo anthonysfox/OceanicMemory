@@ -1,0 +1,1875 @@
+// 007 onward. Split from PigmentMemory.usf so 006 keeps compiling to the same arithmetic.
+#include "/Engine/Public/Platform.ush"
+
+#ifndef PIGMENT_STAGE
+#define PIGMENT_STAGE 0
+#endif
+
+// Shared parameters
+int N;
+int D;
+uint Population;
+uint Initial;
+uint RandomSeed;
+#ifndef EARTH_ENABLED
+#define EARTH_ENABLED 0
+#endif
+#if EARTH_ENABLED
+int EarthPass;
+#if EARTH_ENABLED >= 2
+uint PrimaryCount;
+float4 Motion;    // stillness, bloom, convergence, release
+float4 Variation; // current, light, pigment temperature, scale
+float4 Season;
+#if EARTH_ENABLED == 3
+float4 FocusParams; // x=ResolveBlend, y=FilmStrength, z=HistoryScale, w=StretchScale
+float4 FocusVertex; // x=StretchScale, y=DustScale, zw=subpixel jitter
+float4 Memory; // x=stain, y=trace pull, z=recollection, w=rest
+float4 Past;   // x=remembered time, y=trace blend rate, z=tick & 3
+float4 Act;    // x=surge, y=contours (previous surge in the vertex stage), z=figure, w=figure kind
+float4 Turn;   // x=next figure, y=progress
+float4 Stage;  // xy=centre, z=size, w=random phase
+Texture3D<float4> TraceIn;
+Texture3D<float4> KeepsakeIn;
+#endif
+#endif
+#endif
+int BiomeMode;
+float BiomePeriod;
+float Time;
+float Phase;
+float Fraction;
+float GrainSize;
+float Relief;
+float DepthOfField;
+float HasHistory;
+float4 Dynamics;
+float4 Medium;
+float4 Sun;
+float4 Grade;
+float3 Camera;
+
+SamplerState LinearSampler;
+Texture3D<float4> Flow;
+Texture3D<float4> SpinField;
+Texture3D<float> PressureField;
+Texture3D<float> DivField;
+Texture3D<float> DensityIn;
+StructuredBuffer<uint> MassIn;
+RWStructuredBuffer<uint> MassOut;
+RWStructuredBuffer<float4> ParticlesUAV;
+StructuredBuffer<float4> ParticlesSRV;
+RWTexture3D<float4> Result;
+RWTexture3D<float> Scalar;
+Texture2D<float4> GBufferA;
+Texture2D<float4> GBufferB;
+Texture2D<float4> CurrentLit;
+Texture2D<float4> PrevLit;
+Texture2D<float> PrevDepthTex;
+RWTexture2D<float4> OutputImage;
+RWTexture2D<float> DepthOut;
+
+static const float dt = 1.0 / 30.0;
+static const int3 X = int3(1, 0, 0);
+static const int3 Y = int3(0, 1, 0);
+static const int3 Z = int3(0, 0, 1);
+
+// Wide sculptural relief box filling the 16:9 viewport with deep 3D overhangs and abyssal hollows.
+static const float3 BoxScale = float3(4.30, 2.48, 2.20);
+
+uint MixBits(uint v)
+{
+    v ^= v >> 16;
+    v *= 0x7feb352du;
+    v ^= v >> 15;
+    v *= 0x846ca68bu;
+    return v ^ (v >> 16);
+}
+
+float Rand(uint key)
+{
+    return float(MixBits(key) >> 8) * (1.0 / 16777216.0);
+}
+
+// ============================================================================
+// 6-Landscape Physics & Material Profiles
+// 0: Ocean, 1: Icelandic, 2: Desert, 3: Volcanic, 4: Woodlands, 5: Aurora
+// ============================================================================
+struct FBiomePhysics
+{
+    float windX;        // horizontal wind-shear drift
+    float buoyancy;     // vertical drift (+ up, - gravity settling)
+    float confine;      // vorticity confinement multiplier
+    float shearGain;    // migrating shear layer intensity
+    float upwellZ;      // Z-billowing / convective dome strength
+    float speedScale;   // overall flow speed multiplier
+    float verticalBias; // vertical curtain stretch vs isotropic flow
+    float specGain;     // wet/glacial specular vs dry matte
+    float emissiveGain; // incandescent magma / aurora glow on crests
+    float grainScale;   // per-biome grain radius multiplier
+    float3 keyTint;     // key light color temperature
+    float3 ambLow;      // deep shadow tint
+    float3 ambHigh;     // upper sky fill tint
+    float3 crestColor;  // sunlit ridge crest tint
+};
+
+FBiomePhysics getSingleBiome(int b)
+{
+    FBiomePhysics p;
+    if (b == 1)
+    {
+        // 1: Icelandic (Basalt, Glacier & Geothermal)
+        p.windX = 0.25; p.buoyancy = -0.009; p.confine = 0.85; p.shearGain = 1.38;
+        p.upwellZ = 1.35; p.speedScale = 0.88; p.verticalBias = 0.15;
+        p.specGain = 1.32; p.emissiveGain = 0.04; p.grainScale = 1.00;
+        p.keyTint = float3(1.04, 1.08, 1.14);
+        p.ambLow  = float3(0.014, 0.020, 0.032);
+        p.ambHigh = float3(0.095, 0.165, 0.235);
+        p.crestColor = float3(0.92, 0.96, 1.00);
+    }
+    else if (b == 2)
+    {
+        // 2: Desert (Wind-Sculpted Dunes)
+        p.windX = 1.75; p.buoyancy = -0.013; p.confine = 0.45; p.shearGain = 1.25;
+        p.upwellZ = 0.85; p.speedScale = 1.05; p.verticalBias = -0.25;
+        p.specGain = 0.36; p.emissiveGain = 0.00; p.grainScale = 0.88;
+        p.keyTint = float3(1.18, 1.02, 0.82);
+        p.ambLow  = float3(0.038, 0.016, 0.024);
+        p.ambHigh = float3(0.185, 0.110, 0.065);
+        p.crestColor = float3(0.99, 0.90, 0.72);
+    }
+    else if (b == 3)
+    {
+        // 3: Volcanic (Basalt Caldera & Magma Seams)
+        p.windX = 0.10; p.buoyancy = 0.008; p.confine = 0.65; p.shearGain = 1.15;
+        p.upwellZ = 1.85; p.speedScale = 0.72; p.verticalBias = 0.10;
+        p.specGain = 0.62; p.emissiveGain = 1.35; p.grainScale = 1.08;
+        p.keyTint = float3(1.15, 0.88, 0.70);
+        p.ambLow  = float3(0.022, 0.006, 0.004);
+        p.ambHigh = float3(0.110, 0.038, 0.018);
+        p.crestColor = float3(1.00, 0.68, 0.22);
+    }
+    else if (b == 4)
+    {
+        // 4: Woodlands (Canopy, Moss & Dappled Amber)
+        p.windX = 0.35; p.buoyancy = 0.011; p.confine = 1.18; p.shearGain = 0.82;
+        p.upwellZ = 1.05; p.speedScale = 0.82; p.verticalBias = 0.28;
+        p.specGain = 0.48; p.emissiveGain = 0.02; p.grainScale = 1.04;
+        p.keyTint = float3(1.14, 1.08, 0.86);
+        p.ambLow  = float3(0.010, 0.024, 0.012);
+        p.ambHigh = float3(0.078, 0.145, 0.068);
+        p.crestColor = float3(0.92, 0.94, 0.64);
+    }
+    else if (b == 5)
+    {
+        // 5: Aurora (Polar Night Vertical Curtains)
+        p.windX = 0.95; p.buoyancy = 0.018; p.confine = 0.52; p.shearGain = 1.10;
+        p.upwellZ = 0.90; p.speedScale = 0.96; p.verticalBias = 0.92;
+        p.specGain = 0.78; p.emissiveGain = 0.85; p.grainScale = 0.94;
+        p.keyTint = float3(0.86, 1.08, 1.12);
+        p.ambLow  = float3(0.008, 0.008, 0.032);
+        p.ambHigh = float3(0.045, 0.140, 0.175);
+        p.crestColor = float3(0.68, 1.00, 0.90);
+    }
+    else
+    {
+        // 0: Ocean (Abyssal Current)
+        p.windX = 0.45; p.buoyancy = 0.000; p.confine = 1.00; p.shearGain = 1.00;
+        p.upwellZ = 1.25; p.speedScale = 1.00; p.verticalBias = 0.00;
+        p.specGain = 1.00; p.emissiveGain = 0.00; p.grainScale = 1.00;
+        p.keyTint = float3(1.08, 1.04, 0.99);
+        p.ambLow  = float3(0.012, 0.032, 0.100);
+        p.ambHigh = float3(0.050, 0.160, 0.300);
+        p.crestColor = float3(0.88, 0.97, 0.99);
+    }
+    return p;
+}
+
+void getBiomeCycle(float t, out int b0, out int b1, out float blend)
+{
+    if (BiomeMode >= 0)
+    {
+        b0 = clamp(BiomeMode, 0, 5);
+        b1 = b0;
+        blend = 0.0;
+        return;
+    }
+    #if EARTH_ENABLED >= 2
+    if (EarthPass >= 7)
+    {
+        b0 = int(Season.x);
+        b1 = int(Season.y);
+        blend = Season.z;
+        return;
+    }
+#endif
+    float period = max(BiomePeriod, 10.0);
+#if EARTH_ENABLED
+    if (EarthPass >= 3) t += period * (0.084*(sin(2.17*t/period + Phase)-sin(Phase)) + 0.047*sin(3.87*t/period));
+#endif
+    float cyc = fmod(max(t, 0.0) / period, 6.0);
+    b0 = int(floor(cyc)) % 6;
+    b1 = (b0 + 1) % 6;
+    // Hold each landscape for ~62% of its period, then sweep organically into the next.
+    blend = smoothstep(0.62, 1.0, frac(cyc));
+}
+
+FBiomePhysics getActiveBiomePhysics(float t)
+{
+    int b0, b1;
+    float w;
+    getBiomeCycle(t, b0, b1, w);
+    FBiomePhysics a = getSingleBiome(b0);
+    if (w <= 0.001 || b0 == b1) return a;
+    FBiomePhysics b = getSingleBiome(b1);
+    FBiomePhysics r;
+    r.windX        = lerp(a.windX, b.windX, w);
+    r.buoyancy     = lerp(a.buoyancy, b.buoyancy, w);
+    r.confine      = lerp(a.confine, b.confine, w);
+    r.shearGain    = lerp(a.shearGain, b.shearGain, w);
+    r.upwellZ      = lerp(a.upwellZ, b.upwellZ, w);
+    r.speedScale   = lerp(a.speedScale, b.speedScale, w);
+    r.verticalBias = lerp(a.verticalBias, b.verticalBias, w);
+    r.specGain     = lerp(a.specGain, b.specGain, w);
+    r.emissiveGain = lerp(a.emissiveGain, b.emissiveGain, w);
+    r.grainScale   = lerp(a.grainScale, b.grainScale, w);
+    r.keyTint      = lerp(a.keyTint, b.keyTint, w);
+    r.ambLow       = lerp(a.ambLow, b.ambLow, w);
+    r.ambHigh      = lerp(a.ambHigh, b.ambHigh, w);
+    r.crestColor   = lerp(a.crestColor, b.crestColor, w);
+    return r;
+}
+
+// Stratified 6-stop linear RGB palette per landscape (0..1 stratum).
+float3 sampleBiomePalette(int biome, float s, float grainVar)
+{
+    s = saturate(s);
+    float3 c0, c1, c2, c3, c4, c5;
+    if (biome == 1)
+    {
+        // Icelandic: obsidian basalt -> wet slate -> glacial ice blue -> geothermal teal -> volcanic moss -> snow crest
+        c0 = float3(0.008, 0.010, 0.014);
+        c1 = float3(0.036, 0.048, 0.064);
+        c2 = float3(0.068, 0.185, 0.275);
+        c3 = float3(0.110, 0.425, 0.470);
+        c4 = float3(0.240, 0.495, 0.340);
+        c5 = float3(0.900, 0.955, 0.990);
+    }
+    else if (biome == 2)
+    {
+        // Desert: umber-violet shadow -> burnt sienna -> terracotta -> warm ochre -> sunlit gold -> pale quartz
+        c0 = float3(0.032, 0.012, 0.018);
+        c1 = float3(0.185, 0.052, 0.024);
+        c2 = float3(0.420, 0.145, 0.042);
+        c3 = float3(0.680, 0.345, 0.095);
+        c4 = float3(0.880, 0.610, 0.240);
+        c5 = float3(0.980, 0.890, 0.680);
+    }
+    else if (biome == 3)
+    {
+        // Volcanic: charred obsidian -> dark ash -> deep iron-crimson -> molten magma -> bright amber -> fissure gold
+        c0 = float3(0.006, 0.005, 0.006);
+        c1 = float3(0.028, 0.022, 0.024);
+        c2 = float3(0.145, 0.018, 0.008);
+        c3 = float3(0.580, 0.085, 0.012);
+        c4 = float3(0.960, 0.340, 0.028);
+        c5 = float3(1.000, 0.820, 0.260);
+    }
+    else if (biome == 4)
+    {
+        // Woodlands: deep pine-black -> forest moss -> lichen sage -> fern emerald -> bark umber -> dappled amber
+        c0 = float3(0.004, 0.016, 0.008);
+        c1 = float3(0.018, 0.072, 0.026);
+        c2 = float3(0.055, 0.195, 0.068);
+        c3 = float3(0.135, 0.385, 0.115);
+        c4 = float3(0.390, 0.440, 0.125);
+        c5 = float3(0.880, 0.780, 0.320);
+    }
+    else if (biome == 5)
+    {
+        // Aurora: midnight void -> nocturnal indigo -> aurora emerald -> glacial cyan -> polar violet -> starlight
+        c0 = float3(0.004, 0.006, 0.026);
+        c1 = float3(0.018, 0.025, 0.115);
+        c2 = float3(0.020, 0.440, 0.290);
+        c3 = float3(0.065, 0.740, 0.640);
+        c4 = float3(0.420, 0.260, 0.760);
+        c5 = float3(0.840, 0.980, 0.950);
+    }
+    else
+    {
+        // Ocean: abyssal navy -> deep indigo -> cerulean -> vivid turquoise -> sea emerald -> pearl crest
+        c0 = float3(0.002, 0.008, 0.044);
+        c1 = float3(0.006, 0.044, 0.175);
+        c2 = float3(0.008, 0.195, 0.365);
+        c3 = float3(0.012, 0.455, 0.445);
+        c4 = float3(0.095, 0.720, 0.690);
+        c5 = float3(0.880, 0.970, 0.990);
+    }
+
+    float t = s * 5.0;
+    float3 col;
+    if (t < 1.0)      col = lerp(c0, c1, smoothstep(0.0, 1.0, t));
+    else if (t < 2.0) col = lerp(c1, c2, smoothstep(0.0, 1.0, t - 1.0));
+    else if (t < 3.0) col = lerp(c2, c3, smoothstep(0.0, 1.0, t - 2.0));
+    else if (t < 4.0) col = lerp(c3, c4, smoothstep(0.0, 1.0, t - 3.0));
+    else              col = lerp(c4, c5, smoothstep(0.0, 1.0, t - 4.0));
+
+    col *= (0.93 + 0.15 * grainVar);
+    return col;
+}
+
+#if EARTH_ENABLED == 3
+// 011: A broad swell carries whatever is there out of the box, toward the viewer.
+float swellDepth(float2 xy, float height)
+{
+    float2 q = (xy - Stage.xy) / (float2(1.18, 0.82) * Stage.z);
+    return -1.62 * height * exp(-dot(q, q));
+}
+
+// 012: A slow, warped relief whose level lines the pigment can settle on.
+float chart(float3 p)
+{
+    float2 q = p.xy * float2(1.72, 1.0) * Stage.z;
+    float s = Stage.w;
+    q += 0.12*sin(q.yx*5.1 + float2(0.09*Time + s, 1.7*s - 0.07*Time)) + 0.045*sin(q.yx*12.7 + s + 0.11*Time);
+    return 9.0*length(q - Stage.xy*0.32) + 2.1*sin(q.x*4.3 + s) * cos(q.y*5.2 - 0.05*Time) + 1.8*p.z;
+}
+
+// 013: Forms the ocean might half remember. World units, centred on the origin.
+float3 form(int kind, float a, float b, float pick)
+{
+    float t = Time, tau = 6.2831853;
+    float3 p;
+    if (kind == 0)
+    {
+        // A chambered shell
+        // Even coverage: the outer whorl has most of the skin.
+        float top = 5.6*3.14159, th = max(0.0, top + log(lerp(0.0016, 1.0, a))/0.36), r = 0.66*exp(0.18*(th - top));
+        float tube = 0.40*r*(1.0 + 0.05*sin(th*15.0)), ph = b*tau;
+        p = float3((r + tube*cos(ph))*cos(th), (r + tube*cos(ph))*sin(th), tube*sin(ph));
+        p.xy += float2(0.10, 0.06);
+    }
+    else if (kind == 1)
+    {
+        // A medusa, bell and trailing threads
+        float beat = 0.5 + 0.5*sin(t*0.95);
+        if (pick < 0.62)
+        {
+            float th = 1.72*sqrt(a), ph = b*tau;
+            float r = 0.72*sin(th)*(1.0 - 0.16*beat*th*0.6)*(1.0 + 0.05*cos(8.0*ph)*th);
+            p = float3(r*cos(ph), 0.34 + (0.52 + 0.08*beat)*cos(th), r*sin(ph));
+        }
+        else
+        {
+            float j = floor(a*17.0), ph = j/17.0*tau, r = 0.50*(0.35 + 0.65*Rand(uint(j) + 5u));
+            float sway = 0.16*b*sin(4.6*b - 0.9*t + j*1.7);
+            p = float3(r*cos(ph)*(1.0 - 0.3*b) + sway, 0.36 - 1.45*b*(0.6 + 0.4*Rand(uint(j) + 40u)), r*sin(ph) + 0.6*sway);
+        }
+    }
+    else if (kind == 2)
+    {
+        // A bloom of folded petals
+        // Petals set at the golden angle, breathing open
+        float j = floor(a*46.0), u = frac(a*46.0), w = 2.0*b - 1.0, ph = j*2.39996;
+        float ring = sqrt((j + 0.6)/46.0), open = 0.86 + 0.14*sin(t*0.37 - 2.2*ring);
+        float2 dir = float2(cos(ph), sin(ph));
+        float rad = (0.60*ring + 0.34*u*(0.35 + 0.65*ring))*open, wide = 0.21*(0.35 + 0.65*ring)*pow(sin(3.14159*min(0.985, 0.10 + 0.88*u)), 0.7);
+        p = float3(dir*rad + float2(-dir.y, dir.x)*w*wide, -0.44*(1.0 - ring) - 0.30*u*u*(1.0 - 0.7*ring) + 0.11*w*w + 0.10);
+    }
+    else if (kind == 3)
+    {
+        // A ray, wings lifting in turn
+        if (pick < 0.94)
+        {
+            float u = 2.0*a - 1.0, w = abs(u), chord = 0.86*pow(1.0 - pow(w, 1.7), 0.8) + 0.02;
+            p = float3(1.42*u, (b - 0.42)*chord - 0.20*w*w, 0.0);
+            float lift = sin(1.05*t - 1.9*w)*pow(w, 1.4);
+            p.z = -0.40*lift - 0.13*(1.0 - w)*sin(b*3.14159);
+            p.y += 0.30*lift;
+        }
+        else p = float3(0.10*sin(3.0*a - t*0.8)*a, -0.36 - 0.95*a, 0.05*sin(b*tau));
+    }
+    else
+    {
+        // A great ribcage, spine arched above
+        float j = floor(a*15.0), x = lerp(-1.32, 1.28, a);
+        float arch = 0.42 - 0.24*x*x;
+        if (pick < 0.24) p = float3(x, arch + 0.055*sin(b*tau)*(1.0 + 0.5*cos(a*15.0*tau)), 0.055*cos(b*tau));
+        else
+        {
+            float jx = lerp(-1.12, 1.02, j/14.0), r = 0.60*pow(sin(3.14159*(j + 1.6)/17.0), 0.75);
+            float an = 2.35*b, side = frac(pick*37.0) < 0.5 ? -1.0 : 1.0;
+            p = float3(jx - 0.24*b*b + 0.018*sin(pick*900.0), 0.42 - 0.24*jx*jx - r*(1.0 - cos(an))*0.82, side*r*sin(an) + 0.018*cos(pick*700.0));
+        }
+    }
+    // Turn slowly, so the outline keeps offering another reading.
+    float yaw = (kind == 0 || kind == 2 ? 0.30 : 0.58)*sin(0.085*t + Stage.w) + (kind == 1 ? 0.0 : 0.12), roll = 0.24*sin(0.061*t + 2.0*Stage.w);
+    p.xz = float2(p.x*cos(yaw) - p.z*sin(yaw), p.x*sin(yaw) + p.z*cos(yaw));
+    p.xy = float2(p.x*cos(roll) - p.y*sin(roll), p.x*sin(roll) + p.y*cos(roll));
+    // Water still moves through it.
+    p += 0.055*sin(p.yzx*4.3 + float3(0.41, -0.33, 0.37)*t + Stage.w);
+    return p*Stage.z + float3(Stage.xy*0.55, -0.36);
+}
+
+float3 figure(int kind, float a, float b, float pick)
+{
+    float3 p = form(kind, a, b, pick);
+    if (EarthPass >= 19 && Turn.y > 0.0)
+    {
+        // Each part sets off at its own moment, so both forms are briefly present.
+        float go = smoothstep(0.0, 1.0, saturate(Turn.y*1.7 - 0.7*(0.5 + 0.5*sin(a*7.0 + 4.0*b + Stage.w))));
+        if (go > 0.0)
+        {
+            float3 next = form(int(Turn.x), a, b, pick);
+            float2 mid = 0.5*(p.xy + next.xy);
+            p = lerp(p, next, go) + float3(-mid.y, mid.x, -0.35) * 0.55*sin(3.14159*go);
+        }
+    }
+    return p;
+}
+
+// Keep the figure worn away in places. It should never quite arrive.
+float eroded(float a, float b, float pick)
+{
+    float n = sin(a*19.0 + Stage.w) * sin(b*13.0 + 2.0*Stage.w + 3.0*a) + 0.45*sin(a*47.0 - b*31.0);
+    return step(frac(pick*53.0), 0.84*smoothstep(-1.30, -0.05, n));
+}
+#endif
+
+uint PrimaryPopulation() { return Population - Population/9u; }
+
+float3 velocity(float3 uv)
+{
+    float h = 0.5 / float(N);
+    return float3(
+        Flow.SampleLevel(LinearSampler, uv - float3(h, 0, 0), 0).x,
+        Flow.SampleLevel(LinearSampler, uv - float3(0, h, 0), 0).y,
+        Flow.SampleLevel(LinearSampler, uv - float3(0, 0, h), 0).z);
+}
+
+float activity()
+{
+    return smoothstep(-1.1, 1.3, sin(0.27 * Time + Phase) + 0.65 * sin(0.119 * Time + 1.4) + 0.32 * cos(0.47 * Time));
+}
+
+// Biome-coupled 3D architectural fluid forcing: each landscape physically alters how the fluid moves.
+#if EARTH_ENABLED
+// Seeded windows have silent margins so an event never jumps at a boundary.
+float earthEvent(int kind)
+{
+    if (EarthPass < 3) return 0;
+    uint slot = uint(Time / 58.0);
+    uint seedKey = MixBits(RandomSeed + slot * 79u);
+    if (int((slot * 3u + RandomSeed) % 5u) != kind) return 0;
+    #if EARTH_ENABLED >= 2
+    if (EarthPass >= 7 && Rand(seedKey + 2u) < 0.18) return 0;
+#endif
+    float local = Time - 58.0 * slot - (14.0 + 29.0 * Rand(seedKey));
+    return 1.0 - smoothstep(0.0, 8.0 + 5.0 * Rand(seedKey + 1u), abs(local));
+}
+
+float breath(float t)
+{
+    float slow = sin(0.06478*t + Phase);
+    return smoothstep(-0.78, 0.78, 0.44*sin(0.3696*t + slow) +
+        0.36*cos(0.1461*t + Phase) + 0.2*slow);
+}
+
+#endif
+float3 tide(float3 p)
+{
+    float t = Time;
+    float a = activity();
+    FBiomePhysics bp = getActiveBiomePhysics(t);
+
+    #if EARTH_ENABLED >= 2
+    if (EarthPass >= 6)
+        p *= 0.92 + 0.21*sin(t*0.025 + Phase) + 0.14*Variation.w;
+#endif
+    float3 q = p + 0.085 * sin(p.yzx * 6.2 + t * float3(0.19, -0.24, 0.15) + Phase);
+
+    // Base large-scale architectural billows.
+    float3 u = 1.15 * sin(q.yzx * float3(4.2, 5.1, 3.8) + t * float3(0.18, -0.25, 0.21) + Phase);
+    u += 0.82 * cos(q.zxy * float3(6.8, 5.8, 7.2) + t * float3(-0.19, 0.28, 0.16) + Phase * 0.41);
+    u += (0.34 + a * 0.54) * sin(13.5 * q.zxy + 1.6 * cos(q.yzx * 8.5 - t * 0.31) + t * 0.42);
+    u += (0.16 + a * 0.28) * cos(28.0 * q.yzx + sin(18.0 * q.zxy + t * 0.48) + Phase);
+
+    // Migrating shear plane (stronger in Icelandic & Desert, gentler in Woodlands).
+    float shear = sin(6.5 * q.y + 4.2 * q.z + 0.25 * t) + 0.62 * cos(7.8 * q.x - 0.16 * t + Phase);
+    float active = exp(-2.5 * shear * shear);
+    u += active * bp.shearGain * (0.72 * sin(q.zxy * 22.0 + q.yzx * 7.0 + 0.31 * t)
+                                + 0.28 * cos(q.yzx * 42.0 + sin(q.zxy * 21.0 + 0.24 * t) - 0.39 * t));
+
+    // Broad slow circulation + landscape-specific directional forces:
+    // - Desert: horizontal wind-shear dune sculpting
+    // - Aurora: tall swaying vertical magnetic curtains
+    // - Volcanic: heavy Z-convective upwelling domes
+    // - Woodlands: gentle rising canopy billows
+    u.xy += float2(-p.y, p.x) * float2(2.1, 3.6) * sin(t * 0.16 + Phase * 0.7);
+    u.x  += bp.windX * (1.2 + 0.65 * sin(7.0 * p.y + 0.24 * t + Phase));
+    u.y  += bp.verticalBias * 1.35 * sin(8.5 * p.x + 0.31 * t + Phase);
+    u.z  += bp.upwellZ * 1.25 * sin(4.5 * p.x - 3.2 * p.y + 0.22 * t + Phase);
+    u    += float3(p.x, -p.y, 0.0) * 1.8 * cos(0.26 * t + Phase);
+
+    // Gentle sculptural ridge cohesion: keep bold overhangs and shifting dark cavities alive over minutes.
+    float2 voidCenter = float2(0.32 * sin(0.14 * t + Phase), 0.24 * cos(0.11 * t + 1.5));
+    float2 dv = p.xy - voidCenter;
+    float d2 = dot(dv, dv);
+    u.xy += dv * (0.95 * exp(-d2 * 14.0));
+
+    float3 flowVec = u * float3(0.036, 0.050, 0.048) * (0.55 + 0.55 * a) * bp.speedScale * Dynamics.x;
+    flowVec.y += bp.buoyancy;
+#if EARTH_ENABLED
+    flowVec *= 0.57;
+    if (EarthPass >= 2)
+    {
+        float swell = breath(t);
+        flowVec += float3(-p.y, p.x, 0) * (0.055 * sin(0.12*t + Phase));
+        flowVec *= (0.36 + 0.83*swell) * (1.0 - 0.94*earthEvent(4));
+    }
+#endif
+    #if EARTH_ENABLED >= 2
+    if (EarthPass >= 6)
+    {
+        flowVec.x += 0.026*Variation.x*cos(p.y*6 + 0.071*t);
+        flowVec.y += 0.019*Motion.y*cos(p.x*8 - 0.11*t);
+        flowVec *= 1.0 - 0.88*Motion.x;
+    }
+#endif
+    return flowVec;
+}
+
+// Spawn a particle on 2 sculpted undulating 3D ribbons, carrying its birth landscape biome + stratum.
+void spawnParticle(uint key, float t, out float3 uv, out float packedBiomeStratum)
+{
+#if EARTH_ENABLED
+    t *= 0.34;
+#endif
+    float u = Rand(key + 1u);
+    float v = Rand(key + 2u);
+    float sheetPick = Rand(key + 3u);
+    float thick = (Rand(key + 4u) + Rand(key + 5u) - 1.0);
+    float edgeSpray = pow(Rand(key + 6u), 6.0);
+
+    // Determine which landscape this newly born ribbon carries (coherent wave front during transitions!).
+    int b0, b1;
+    float blend;
+#if EARTH_ENABLED
+    getBiomeCycle(Time, b0, b1, blend);
+#else
+    getBiomeCycle(t, b0, b1, blend);
+#endif
+    float frontWave = u + 0.18 * sin(6.0 * v + 0.4 * t) + 0.08 * (Rand(key + 19u) - 0.5);
+    int chosenBiome = (blend > 0.001 && frontWave < blend * 1.15) ? b1 : b0;
+
+    // Aurora biases ribbons more vertically; Desert biases more horizontally.
+    float tilt = 0.62 * sin(0.093 * t + Phase) + 0.31 * cos(0.151 * t + 1.2);
+    if (chosenBiome == 2) tilt *= 0.35;         // Desert: horizontal sweeping dunes
+    else if (chosenBiome == 5) tilt = 1.48 + 0.18 * sin(0.14 * t + Phase); // Aurora: tall vertical curtains
+    float cs = cos(tilt), sn = sin(tilt);
+
+    float sheet = sheetPick < 0.54 ? 0.0 : 1.0;
+    float a = (u - 0.5) * 1.12;
+    float widthMod = 0.24 + 0.13 * sin(5.2 * a + 0.23 * t + sheet * 2.4 + Phase)
+                          + 0.06 * cos(11.0 * a - 0.19 * t + sheet * 1.7);
+    float b = (v - 0.5) * 2.0 * widthMod;
+
+    float spineY = (sheet < 0.5 ? -0.15 : 0.17)
+                 + 0.21 * sin(3.6 * a + 0.21 * t + sheet * 3.1 + Phase)
+                 + 0.11 * cos(7.4 * a - 0.17 * t + sheet * 1.9);
+#if EARTH_ENABLED
+
+    {
+        b *= 0.84;
+        spineY = lerp(spineY, (sheet - 0.5)*0.20, 0.36);
+    }
+    if (EarthPass >= 2)
+    {
+        float arc = 8.0*a + t*0.105 + Phase + sheet*2.4;
+        float fold = sin(arc + 0.9*sin(arc));
+        if (chosenBiome == 0) { a += 0.065*cos(arc + 5*b); spineY += 0.085*fold; }
+        if (chosenBiome == 1) spineY += 0.066*tanh(5*sin(arc*1.7 + 2*b));
+        if (chosenBiome == 2) spineY = 0.32*(sheet-0.5) + 0.10*fold + 0.038*cos(arc*2.0);
+        if (chosenBiome == 3) spineY += 0.14*pow(saturate(cos(arc)), 4);
+        if (chosenBiome == 4) { spineY += 0.095*abs(sin(arc*1.8)); a += 0.045*sin(14*b+arc); }
+        if (chosenBiome == 5) { b *= 0.44; spineY += 0.064*sin(arc*3 + 4*b); }
+        spineY += (sheet-0.5)*0.062*(1.0-breath(Time));
+    }
+#endif
+    #if EARTH_ENABLED >= 2
+    if (EarthPass >= 6)
+    {
+        // Change the cross-section itself, so a silhouette carries its landscape.
+        float ridge = 9*a + 2.8*sheet + Phase + t*0.23;
+        float offset = v-0.5;
+        if (chosenBiome == 0) { a += 0.043*sin(5*offset + ridge); b += 0.035*cos(5*offset + ridge); }
+        if (chosenBiome == 1) a += 0.038*tanh(12*sin(1.9*ridge+offset));
+        if (chosenBiome == 2) b = b*0.77 - 0.06*abs(sin(ridge+offset)) + 0.026*offset;
+        if (chosenBiome == 3) b += 0.078*exp(-16*offset*offset)*sin(1.7*ridge);
+        if (chosenBiome == 4) a += sign(offset)*0.052*smoothstep(-0.12,0.18,b)*sin(2.5*ridge);
+        if (chosenBiome == 5) b += 0.038*sin(4*ridge+offset+0.36*t);
+        b *= 1.0 + 0.25*Motion.y + 0.15*Variation.w;
+        spineY *= 1.0 - 0.41*Motion.z + 0.15*Motion.w;
+    }
+#endif
+    float2 r = float2(a, spineY + b);
+
+    float x = clamp(0.5 + r.x * cs - r.y * sn, 0.015, 0.985);
+    float y = clamp(0.5 + r.x * sn + r.y * cs, 0.015, 0.985);
+
+    float waveZ = 0.22 * sin(5.4 * r.x + 2.8 * r.y + 0.24 * t + sheet * 2.1 + Phase)
+                + 0.11 * cos(10.5 * r.y - 4.6 * r.x - 0.18 * t + sheet * 1.3)
+                + 0.045 * sin(19.0 * r.x + 15.0 * r.y + 0.31 * t);
+    float baseZ = sheet < 0.5 ? 0.42 : 0.60;
+    float sheetThick = 0.022 + 0.075 * edgeSpray;
+    float z = clamp(baseZ + waveZ + thick * sheetThick, 0.08, 0.92);
+
+    uv = float3(x, y, z);
+
+    // Coherent stratified color bands (capped at 0.84 so crests stay anchored to 3D geometry;
+    // Volcanic keeps dark obsidian crust with narrow bright magma seams).
+    float bandPhase = 7.2 * (v - 0.5) + 2.5 * sin(4.6 * a + 0.21 * t + sheet * 1.9 + Phase)
+                    + 1.15 * cos(9.8 * a - 0.15 * t) + sheet * 1.65;
+    float waveBand = 0.5 + 0.5 * sin(bandPhase);
+    float ribbon = smoothstep(0.12, 0.88, waveBand);
+    float seam = exp(-pow((frac(bandPhase * 0.3183 + 0.25) - 0.5) * 14.0, 2.0));
+    float frontBoost = smoothstep(0.80, 0.18, z);
+
+    float stratum;
+    if (chosenBiome == 3)
+    {
+        // Volcanic: mostly dark obsidian/ash crust with glowing magma fractures along seams.
+        stratum = saturate(ribbon * 0.34 + seam * (0.48 + 0.14 * frontBoost));
+    }
+    else
+    {
+        stratum = saturate(ribbon * (0.56 + 0.24 * frontBoost) + (1.0 - sheet) * 0.09 + seam * 0.16);
+    }
+    stratum = clamp(stratum, 0.002, 0.86);
+#if EARTH_ENABLED
+    // Mark narrow bands for prolonged survival without changing the particle layout.
+    bool relic = EarthPass >= 3 && abs(v - 0.48 - 0.13*sin(a*9 + sheet)) < 0.0035;
+    packedBiomeStratum = float(chosenBiome) + (relic ? 6.72 : stratum);
+#else
+    packedBiomeStratum = float(chosenBiome) + stratum;
+#endif
+}
+
+// ============================================================================
+// Compute Stages (0..12)
+// ============================================================================
+#if PIGMENT_STAGE == 6 || PIGMENT_STAGE == 7 || PIGMENT_STAGE == 13
+[numthreads(128, 1, 1)]
+#elif PIGMENT_STAGE == 11 || PIGMENT_STAGE == 12
+[numthreads(8, 8, 1)]
+#else
+[numthreads(8, 8, 4)]
+#endif
+void PigmentMain(uint3 id : SV_DispatchThreadID)
+{
+#if PIGMENT_STAGE < 6
+    int3 i = int3(id);
+    if (any(i >= N)) return;
+    float3 uv = (float3(i) + 0.5) / float(N);
+#endif
+
+#if PIGMENT_STAGE == 0
+    // Fluid Transport
+    float3 p = uv - 0.5;
+    float h = 0.5 / float(N);
+    float3 advected;
+    advected.x = Flow.SampleLevel(LinearSampler, uv - dt * velocity(uv + float3(h, 0, 0)), 0).x;
+    advected.y = Flow.SampleLevel(LinearSampler, uv - dt * velocity(uv + float3(0, h, 0)), 0).y;
+    advected.z = Flow.SampleLevel(LinearSampler, uv - dt * velocity(uv + float3(0, 0, h)), 0).z;
+    float3 driven = lerp(advected, tide(p), Initial ? 0.78 : 0.036);
+    float3 wall = smoothstep(0.43, 0.50, abs(p));
+    Result[i] = float4(driven * (1.0 - 0.24 * wall), 0.0);
+
+#elif PIGMENT_STAGE == 1
+    // Curl / Vorticity
+    float3 dx = Flow[min(i + X, N - 1)].xyz - Flow[max(i - X, 0)].xyz;
+    float3 dy = Flow[min(i + Y, N - 1)].xyz - Flow[max(i - Y, 0)].xyz;
+    float3 dz = Flow[min(i + Z, N - 1)].xyz - Flow[max(i - Z, 0)].xyz;
+    float3 w = 0.5 * float3(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x);
+    Result[i] = float4(w, length(w));
+
+#elif PIGMENT_STAGE == 2
+    // Biome-modulated Vorticity Confinement
+    FBiomePhysics bp = getActiveBiomePhysics(Time);
+    float3 g = float3(
+        SpinField[min(i + X, N - 1)].w - SpinField[max(i - X, 0)].w,
+        SpinField[min(i + Y, N - 1)].w - SpinField[max(i - Y, 0)].w,
+        SpinField[min(i + Z, N - 1)].w - SpinField[max(i - Z, 0)].w);
+    float3 v = Flow[i].xyz + (0.028 + 0.040 * activity()) * Dynamics.y * bp.confine
+             * cross(g * rsqrt(dot(g, g) + 0.000013), SpinField[i].xyz);
+    float strength = smoothstep(0.002, 0.012, SpinField[i].w) * (1.0 - smoothstep(0.018, 0.05, SpinField[i].w));
+    v += Dynamics.y * bp.confine * 0.055 * strength * cross(g * rsqrt(dot(g, g) + 0.000006), SpinField[i].xyz);
+    Result[i] = float4(clamp(v, -0.24, 0.24) * float3(i < N - 1), 0.0);
+
+#elif PIGMENT_STAGE == 3
+    // Divergence
+    Scalar[i] = dot(Flow[i].xyz, 1.0)
+              - (i.x > 0 ? Flow[i - X].x : 0.0)
+              - (i.y > 0 ? Flow[i - Y].y : 0.0)
+              - (i.z > 0 ? Flow[i - Z].z : 0.0);
+
+#elif PIGMENT_STAGE == 4
+    // Jacobi Pressure Solve
+    float sum = PressureField[min(i + X, N - 1)] + PressureField[max(i - X, 0)]
+              + PressureField[min(i + Y, N - 1)] + PressureField[max(i - Y, 0)]
+              + PressureField[min(i + Z, N - 1)] + PressureField[max(i - Z, 0)];
+    Scalar[i] = lerp(PressureField[i], (sum - DivField[i]) / 6.0, 0.86);
+
+#elif PIGMENT_STAGE == 5
+    // Pressure Projection
+    float3 grad = float3(
+        PressureField[min(i + X, N - 1)],
+        PressureField[min(i + Y, N - 1)],
+        PressureField[min(i + Z, N - 1)]) - PressureField[i];
+    Result[i] = float4((Flow[i].xyz - grad) * float3(i < N - 1), 0.0);
+
+#elif PIGMENT_STAGE == 6
+    // Coherent RK2 advection of 1.4M Lagrangian micro-grains
+    uint pid = id.x;
+    if (pid >= Population) return;
+    uint key = MixBits(pid + RandomSeed * 2657u);
+    float life = 11.0 + 10.0 * Rand(key + 9u);
+
+    float4 pa, va;
+    if (Initial)
+    {
+        float3 uv0;
+        float packedBS;
+        spawnParticle(key, Time, uv0, packedBS);
+        float age0 = Rand(key + 7u);
+        pa = float4(uv0, age0);
+        va = float4(velocity(uv0), packedBS);
+    }
+    else
+    {
+        pa = ParticlesUAV[pid * 2u];
+        va = ParticlesUAV[pid * 2u + 1u];
+#if EARTH_ENABLED
+        life = va.w >= 6 ? 128.0 : life*0.62;
+#endif
+        #if EARTH_ENABLED >= 2
+        bool dust = pid >= Population - Population/9u;
+        if (dust) life = 9.0 + Rand(key+4u)*8;
+        else life *= 1.0 + 5.0*Motion.x;
+#endif
+        pa.w += dt / life;
+
+        bool outOfBounds = any(pa.xyz < 0.008) || any(pa.xyz > 0.992);
+        if (pa.w >= 1.0 || outOfBounds)
+        {
+            uint gen = uint(Time * 30.0) * 17u + pid;
+            float3 uvNew;
+            float packedBS;
+            float bornT = Time;
+#if EARTH_ENABLED == 3
+            // During a recollection most new grains are laid where the ribbon used to run.
+            if (EarthPass >= 14 && Rand(key ^ (gen + 77u)) < 0.80 * saturate(Memory.z)) bornT = Past.x;
+#endif
+            spawnParticle(MixBits(key ^ gen), bornT, uvNew, packedBS);
+#if EARTH_ENABLED == 3
+            // Always start recycled/out-of-bounds particles at age 0 so they never pop in at full size.
+            float newAge = (pa.w >= 1.0 && !outOfBounds) ? min(frac(pa.w), 0.01) : 0.0;
+            pa = float4(uvNew, newAge);
+#else
+            pa = float4(uvNew, frac(pa.w));
+#endif
+            va = float4(velocity(uvNew), packedBS);
+#if EARTH_ENABLED == 3
+            if (EarthPass >= 18 && Act.z > 0.25 && !dust)
+            {
+                float ra = Rand(key + 201u), rb = Rand(key + 202u), rc = Rand(key + 203u);
+                if (Rand(key ^ (gen + 55u)) < 0.75*Act.z*eroded(ra, rb, rc))
+                {
+                    pa.xyz = clamp(figure(int(Act.w), ra, rb, rc)/BoxScale + 0.5, 0.02, 0.98);
+                    va.xyz = 0.0;
+                    // Pigment follows the body: broad bands, a pale growth line, dark between.
+                    float band = 0.5 + 0.5*sin(ra*(Act.w < 0.5 ? 40.0 : 17.0) + 3.0*sin(rb*6.2831853));
+                    va.w = floor(packedBS) + clamp(0.14 + 0.62*smoothstep(0.15, 0.9, band) + 0.10*(rc - 0.5), 0.02, 0.85);
+                    if (floor(packedBS) >= 6.0) va.w -= 6.0;
+                }
+            }
+#endif
+        }
+        else
+        {
+            float3 v0 = velocity(pa.xyz);
+            float3 mid = saturate(pa.xyz + 0.5 * dt * v0);
+            float3 v1 = velocity(mid);
+#if EARTH_ENABLED
+
+            {
+                // Broad, bounded attraction with pressure inside compact ridges.
+                float h = 3.6 / D;
+                float3 g = float3(
+                    DensityIn.SampleLevel(LinearSampler, mid+h*X, 0) - DensityIn.SampleLevel(LinearSampler, mid-h*X, 0),
+                    DensityIn.SampleLevel(LinearSampler, mid+h*Y, 0) - DensityIn.SampleLevel(LinearSampler, mid-h*Y, 0),
+                    DensityIn.SampleLevel(LinearSampler, mid+h*Z, 0) - DensityIn.SampleLevel(LinearSampler, mid-h*Z, 0));
+                float mass = DensityIn.SampleLevel(LinearSampler, mid, 0);
+                v1 += g * rsqrt(1.0 + dot(g,g)) * (0.010 - 0.015*smoothstep(4,10,mass));
+                float2 gap = mid.xy - 0.5 - float2(0.16*sin(Time*0.082+Phase),0.085*cos(Time*0.13));
+                gap.y += 0.048*sin(10*gap.x + Time*0.12);
+                float d = dot(gap*float2(0.72,1.2), gap*float2(0.72,1.2));
+                v1.xy += gap * exp(-d*48) * (0.13 + 0.54*earthEvent(2));
+                v1.y -= 0.12*earthEvent(1)*exp(-120*gap.x*gap.x);
+                v1 *= 1.0 - 0.90*earthEvent(4);
+                if (va.w >= 6) v1 *= 0.42;
+#if EARTH_ENABLED >= 2
+                if (dust)
+                {
+                    // Lift from a steep face, drift on inertia, settle and rejoin the fold.
+                    float lift = smoothstep(0.4,3.5,length(g))*(1-smoothstep(0.12,0.5,pa.w));
+                    v1 = 0.55*v1 + float3(0.006*sin(key%71u + Time*0.45),0.036*lift-0.012*pa.w,-0.006);
+                    v1 = lerp(va.xyz, v1, 0.085);
+                }
+                else
+                {
+                    v1.xy += (mid.xy-0.5)*(0.042*Motion.y - 0.065*Motion.z);
+                    v1 += 0.036*Motion.w*sin(mid.zxy*29.0+Time*0.46);
+                    v1 *= 1.0 - 0.94*Motion.x;
+                }
+#endif
+#if EARTH_ENABLED == 3
+                if (EarthPass >= 13 && !dust)
+                {
+                    // New water leans very slightly toward where old folds lay.
+                    float th = 1.6/64.0;
+                    float3 tg = float3(
+                        TraceIn.SampleLevel(LinearSampler, mid+th*X, 0).a - TraceIn.SampleLevel(LinearSampler, mid-th*X, 0).a,
+                        TraceIn.SampleLevel(LinearSampler, mid+th*Y, 0).a - TraceIn.SampleLevel(LinearSampler, mid-th*Y, 0).a,
+                        TraceIn.SampleLevel(LinearSampler, mid+th*Z, 0).a - TraceIn.SampleLevel(LinearSampler, mid-th*Z, 0).a);
+                    v1 += 0.0045 * Memory.y * tg * rsqrt(0.05 + dot(tg,tg));
+                }
+                if (EarthPass >= 16 && Act.x > 0.001 && !dust)
+                {
+                    // Draw water in under the swell so there is a mass to lift.
+                    float2 sq = (mid.xy - 0.5) - Stage.xy/BoxScale.xy;
+                    v1.xy -= Act.x * sq * 0.21 * exp(-3.2*dot(sq, sq));
+                    v1.xy += Act.x * 0.045 * float2(-sq.y, sq.x) * exp(-9.0*dot(sq, sq));
+                }
+                if (EarthPass >= 17 && Act.y > 0.001)
+                {
+                    // Gather onto the nearest level line, then run along it.
+                    float3 cp = mid - 0.5; float ce = 0.004;
+                    float c0 = chart(cp);
+                    float3 cg = float3(chart(cp + ce*X), chart(cp + ce*Y), chart(cp + ce*Z)) - c0;
+                    cg /= ce;
+                    float inv = 1.0 / max(dot(cg, cg), 1.0);
+                    float3 pull = -(frac(c0) - 0.5) * cg * inv * 1.5;
+                    float3 along = v1 - cg*dot(v1, cg)*inv;
+                    along.xy += float2(-cg.y, cg.x) * sqrt(inv) * 0.030 * (frac(floor(c0)*0.5) < 0.25 ? 1.0 : -0.65);
+                    v1 = lerp(v1, along*0.85 + pull, 0.94*Act.y);
+                }
+                if (EarthPass >= 18 && Act.z > 0.001 && !dust)
+                {
+                    float ra = Rand(key + 201u), rb = Rand(key + 202u), rc = Rand(key + 203u);
+                    float hold = smoothstep(0.0, 1.0, Act.z*1.35 - 0.35*Rand(key + 204u)) * eroded(ra, rb, rc);
+                    float3 to = clamp(figure(int(Act.w), ra, rb, rc)/BoxScale + 0.5, 0.02, 0.98) - mid;
+                    float far = length(to);
+                    to *= min(1.6, 0.135/max(far, 1e-4));
+                    v1 = lerp(v1, 0.10*v1 + to, 0.97*hold);
+                    // The rest of the water draws back to make room.
+                    float2 off = (mid.xy - 0.5)*float2(1.5, 1.0) - Stage.xy*0.2;
+                    v1 += (1.0 - hold) * Act.z * float3(off*exp(-5.0*dot(off, off))*0.42, 0.11*(0.86 - mid.z));
+                }
+                if (EarthPass >= 14 && Memory.z > 0.001 && !dust)
+                {
+                    // Pull toward the kept silhouette from far and near, then let go.
+                    float3 kg = 0;
+                    [unroll] for (int kr = 0; kr < 2; ++kr)
+                    {
+                        float kh = kr == 0 ? 0.052 : 0.018;
+                        kg += float3(
+                            KeepsakeIn.SampleLevel(LinearSampler, mid+kh*X, 0).x - KeepsakeIn.SampleLevel(LinearSampler, mid-kh*X, 0).x,
+                            KeepsakeIn.SampleLevel(LinearSampler, mid+kh*Y, 0).x - KeepsakeIn.SampleLevel(LinearSampler, mid-kh*Y, 0).x,
+                            KeepsakeIn.SampleLevel(LinearSampler, mid+kh*Z, 0).x - KeepsakeIn.SampleLevel(LinearSampler, mid-kh*Z, 0).x);
+                    }
+                    v1 = v1*(1.0 - 0.55*saturate(Memory.z)) + 0.045*Memory.z*kg*rsqrt(0.08 + dot(kg,kg));
+                }
+#endif
+            }
+#endif
+#if EARTH_ENABLED == 3
+            // Advance by the same velocity used for display-frame extrapolation so 30 Hz ticks are C0 continuous.
+            pa.xyz = saturate(pa.xyz + dt * va.xyz);
+            va.xyz = lerp(va.xyz, v1, 0.45);
+#else
+            pa.xyz = saturate(pa.xyz + dt * v1);
+            va.xyz = lerp(va.xyz, v1, 0.45);
+#endif
+        }
+    }
+    ParticlesUAV[pid * 2u] = pa;
+    ParticlesUAV[pid * 2u + 1u] = va;
+
+#elif PIGMENT_STAGE == 7
+    // Fast 1-tap nearest-voxel atomic deposit into 128^3 grid (8x fewer atomics; Gaussian filter smooths it).
+    uint pid = id.x;
+    if (pid >= Population) return;
+    #if EARTH_ENABLED >= 2
+    if (pid >= Population - Population/9u) return;
+#endif
+    float4 pa = ParticlesSRV[pid * 2u];
+    float4 va = ParticlesSRV[pid * 2u + 1u];
+    float fade = smoothstep(0.0, 0.14, pa.w) * smoothstep(0.0, 0.16, 1.0 - pa.w);
+    if (fade <= 0.001) return;
+
+#if EARTH_ENABLED && EARTH_ENABLED != 3
+    float3 uv = pa.xyz;
+#else
+    float3 uv = saturate(pa.xyz + Fraction * dt * va.xyz);
+#endif
+    int3 k = clamp(int3(uv * float(D)), 0, D - 1);
+    uint add = uint(256.0 * fade + 0.5);
+    if (add > 0u)
+    {
+        uint idx = uint(k.x) + uint(D) * (uint(k.y) + uint(D) * uint(k.z));
+        InterlockedAdd(MassOut[idx], add);
+    }
+
+#elif PIGMENT_STAGE == 13
+#if EARTH_ENABLED == 3
+    // A quarter of the grains leave their color behind on each tick.
+    uint pid = id.x;
+    if (pid >= PrimaryPopulation() || (pid & 3u) != uint(Past.z)) return;
+    float4 pa = ParticlesSRV[pid * 2u];
+    float4 va = ParticlesSRV[pid * 2u + 1u];
+    float w = smoothstep(0.0, 0.2, pa.w) * smoothstep(0.0, 0.2, 1.0 - pa.w);
+    if (w < 0.02) return;
+    uint3 k = uint3(clamp(int3(pa.xyz * 64.0), 0, 63));
+    uint slot = 4u * (k.x + 64u * (k.y + 64u * k.z));
+    float3 ink = sampleBiomePalette(int(floor(va.w)) % 6, frac(va.w), 0.5) * w;
+    InterlockedAdd(MassOut[slot], uint(256.0 * ink.r + 0.5));
+    InterlockedAdd(MassOut[slot + 1u], uint(256.0 * ink.g + 0.5));
+    InterlockedAdd(MassOut[slot + 2u], uint(256.0 * ink.b + 0.5));
+    InterlockedAdd(MassOut[slot + 3u], uint(256.0 * w + 0.5));
+#endif
+
+#elif PIGMENT_STAGE == 14
+#if EARTH_ENABLED == 3
+    int3 i = int3(id);
+    if (any(i >= 64)) return;
+    uint slot = 4u * (uint(i.x) + 64u * (uint(i.y) + 64u * uint(i.z)));
+    float4 ink = float4(MassIn[slot], MassIn[slot + 1u], MassIn[slot + 2u], MassIn[slot + 3u]) / 256.0;
+    ink *= 1400000.0 / max(float(PrimaryPopulation()), 1.0) / 8.0;
+    // Place does the remembering. The trace never moves; it only soaks in and fades.
+    float4 was = TraceIn.SampleLevel(LinearSampler, (float3(i) + 0.5) / 64.0, 0);
+    Result[i] = lerp(was, ink, Past.y);
+#endif
+
+#elif PIGMENT_STAGE == 8 || PIGMENT_STAGE == 9 || PIGMENT_STAGE == 10
+    // 3-axis separable 5-tap Gaussian filter of 128^3 density grid
+    int3 i = int3(id);
+    if (any(i >= D)) return;
+    static const float w0 = 0.34, w1 = 0.24, w2 = 0.09;
+    float normScale = (1.0 / 256.0) * (1500000.0 / max(float(Population), 1.0));
+#if PIGMENT_STAGE == 8
+    int3 axis = X;
+    float s = 0.0;
+    [unroll] for (int o = -2; o <= 2; ++o)
+    {
+        int3 c = clamp(i + axis * o, 0, D - 1);
+        float wt = (o == 0) ? w0 : (abs(o) == 1 ? w1 : w2);
+        uint idx = uint(c.x) + uint(D) * (uint(c.y) + uint(D) * uint(c.z));
+        float held = float(MassIn[idx]) * normScale;
+#if EARTH_ENABLED == 3
+        // A figure packs grains onto a skin. Soften the count so it shades like cloth, not lead.
+        if (EarthPass >= 18) held = lerp(held, held / (1.0 + held/9.0), saturate(Act.z*2.0));
+#endif
+        s += held * wt;
+    }
+    Scalar[i] = s;
+#elif PIGMENT_STAGE == 9
+    int3 axis = Y;
+    float s = 0.0;
+    [unroll] for (int o = -2; o <= 2; ++o)
+    {
+        int3 c = clamp(i + axis * o, 0, D - 1);
+        float wt = (o == 0) ? w0 : (abs(o) == 1 ? w1 : w2);
+        s += DensityIn[c] * wt;
+    }
+    Scalar[i] = s;
+#else
+    int3 axis = Z;
+    float s = 0.0;
+    [unroll] for (int o = -2; o <= 2; ++o)
+    {
+        int3 c = clamp(i + axis * o, 0, D - 1);
+        float wt = (o == 0) ? w0 : (abs(o) == 1 ? w1 : w2);
+        s += DensityIn[c] * wt;
+    }
+    Scalar[i] = s;
+#endif
+
+#elif PIGMENT_STAGE == 11
+    // Full-screen deferred sculptural relief lighting over opaque micro-grains
+    uint2 px = id.xy;
+    uint2 size = uint2(round(1.0 / Grade.xy));
+    if (any(px >= size)) return;
+
+    float4 gA = GBufferA[px];
+#if EARTH_ENABLED == 2
+    // Reconstruct a local film only where samples agree on the depth of a fold.
+    // A disconnected rim remains individual grains against black.
+    static const int2 ring[8] = {int2(1,0),int2(-1,0),int2(0,1),int2(0,-1),
+        int2(1,1),int2(-1,-1),int2(-1,1),int2(1,-1)};
+    int spacing = size.y >= 1800 ? 3 : 2;
+    float4 film = gA;
+    float weight = gA.a > 0 ? 1 : 0;
+    float anchor = gA.a;
+    [unroll] for (int tap=0; tap<8; ++tap)
+    {
+        float4 neighbor = GBufferA[clamp(int2(px) + spacing*ring[tap], 0, int2(size)-1)];
+        if (anchor == 0) anchor = neighbor.a;
+        float w = (neighbor.a > 0) ? saturate(1-abs(neighbor.a-anchor)*19) : 0;
+        film += w*neighbor;
+        weight += w;
+    }
+    float coverage = smoothstep(2.1,6.8,weight);
+    if (weight > 0 && (gA.a > 0 || weight > 3.65))
+        gA = lerp(gA, film/max(1,weight), gA.a > 0 ? coverage*0.73 : 1.0);
+#elif EARTH_ENABLED == 3
+    // 006B: Tight, edge-preserving surface reconstruction that keeps velvet sheets coherent
+    // while protecting lit ridges, black gaps, and isolated dust.
+    bool isDust = gA.a > 1.5;
+    float rawZ = isDust ? (gA.a - 2.0) : gA.a;
+    float coverage = 0.0;
+    if (!isDust && FocusParams.y > 0.001)
+    {
+        static const int2 ring[8] = {int2(1,0),int2(-1,0),int2(0,1),int2(0,-1),
+            int2(1,1),int2(-1,-1),int2(-1,1),int2(1,-1)};
+        int spacing = size.y >= 1800 ? 2 : 1;
+        float3 filmRgb = rawZ > 0 ? gA.rgb : float3(0, 0, 0);
+        float filmZ = rawZ > 0 ? rawZ : 0.0;
+        float weight = rawZ > 0 ? 1.0 : 0.0;
+        float anchor = rawZ;
+        float anchorLum = dot(gA.rgb, float3(0.2126, 0.7152, 0.0722));
+        int cardinalHits = 0;
+        [unroll] for (int tap = 0; tap < 8; ++tap)
+        {
+            float4 nb = GBufferA[clamp(int2(px) + spacing * ring[tap], 0, int2(size) - 1)];
+            if (nb.a > 0.0001 && nb.a < 1.5)
+            {
+                if (anchor <= 0.0001)
+                {
+                    anchor = nb.a;
+                    anchorLum = dot(nb.rgb, float3(0.2126, 0.7152, 0.0722));
+                }
+                float wDepth = saturate(1.0 - abs(nb.a - anchor) * 28.0);
+                float3 cDiff = nb.rgb - (rawZ > 0 ? gA.rgb : nb.rgb);
+                float wColor = rawZ > 0 ? exp(-dot(cDiff, cDiff) * 7.5) : 1.0;
+                float w = wDepth * wColor;
+                if (tap < 4 && wDepth > 0.5) cardinalHits++;
+                filmRgb += w * nb.rgb;
+                filmZ += w * nb.a;
+                weight += w;
+            }
+        }
+        coverage = smoothstep(2.6, 6.8, weight);
+        // Protect bright lit ridges from over-averaging; only fill fully-enclosed 1-px pinholes
+        // with a smooth continuous ramp so forming/dissolving sheets never flash black <-> bright.
+        float ridgeProtect = 1.0 - 0.65 * smoothstep(0.32, 0.72, anchorLum);
+        if (rawZ > 0.0001 && weight > 1.0)
+        {
+            float blend = coverage * 0.48 * ridgeProtect * FocusParams.y;
+            gA.rgb = lerp(gA.rgb, filmRgb / weight, blend);
+        }
+        else if (rawZ <= 0.0001 && weight > 6.2 && cardinalHits == 4 && FocusParams.y > 0.25)
+        {
+            float fillAlpha = smoothstep(6.2, 7.6, weight);
+            gA.rgb = (filmRgb / weight) * fillAlpha;
+            rawZ = filmZ / weight;
+        }
+        if (EarthPass >= 12 && GBufferA[px].a <= 0.0001)
+        {
+            // 007: Behind a loose sheet, lay a dim wash of its own pigment so gaps read as shade.
+            // Open water has too few hits to qualify and stays black.
+            float resScale = float(size.y) / 2160.0;
+            float3 under = 0; float underZ = 0, hits = 0;
+            [unroll] for (int u = 0; u < 20; ++u)
+            {
+                float ang = 2.39996 * u, rad = (2.5 + 1.05 * u) * resScale;
+                float4 nb = GBufferA[clamp(int2(px) + int2(round(rad * float2(cos(ang), sin(ang)))), 0, int2(size) - 1)];
+                if (nb.a > 0.0001 && nb.a < 1.5) { under += nb.rgb; underZ += nb.a; hits += 1.0; }
+            }
+            float enclosed = smoothstep(7.0, 16.0, hits);
+            if (enclosed > 0.001)
+            {
+                float3 wash = under / hits * enclosed * 0.40;
+                gA.rgb = max(gA.rgb * step(0.0001, rawZ), wash);
+                rawZ = max(rawZ, underZ / hits);
+                coverage = max(coverage, enclosed * 0.85);
+            }
+        }
+    }
+#endif
+#if EARTH_ENABLED == 3
+    if (rawZ <= 0.0001)
+#else
+    if (gA.a <= 0.0001)
+#endif
+    {
+        OutputImage[px] = float4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    FBiomePhysics bp = getActiveBiomePhysics(Time);
+    float4 gB = GBufferB[px];
+    float3 albedo = gA.rgb;
+#if EARTH_ENABLED == 3
+    float uvZ = saturate(rawZ - 0.01);
+#else
+    float uvZ = saturate(gA.a - 0.01);
+#endif
+
+    // Reconstruct exact 3D UV position in the unit cube.
+    float2 screenSize = float2(size);
+    float scale = min(screenSize.y, screenSize.x * 0.5625) / 1080.0;
+    float focal = 1920.0 * Camera.y * scale;
+    float pz = (uvZ - 0.5) * BoxScale.z;
+    float viewZ = max(0.5, Camera.x + pz);
+    float2 pixelCentered = float2(float(px.x) + 0.5 - 0.5 * screenSize.x, 0.5 * screenSize.y - (float(px.y) + 0.5));
+    float2 pxy = pixelCentered * (viewZ / focal);
+#if EARTH_ENABLED == 3
+    if (EarthPass >= 16 && Act.x > 0.0)
+    {
+        [unroll] for (int back = 0; back < 5; ++back)
+        {
+            viewZ = max(0.5, Camera.x + pz + swellDepth(pxy, Act.x));
+            pxy = pixelCentered * (viewZ / focal);
+        }
+    }
+#endif
+    float3 uv = saturate(float3(pxy / BoxScale.xy + 0.5, uvZ));
+
+    // Macro relief normal from multi-scale 128^3 density gradient.
+    float h1 = 1.5 / float(D);
+    float h2 = 3.5 / float(D);
+    float3 grad1 = float3(
+        DensityIn.SampleLevel(LinearSampler, uv + float3(h1, 0, 0), 0) - DensityIn.SampleLevel(LinearSampler, uv - float3(h1, 0, 0), 0),
+        DensityIn.SampleLevel(LinearSampler, uv + float3(0, h1, 0), 0) - DensityIn.SampleLevel(LinearSampler, uv - float3(0, h1, 0), 0),
+        DensityIn.SampleLevel(LinearSampler, uv + float3(0, 0, h1), 0) - DensityIn.SampleLevel(LinearSampler, uv - float3(0, 0, h1), 0));
+    float3 grad2 = float3(
+        DensityIn.SampleLevel(LinearSampler, uv + float3(h2, 0, 0), 0) - DensityIn.SampleLevel(LinearSampler, uv - float3(h2, 0, 0), 0),
+        DensityIn.SampleLevel(LinearSampler, uv + float3(0, h2, 0), 0) - DensityIn.SampleLevel(LinearSampler, uv - float3(0, h2, 0), 0),
+        DensityIn.SampleLevel(LinearSampler, uv + float3(0, 0, h2), 0) - DensityIn.SampleLevel(LinearSampler, uv - float3(0, 0, h2), 0));
+    float3 grad = -(grad1 * 0.55 + grad2 * 0.45);
+    float gradLen = length(grad);
+    float3 macroN = gradLen > 1e-4 ? (grad / gradLen) : float3(0.0, 0.0, -1.0);
+#if EARTH_ENABLED == 3
+    // On a thin skin, turn the normal toward the viewer without a jump.
+    if (EarthPass >= 18 && Act.z > 0.0) { float3 facing = float3(macroN.xy, -abs(macroN.z)); macroN = normalize(lerp(macroN, facing, saturate(Act.z*3.0)) + float3(0, 0, -1e-3)); }
+#endif
+    if (macroN.z > 0.25) macroN = normalize(float3(macroN.xy, -0.25));
+
+    float2 localXY = clamp(gB.xy, -1.0, 1.0);
+    float localZ = -sqrt(saturate(1.0 - dot(localXY, localXY)));
+    float3 grainN = normalize(float3(localXY.x, localXY.y, localZ));
+
+    float3 N = normalize(lerp(macroN, grainN, 0.22));
+    #if EARTH_ENABLED >= 2
+    N = normalize(lerp(N,macroN,coverage*0.78));
+#endif
+    float3 V = normalize(float3(-pxy, -viewZ));
+    float3 L = normalize(Sun.xyz);
+#if EARTH_ENABLED
+    if (EarthPass >= 2)
+        L = normalize(L + float3(0.48*sin(Time*0.045 + Phase), 0.23*cos(Time*0.071), -0.08));
+#endif
+    #if EARTH_ENABLED >= 2
+    if (EarthPass >= 5) L = normalize(L + float3(0.34*cos(Time*0.033)+0.25*Variation.y, 0.21*sin(Time*0.054), 0.08));
+#endif
+    float3 H = normalize(L + V);
+
+    // 12-step volumetric self-shadowing through the 128^3 density grid toward the key light.
+    float localDensity = DensityIn.SampleLevel(LinearSampler, uv, 0);
+    float tau = 0.0;
+    float stepDist = 0.012;
+    [unroll] for (int s = 0; s < 12; ++s)
+    {
+        float3 sp = uv + L * stepDist;
+        if (any(sp < 0.0) || any(sp > 1.0)) break;
+        float d = DensityIn.SampleLevel(LinearSampler, sp, 0);
+        #if EARTH_ENABLED >= 2
+        if (EarthPass >= 5 && s >= 2)
+        {
+            // Widen the penumbra as the occluder moves away from the receiver.
+            float3 spread = stepDist*0.13*((s%2)==0 ? float3(1,0,0) : float3(0,1,0));
+            d = 0.5*d + 0.25*(DensityIn.SampleLevel(LinearSampler,sp+spread,0)+DensityIn.SampleLevel(LinearSampler,sp-spread,0));
+        }
+#endif
+        tau += d * (0.055 + 0.042 * float(s));
+        stepDist += 0.013 + 0.005 * float(s);
+    }
+    float shadow = exp(-tau * 1.65 * Sun.w * Relief * Medium.x);
+
+    // Multi-scale crevice Ambient Occlusion.
+    float occNear  = DensityIn.SampleLevel(LinearSampler, saturate(uv + macroN * 0.025), 0);
+    float occFar   = DensityIn.SampleLevel(LinearSampler, saturate(uv + macroN * 0.065), 0);
+    float occFront = DensityIn.SampleLevel(LinearSampler, saturate(uv + float3(0.0, 0.0, -0.055)), 0);
+    float ao = saturate(exp(-(occNear * 0.55 + occFar * 0.45 + occFront * 0.85) * 0.68 * Relief));
+
+    float NdotL = saturate(dot(N, L));
+    float wrapL = saturate((dot(N, L) + 0.16) / 1.16);
+    float NdotV = saturate(dot(N, V));
+    float NdotH = saturate(dot(N, H));
+
+    // Pigment saturation + coherent sunlit ridge crest lift.
+    float lum = dot(albedo, float3(0.2126, 0.7152, 0.0722));
+#if EARTH_ENABLED == 3
+    float focalSeam = 0.0;
+    if (Memory.x > 0.001)
+    {
+        // 008: What lay here before tints what passes through now, strongest along old tide lines.
+        float4 trace = TraceIn.SampleLevel(LinearSampler, uv, 0);
+        float3 old = trace.rgb / max(trace.a, 1e-4);
+        float oldLum = max(dot(old, float3(0.2126, 0.7152, 0.0722)), 1e-4);
+        float3 oldHue = max(0.0, lerp(1.0, old / oldLum, 1.35));
+        float3 newHue = albedo / max(lum, 1e-4);
+        float novelty = smoothstep(0.03, 0.30, 1.0 - dot(normalize(oldHue + 1e-4), normalize(newHue + 1e-4)));
+        float depthOfTrace = smoothstep(0.015, 0.30, trace.a);
+        float tideline = pow(0.5 + 0.5*cos(15.0*log2(1.0 + 9.0*trace.a)), 6.0);
+        float stain = saturate(Memory.x * novelty * depthOfTrace * (0.26 + 0.70*tideline));
+        albedo = lerp(albedo, oldHue * clamp(lum, 0.05, 0.5), stain);
+        lum = dot(albedo, float3(0.2126, 0.7152, 0.0722));
+    }
+#endif
+    albedo = max(0.0, lerp(lum.xxx, albedo, lerp(0.92, 1.44, saturate(Medium.w * 0.75))));
+    float crestFactor = smoothstep(0.22, 0.78, NdotL * shadow * ao) * smoothstep(0.58, 0.22, uvZ) * smoothstep(0.35, 1.8, localDensity);
+#if EARTH_ENABLED == 3
+    // In 006D, avoid washing broad crests to flat white before lighting; preserve deep chroma.
+    float crestDesat = (EarthPass >= 11) ? 0.16 : 0.45;
+    albedo = lerp(albedo, bp.crestColor, crestFactor * crestDesat);
+#else
+    albedo = lerp(albedo, bp.crestColor, crestFactor * 0.45);
+#endif
+
+    float3 diffuse = albedo * bp.keyTint * (wrapL * 1.82 * shadow + 0.05 * NdotL);
+
+    float thinness = exp(-localDensity * 0.55);
+    float backScatter = pow(saturate(dot(-L, V) * 0.5 + 0.5), 2.0) * thinness * (0.25 + 0.75 * shadow);
+    float3 sss = albedo * lerp(bp.crestColor, bp.keyTint, 0.5) * backScatter * 0.36 * Medium.z;
+
+    float upFactor = 0.5 + 0.5 * N.y;
+    float3 ambient = albedo * lerp(bp.ambLow, bp.ambHigh, upFactor) * (0.20 + 0.80 * ao);
+
+    // Biome-modulated specular sheen (wet/glacial vs dry desert sand).
+    float fresnel = pow(1.0 - NdotV, 3.8);
+    float specBroad = pow(NdotH, 22.0) * 0.26;
+    float specTight = pow(NdotH, 84.0) * 0.50;
+    float3 specTint = lerp(bp.crestColor, bp.keyTint, saturate(lum * 1.4));
+    float3 specular = specTint * (specBroad + specTight) * bp.specGain * shadow * (0.25 + 0.75 * ao) * (0.25 + 0.75 * fresnel);
+
+    // Subtle biome-aware emission (incandescent volcanic magma seams & luminous aurora curtains).
+    float emissiveMask = smoothstep(0.18, 0.65, lum);
+    float3 emissive = albedo * emissiveMask * bp.emissiveGain * (0.45 + 0.55 * thinness);
+
+    float rim = pow(1.0 - NdotV, 3.0) * (0.20 + 0.80 * ao) * (0.25 + 0.75 * shadow);
+    float3 rimLight = lerp(albedo, bp.crestColor, 0.50) * rim * 0.32;
+
+    float3 color = (diffuse + sss + ambient) * (0.16 + 0.84 * ao) + specular + rimLight + emissive;
+
+    float depthFade = lerp(1.18, 0.24, smoothstep(0.16, 0.92, uvZ));
+#if EARTH_ENABLED
+
+    {
+        float body = smoothstep(0.05, 1.22, localDensity);
+        color -= 0.55 * specular;
+        color += albedo * (0.085 * body);
+        color *= (0.48 + 0.82*body) * (1.0 - 0.5*smoothstep(0.44,0.81,uvZ));
+        float front = uv.y - 0.5 - 0.19*sin(uv.x*6 + Time*0.34);
+        float wake = exp(-70*front*front);
+        color += body * (earthEvent(0)*wake*float3(0.01,0.35,0.44) + earthEvent(3)*crestFactor*bp.crestColor);
+    }
+#endif
+    #if EARTH_ENABLED >= 2
+    // Dense cores read as velvet. Thin, inclined layers take a silk sheen.
+    float solid = smoothstep(0.14,1.85,localDensity);
+    float cloth = saturate(0.44*coverage+0.56*solid);
+    float edge = pow(1-saturate(dot(macroN,V)),2.0);
+    float silk = pow(saturate(dot(macroN,H)),12.0);
+    float mineral = smoothstep(0.32,0.83,lum)*solid;
+    float3 pigment = lerp(albedo, sqrt(max(0,albedo))*bp.keyTint, 0.18);
+    float3 velvet = pigment*(0.16 + 1.42*wrapL*shadow + 0.29*edge)*(0.48+0.52*ao);
+    float3 sheen = (0.22*silk + 0.13*edge)*lerp(bp.crestColor,pigment,0.55)*shadow;
+    color = lerp(color, velvet + sheen + emissive, 0.72*cloth);
+    color += mineral*specTint*pow(NdotH,48)*shadow*0.36;
+    if (EarthPass >= 5)
+    {
+        float3 nacre = 0.65 + 0.35*cos(10.0*edge + float3(0,2.1,4.2) + 4*uvZ);
+        float back = pow(saturate(dot(macroN,normalize(float3(-L.xy,0.22)))),3);
+        // Sample the nearest neighboring fold in the projected light direction.
+        int2 bleedOffset = int2(round(L.xy*float(size.y)*0.018));
+        float4 nearby = GBufferA[clamp(int2(px)+bleedOffset,0,int2(size)-1)];
+#if EARTH_ENABLED == 3
+        float nearbyZ = nearby.a > 1.5 ? (nearby.a - 2.0) : nearby.a;
+        float3 bouncedTint = lerp(bp.ambHigh, nearby.rgb, (nearby.a > 0.0001 && nearby.a < 1.5) ? 0.68*saturate(1-abs(nearbyZ-rawZ)*7) : 0.0);
+#else
+        float3 bouncedTint = lerp(bp.ambHigh, nearby.rgb, 0.68*saturate(1-abs(nearby.a-gA.a)*7));
+#endif
+        float3 bounce = (pigment+0.18)*bouncedTint*(1-shadow)*(1-ao)*0.72;
+#if EARTH_ENABLED == 3
+        if (EarthPass >= 11)
+        {
+            // 006D: Replace the broad screen-space sine pool with steady sculptural illumination
+            // and a single narrow focal ridge driven by 3D curvature, density, grazing light,
+            // and a slow seeded phase (~15-22 s viewing time at speed 0.35).
+            float3 nFine = length(grad1) > 1e-4 ? (-grad1 / length(grad1)) : macroN;
+            float3 nCoarse = length(grad2) > 1e-4 ? (-grad2 / length(grad2)) : macroN;
+            float curvature = saturate((1.0 - dot(nFine, nCoarse)) * 2.6 + smoothstep(0.42, 1.55, localDensity - 0.55 * occFar) * 0.70);
+
+            // Seeded slow cycle (~6.4 sim seconds => ~18.3 s viewing time at speed 0.35).
+            float cycle = Time / 6.4 + 0.20 * sin(Time * 0.11 + Phase);
+            uint ci = uint(max(0.0, floor(cycle)));
+            float cf = smoothstep(0.18, 0.82, frac(cycle));
+            uint k0 = MixBits(RandomSeed + ci * 997u + 17u);
+            uint k1 = MixBits(RandomSeed + (ci + 1u) * 997u + 17u);
+
+            // Two seeded 3D grazing orientations and depth bands; smoothly cross-faded without exposure pulsing.
+            float ang0 = Rand(k0) * 6.28318;
+            float ang1 = Rand(k1) * 6.28318;
+            float3 prefN0 = normalize(lerp(L, float3(cos(ang0) * 0.72, sin(ang0) * 0.72, -0.58), 0.52));
+            float3 prefN1 = normalize(lerp(L, float3(cos(ang1) * 0.72, sin(ang1) * 0.72, -0.58), 0.52));
+            float3 prefN = normalize(lerp(prefN0, prefN1, cf));
+            float prefZ = lerp(0.24 + 0.22 * Rand(k0 + 3u), 0.24 + 0.22 * Rand(k1 + 3u), cf);
+            float zGate = exp(-pow((uvZ - prefZ) * 5.2, 2.0));
+
+            // Directional ridge alignment + grazing rim + tight density seam.
+            float align = pow(saturate(dot(macroN, prefN)), 4.0);
+            float graze = pow(1.0 - NdotV, 1.35) * saturate(dot(macroN, L) + 0.18);
+            float seamBand = curvature * align * zGate * smoothstep(0.32, 1.35, localDensity) * shadow * (0.30 + 0.70 * ao);
+            float focalRidge = smoothstep(0.06, 0.42, seamBand) * (0.45 + 0.55 * saturate(graze * 1.8 + silk * 1.4));
+
+            focalSeam = focalRidge;
+            // Keep overall body calm and velvety so the single narrow ridge commands attention.
+            color *= 0.80 + 0.08 * Variation.y;
+            float3 ridgeTint = lerp(lerp(albedo, bp.crestColor, 0.55), bp.crestColor, 0.45 * focalRidge);
+            color += cloth * (
+                bounce * 0.82 +
+                nacre * bp.crestColor * (edge * 0.08 + silk * 0.14) * shadow * (0.40 + 0.60 * focalRidge) +
+                bp.keyTint * sqrt(max(0, albedo)) * back * thinness * 0.26 +
+                ridgeTint * focalRidge * (0.95 + 0.45 * Motion.y)
+            );
+        }
+        else
+        {
+            float pool = 0.5+0.5*sin(6*uv.x-5*uv.y+Time*0.064+1.35*sin(7*uv.y+0.038*Time)+Phase);
+            color *= 0.67 + 0.55*pool + 0.10*Variation.y;
+            color += cloth*(bounce + nacre*bp.crestColor*(edge*0.14+silk*0.22)*shadow
+                  + bp.keyTint*sqrt(max(0,albedo))*back*thinness*(0.23+0.24*pool));
+        }
+#else
+        float pool = 0.5+0.5*sin(6*uv.x-5*uv.y+Time*0.064+1.35*sin(7*uv.y+0.038*Time)+Phase);
+        color *= 0.67 + 0.55*pool + 0.10*Variation.y;
+        color += cloth*(bounce + nacre*bp.crestColor*(edge*0.14+silk*0.22)*shadow
+              + bp.keyTint*sqrt(max(0,albedo))*back*thinness*(0.23+0.24*pool));
+#endif
+    }
+    if (EarthPass >= 7)
+    {
+        float warm = Variation.z;
+        color *= 1.0 + warm*float3(0.36,0.035,-0.28);
+        float3 accent = lerp(float3(0.40,0.76,1.0),float3(1.0,0.66,0.31),0.5+0.5*warm);
+        color += accent * mineral * (0.055 + 0.15*abs(warm))*silk;
+    }
+    color *= lerp(0.65,1.08,cloth);
+#if EARTH_ENABLED == 3
+    if (EarthPass >= 11)
+    {
+        // Let distant layers recede gently through contrast and color while foreground stays tactile.
+        float farRecede = smoothstep(0.44, 0.88, uvZ);
+        float cLum = dot(color, float3(0.2126, 0.7152, 0.0722));
+        float3 receded = lerp(color, lerp(bp.ambLow, cLum.xxx * bp.keyTint * 0.55, 0.55), farRecede * 0.42);
+        color = receded * lerp(1.04, 0.78, farRecede);
+        // Keep luminous dust sparse and quiet so floating powder supports rather than competes with the crest.
+        if (isDust)
+        {
+            float dustGlint = smoothstep(0.55, 0.92, shadow * saturate(dot(L, V) * -0.5 + 0.5));
+            color *= lerp(0.62, 0.88, dustGlint);
+        }
+    }
+    // Smoothly extinguish additive specular/rim/bounce on spawning or dying grains as albedo fades to zero.
+    float grainFadeGate = smoothstep(0.0004, 0.0045, max(gA.r, max(gA.g, gA.b)));
+    color *= grainFadeGate;
+#endif
+#endif
+#if EARTH_ENABLED == 3
+    if (EarthPass >= 18 && Act.z > 0.001)
+    {
+        // Light finds the edge of the figure first, and the deep water behind it dims.
+        float skin = smoothstep(0.7, 3.0, localDensity);
+        color *= lerp(1.0, lerp(0.42, 1.25, skin) * (1.0 + 0.9*skin*smoothstep(0.34, 0.62, uvZ)), Act.z);
+        color += Act.z*skin*(0.30*pow(1.0 - saturate(dot(macroN, V)), 2.2) + 0.22*pow(saturate(dot(macroN, H)), 9.0)*shadow)*lerp(bp.crestColor, sqrt(max(0.0, albedo)), 0.45);
+    }
+    // 010: In the quiet the body goes dark and one seam stays lit.
+    if (Memory.w > 0.001) color *= lerp(1.0, 0.035 + 1.15*saturate(focalSeam*1.4) + 0.10*pow(1.0 - NdotV, 3.0)*shadow, Memory.w);
+#endif
+    color *= depthFade * Grade.z;
+
+#if EARTH_ENABLED == 3
+    if (EarthPass >= 11)
+    {
+        // Chroma-preserving soft highlight roll-off: preserves deep blue, moss, amber and lavender
+        // while preventing broad flat-white patches; only extreme focal ridge tips kiss pearl.
+        float Y = dot(color, float3(0.2126, 0.7152, 0.0722));
+        float Ysoft = (Y * (2.32 * Y + 0.03)) / (Y * (2.28 * Y + 0.64) + 0.14);
+        float3 chromaSafe = color * (Ysoft / max(Y, 1e-5));
+        float3 acesCol = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+        float tipBlend = 0.16 + 0.26 * smoothstep(0.68, 1.85, Y);
+        color = lerp(chromaSafe, acesCol, tipBlend);
+    }
+    else
+    {
+        color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+    }
+#else
+    color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+#endif
+    OutputImage[px] = float4(saturate(color), 1.0);
+
+#elif PIGMENT_STAGE == 12
+    // Macro depth-of-field + velocity-reprojected temporal stabilization
+    uint2 px = id.xy;
+    uint2 size = uint2(round(1.0 / Grade.xy));
+    if (any(px >= size)) return;
+
+    float4 gA = GBufferA[px];
+    float3 cur = CurrentLit[px].rgb;
+#if EARTH_ENABLED == 2
+    // Integrate sub-grain contrast without blurring the entire silhouette.
+    float2 st = (float2(px)+0.5)*Grade.xy;
+    float2 h = Grade.xy * 0.5;
+    float3 neighbors = 0.25*(
+        CurrentLit.SampleLevel(LinearSampler,st+h,0).rgb +
+        CurrentLit.SampleLevel(LinearSampler,st-h,0).rgb +
+        CurrentLit.SampleLevel(LinearSampler,st+float2(h.x,-h.y),0).rgb +
+        CurrentLit.SampleLevel(LinearSampler,st+float2(-h.x,h.y),0).rgb);
+    cur = lerp(cur,neighbors,0.67);
+#elif EARTH_ENABLED == 3
+    // 006B: Depth-gated isotropic anti-aliasing on dense interiors only.
+    // Isolated grains, dust, and black silhouettes stay untouched without cross marks.
+    bool isDust = gA.a > 1.5;
+    float rawZ = isDust ? (gA.a - 2.0) : gA.a;
+    if (!isDust && rawZ > 0.0001 && FocusParams.x > 0.001)
+    {
+        static const int2 aaOff[8] = {
+            int2(1,0), int2(-1,0), int2(0,1), int2(0,-1),
+            int2(1,1), int2(-1,-1), int2(-1,1), int2(1,-1)
+        };
+        float3 acc = float3(0, 0, 0);
+        float wSum = 0.0;
+        [unroll] for (int k = 0; k < 8; ++k)
+        {
+            int2 np = clamp(int2(px) + aaOff[k], int2(0, 0), int2(size) - 1);
+            float nA = GBufferA[np].a;
+            if (nA > 0.0001 && nA < 1.5)
+            {
+                float wD = saturate(1.0 - abs(nA - rawZ) * 28.0);
+                float wK = (k < 4) ? 1.0 : 0.5;
+                float w = wD * wK;
+                acc += CurrentLit[np].rgb * w;
+                wSum += w;
+            }
+        }
+        float interior = smoothstep(2.6, 5.2, wSum);
+        if (wSum > 0.001)
+        {
+            cur = lerp(cur, acc / wSum, FocusParams.x * interior);
+        }
+    }
+#endif
+
+    // Shallow macro Depth of Field: foreground ridges (~0.34) stay tack-sharp; deep background softens.
+#if EARTH_ENABLED == 3
+    if (DepthOfField > 0.01 && rawZ > 0.0001 && !isDust)
+    {
+        float uvZ = saturate(rawZ - 0.01);
+        float resScale = min(float(size.y), float(size.x) * 0.5625) / 1080.0;
+        // Nearby folds stay completely in focus; blur applies only to distant folds.
+        float coc = min(6.0, smoothstep(0.54, 0.94, uvZ) * 1.85 * DepthOfField * resScale);
+        if (coc > 0.15)
+        {
+            static const float2 disk8[8] = {
+                float2( 1.000,  0.000), float2( 0.707,  0.707),
+                float2( 0.000,  1.000), float2(-0.707,  0.707),
+                float2(-1.000,  0.000), float2(-0.707, -0.707),
+                float2( 0.000, -1.000), float2( 0.707, -0.707)
+            };
+            float3 blurSum = cur;
+            float wSum = 1.0;
+            [unroll] for (int k = 0; k < 8; ++k)
+            {
+                int2 sp = clamp(int2(round(float2(px) + disk8[k] * coc)), int2(0, 0), int2(size) - 1);
+                float sA = GBufferA[sp].a;
+                // Reject foreground contamination and dust across depth discontinuities.
+                if (sA > 1.5) continue;
+                if (sA > 0.0001 && sA < rawZ - 0.035) continue;
+                float tapW = (sA > 0.0001) ? 0.65 : 0.35;
+                blurSum += CurrentLit[sp].rgb * tapW;
+                wSum += tapW;
+            }
+            cur = lerp(cur, blurSum / wSum, saturate(smoothstep(0.54, 0.94, uvZ) * 0.78 * DepthOfField));
+        }
+    }
+#else
+    if (DepthOfField > 0.01 && gA.a > 0.0001)
+    {
+        float uvZ = saturate(gA.a - 0.01);
+        float coc = (smoothstep(0.48, 0.92, uvZ) + 0.45 * smoothstep(0.18, 0.04, uvZ)) * 1.85 * DepthOfField;
+        if (coc > 0.15)
+        {
+            static const float2 disk[4] = {
+                float2( 0.85,  0.52), float2(-0.52,  0.85),
+                float2(-0.85, -0.52), float2( 0.52, -0.85)
+            };
+            float2 baseUV = (float2(px) + 0.5) * Grade.xy;
+            float3 blurSum = cur;
+            float wSum = 1.0;
+            [unroll] for (int k = 0; k < 4; ++k)
+            {
+                float2 sUV = saturate(baseUV + disk[k] * coc * Grade.xy);
+                float3 sCol = CurrentLit.SampleLevel(LinearSampler, sUV, 0).rgb;
+                blurSum += sCol * 0.75;
+                wSum += 0.75;
+            }
+            cur = lerp(cur, blurSum / wSum, saturate(coc * 0.45));
+        }
+    }
+#endif
+
+#if EARTH_ENABLED == 3
+    if (EarthPass >= 10) DepthOut[px] = gA.a;
+#endif
+    if (HasHistory < 0.5)
+    {
+        OutputImage[px] = float4(cur, 1.0);
+        return;
+    }
+
+    float2 velUV = GBufferB[px].zw;
+    float2 prevUV = (float2(px) + 0.5) * Grade.xy - velUV;
+    if (any(prevUV < 0.0) || any(prevUV > 1.0))
+    {
+        OutputImage[px] = float4(cur, 1.0);
+        return;
+    }
+
+#if EARTH_ENABLED == 3
+    if (EarthPass >= 10)
+    {
+        if (EarthPass >= 12 && FocusParams.z > 0.001)
+        {
+            // 007: Average the shifted samples along the motion of the nearest grain, gaps included,
+            // so an edge covers part of a pixel instead of switching it on and off.
+            float nearA = 1e6; int2 nearPx = int2(px);
+            float3 m1 = 0, m2 = 0;
+            [unroll] for (int jy = -1; jy <= 1; ++jy)
+            [unroll] for (int jx = -1; jx <= 1; ++jx)
+            {
+                int2 c = clamp(int2(px) + int2(jx, jy), 0, int2(size) - 1);
+                float a = GBufferA[c].a; float az = a > 1.5 ? a - 2.0 : a;
+                if (a > 0.0001 && az < nearA) { nearA = az; nearPx = c; }
+                float3 n = CurrentLit[c].rgb; m1 += n; m2 += n * n;
+            }
+            m1 /= 9.0; m2 /= 9.0;
+            if (dot(m2, 1.0) <= 1e-10) { OutputImage[px] = float4(0, 0, 0, 1); return; }
+            float2 back = (float2(px) + 0.5) * Grade.xy - (nearA < 1e5 ? GBufferB[nearPx].zw : 0.0);
+            if (any(back < 0.0) || any(back > 1.0)) { OutputImage[px] = float4(cur, 1.0); return; }
+            // Catmull-Rom history keeps slow grains from blurring as they are resampled.
+            float2 sp = back * float2(size), tc = floor(sp - 0.5) + 0.5, f = sp - tc;
+            float2 w0 = f*(-0.5 + f*(1.0 - 0.5*f)), w1 = 1.0 + f*f*(-2.5 + 1.5*f), w2 = f*(0.5 + f*(2.0 - 1.5*f)), w3 = f*f*(-0.5 + 0.5*f);
+            float2 w12 = w1 + w2, t0 = (tc - 1.0)*Grade.xy, t3 = (tc + 2.0)*Grade.xy, t12 = (tc + w2/w12)*Grade.xy;
+            float3 past = PrevLit.SampleLevel(LinearSampler, float2(t12.x, t0.y), 0).rgb * (w12.x*w0.y)
+                + PrevLit.SampleLevel(LinearSampler, float2(t0.x, t12.y), 0).rgb * (w0.x*w12.y)
+                + PrevLit.SampleLevel(LinearSampler, t12, 0).rgb * (w12.x*w12.y)
+                + PrevLit.SampleLevel(LinearSampler, float2(t3.x, t12.y), 0).rgb * (w3.x*w12.y)
+                + PrevLit.SampleLevel(LinearSampler, float2(t12.x, t3.y), 0).rgb * (w12.x*w3.y);
+            past /= w12.x*w0.y + w0.x*w12.y + w12.x*w12.y + w3.x*w12.y + w12.x*w3.y;
+            float3 dev = sqrt(max(0.0, m2 - m1*m1)) * 1.35;
+            past = clamp(past, max(0.0, m1 - dev), m1 + dev);
+            OutputImage[px] = float4(lerp(cur, past, 0.90), 1.0);
+            return;
+        }
+        // 006C: Adaptive temporal resolve with depth/disocclusion rejection, variance clipping,
+        // zero trails into newly uncovered black, and crisp trail-free dust.
+        if (rawZ <= 0.0001 || FocusParams.z <= 0.001)
+        {
+            OutputImage[px] = float4(cur, 1.0);
+            return;
+        }
+
+        // Variance-clipped 3x3 neighborhood to prevent ghosting along high-contrast ridges.
+        float3 m1 = float3(0, 0, 0);
+        float3 m2 = float3(0, 0, 0);
+        float3 lo = cur, hi = cur;
+        int blackNeighbors = 0;
+        [unroll] for (int dy = -1; dy <= 1; ++dy)
+        [unroll] for (int dx = -1; dx <= 1; ++dx)
+        {
+            int2 c = clamp(int2(px) + int2(dx, dy), int2(0, 0), int2(size) - 1);
+            float3 n = CurrentLit[c].rgb;
+            if (GBufferA[c].a <= 0.0001) blackNeighbors++;
+            m1 += n;
+            m2 += n * n;
+            lo = min(lo, n);
+            hi = max(hi, n);
+        }
+        float3 mean = m1 * (1.0 / 9.0);
+        float3 sigma = sqrt(max(float3(0, 0, 0), m2 * (1.0 / 9.0) - mean * mean));
+        float gamma = isDust ? 0.85 : 1.25;
+        float3 clipLo = max(lo, mean - gamma * sigma);
+        float3 clipHi = min(hi, mean + gamma * sigma);
+
+        // Point-sample reprojected depth across the 2x2 footprint to avoid bilinear depth corruption.
+        float2 prevPxF = prevUV * float2(size) - 0.5;
+        int2 prevBase = clamp(int2(floor(prevPxF)), int2(0, 0), int2(size) - 2);
+        float bestDepthDiff = 1.0;
+        bool matchedPrev = false;
+        [unroll] for (int py = 0; py <= 1; ++py)
+        [unroll] for (int pxo = 0; pxo <= 1; ++pxo)
+        {
+            float pA = PrevDepthTex[prevBase + int2(pxo, py)];
+            if (pA > 0.0001)
+            {
+                bool pDust = pA > 1.5;
+                if (pDust == isDust)
+                {
+                    float pZ = pDust ? (pA - 2.0) : pA;
+                    bestDepthDiff = min(bestDepthDiff, abs(pZ - rawZ));
+                    matchedPrev = true;
+                }
+            }
+        }
+        float depthAgree = matchedPrev ? saturate(1.0 - bestDepthDiff * 34.0) : 0.0;
+
+        // Reduce history on fast motion, silhouette edges bordering black, and dust.
+        float velPxLen = length(velUV * float2(size));
+        float speedKeep = 1.0 - 0.55 * smoothstep(0.45, 2.8, velPxLen);
+        float edgeKeep = 1.0 - 0.35 * smoothstep(2.0, 6.0, float(blackNeighbors));
+        float baseHist = isDust ? 0.24 : 0.56;
+
+        float3 rawHist = PrevLit.SampleLevel(LinearSampler, prevUV, 0).rgb;
+        float3 hist = clamp(rawHist, clipLo, clipHi);
+        float clampDist = length(rawHist - hist);
+        float colorAgree = exp(-clampDist * 3.5);
+
+        float wHist = baseHist * depthAgree * speedKeep * edgeKeep * colorAgree * FocusParams.z;
+        OutputImage[px] = float4(lerp(cur, hist, wHist), 1.0);
+        return;
+    }
+#endif
+
+    float3 lo = cur, hi = cur;
+    [unroll] for (int dy = -1; dy <= 1; ++dy)
+    [unroll] for (int dx = -1; dx <= 1; ++dx)
+    {
+        int2 c = clamp(int2(px) + int2(dx, dy), int2(0, 0), int2(size) - 1);
+        float3 n = CurrentLit[c].rgb;
+        lo = min(lo, n);
+        hi = max(hi, n);
+    }
+
+    float3 hist = clamp(PrevLit.SampleLevel(LinearSampler, prevUV, 0).rgb, lo, hi);
+#if EARTH_ENABLED == 3
+    float3 finalCol = lerp(cur, hist, 0.52 * FocusParams.z);
+#elif EARTH_ENABLED
+    float3 finalCol = lerp(cur, hist, 0.52);
+#else
+    float3 finalCol = lerp(cur, hist, 0.30);
+#endif
+    OutputImage[px] = float4(finalCol, 1.0);
+#endif
+}
+
+// ============================================================================
+// Hardware Rasterization of 1.4M Fine Opaque Micro-Grains (VS + PS)
+// ============================================================================
+struct FPigmentV2P
+{
+    float4 Position : SV_Position;
+    float2 LocalUV  : TEXCOORD0;
+    float4 ColorZ   : TEXCOORD1;
+    float2 VelUV    : TEXCOORD2;
+};
+
+FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
+{
+    static const float2 corners[6] = {
+        float2(-1, -1), float2(1, -1), float2(1,  1),
+        float2(-1, -1), float2(1,  1), float2(-1, 1)
+    };
+
+    float4 pa = ParticlesSRV[id * 2u];
+    float4 va = ParticlesSRV[id * 2u + 1u];
+
+#if EARTH_ENABLED == 3
+    float3 uv = saturate(pa.xyz + Fraction * dt * va.xyz);
+    float3 wallDist = min(uv, 1.0 - uv);
+    float wallFade = smoothstep(0.008, 0.075, min(wallDist.x, min(wallDist.y, wallDist.z)));
+    // Interpolate age continuously across display frames so birth/death fade never steps at 30 Hz.
+    float ageRate = (va.w >= 6.0) ? (dt / 128.0) : (dt / 9.0);
+    float ageNow = saturate(pa.w + Fraction * ageRate);
+    float fade = smoothstep(0.0, 0.24, ageNow) * smoothstep(0.0, 0.26, 1.0 - ageNow) * wallFade;
+    FPigmentV2P o;
+    if (fade <= 0.015)
+    {
+        o.Position = float4(2.0, 2.0, 2.0, 1.0);
+        o.LocalUV = 0.0;
+        o.ColorZ = 0.0;
+        o.VelUV = 0.0;
+        return o;
+    }
+#else
+    float fade = smoothstep(0.0, 0.14, pa.w) * smoothstep(0.0, 0.16, 1.0 - pa.w);
+    FPigmentV2P o;
+    if (fade <= 0.002)
+    {
+        o.Position = float4(2.0, 2.0, 2.0, 1.0);
+        o.LocalUV = 0.0;
+        o.ColorZ = 0.0;
+        o.VelUV = 0.0;
+        return o;
+    }
+#endif
+
+    // Unpack persistent birth landscape index + pigment stratum.
+#if EARTH_ENABLED
+    int pBiome = EarthPass >= 3 ? int(floor(va.w)) % 6 : clamp(int(floor(va.w)), 0, 5);
+#else
+    int pBiome = clamp(int(floor(va.w)), 0, 5);
+#endif
+    float stratum = frac(va.w);
+    FBiomePhysics bp = getSingleBiome(pBiome);
+
+#if EARTH_ENABLED != 3
+    float3 uv = saturate(pa.xyz + Fraction * dt * va.xyz);
+#endif
+    float3 p = (uv - 0.5) * BoxScale;
+    float3 velWorld = va.xyz * BoxScale;
+
+    float2 screenSize = round(1.0 / Grade.xy);
+    float scale = min(screenSize.y, screenSize.x * 0.5625) / 1080.0;
+    float focal = 1920.0 * Camera.y * scale;
+    float viewZ = max(0.5, Camera.x + p.z);
+#if EARTH_ENABLED == 3
+    if (EarthPass >= 16) viewZ = max(0.5, viewZ + swellDepth(p.xy, Act.x));
+#endif
+
+    float2 centerPx = p.xy * (focal / viewZ);
+    float2 velPx = (velWorld.xy - p.xy * (velWorld.z / viewZ)) * (focal / viewZ);
+    float speedPx = length(velPx);
+    float2 axis = speedPx > 1e-4 ? (velPx / speedPx) : float2(1.0, 0.0);
+
+    float rGrain = Rand(id * 17u + 131u);
+    float rTone  = Rand(id * 31u + 977u);
+
+    // Fine tactile micro-sand sizing modulated by each landscape's grain character.
+#if EARTH_ENABLED == 3
+    bool dust = id >= PrimaryCount;
+    float fullRadius = lerp(1.18, 1.88, rGrain * rGrain) * scale * GrainSize * bp.grainScale;
+    fullRadius *= clamp(4.2 / viewZ, 0.76, EarthPass >= 16 ? 1.9 : 1.32);
+    fullRadius *= dust ? FocusVertex.y : 0.94;
+    // Never shrink below 0.76 px radius (> sqrt(0.5) px) so opaque rasterization never strobes between pixel centers.
+    float targetRadius = fullRadius * lerp(0.55, 1.0, fade);
+    float minSafeRadius = dust ? 0.76 : 0.80;
+    float baseRadius = max(minSafeRadius, targetRadius);
+    float areaKeep = saturate((targetRadius * targetRadius) / max(baseRadius * baseRadius, 1e-4));
+    // speedPx already scales with focal (and output resolution); avoid double-scaling by scale.
+    float stretch = min(baseRadius * 1.18, speedPx * 0.0055 * FocusVertex.x);
+    if (dust) stretch *= 0.45;
+    if (EarthPass >= 12 && !dust)
+    {
+        // 007: Grains in a thinning sheet spread to hold the surface; strays shrink to powder.
+        float held = DensityIn.SampleLevel(LinearSampler, uv, 0);
+        baseRadius *= lerp(0.72, 1.0, smoothstep(0.02, 0.22, held)) * (1.0 + 0.42*smoothstep(0.12, 0.5, held)*(1.0 - smoothstep(1.4, 3.2, held)));
+        baseRadius = max(baseRadius, minSafeRadius);
+    }
+#else
+    float baseRadius = lerp(1.18, 1.88, rGrain * rGrain) * scale * GrainSize * bp.grainScale * fade;
+    baseRadius *= clamp(4.2 / viewZ, 0.76, 1.32);
+    #if EARTH_ENABLED == 2
+    bool dust = id >= PrimaryCount;
+    baseRadius *= dust ? 0.42 : 0.94;
+    float stretch = min(baseRadius * 1.18, speedPx * 0.0055 * scale);
+#else
+    float stretch = min(baseRadius * 1.18, speedPx * 0.0055 * scale);
+#endif
+#endif
+
+    // Aurora curtains stretch softly along vertical magnetic lines.
+    if (pBiome == 5)
+    {
+        axis = normalize(lerp(axis, float2(0.0, 1.0), 0.72));
+        stretch = max(stretch, baseRadius * 1.35);
+    }
+
+    float2 corner = corners[vertex];
+    float2 offsetPx = axis * corner.x * (baseRadius + stretch) + float2(-axis.y, axis.x) * corner.y * baseRadius;
+    float2 px = centerPx + offsetPx;
+
+    float ndcZ = saturate((viewZ - 2.0) / 5.0);
+#if EARTH_ENABLED == 3
+    if (EarthPass >= 16) ndcZ = saturate((viewZ - 1.2) / 5.8);
+    // Only dim brightness near true birth/death (fade < 0.4) and push dimming grains cleanly behind
+    // live sheets in Z so they never punch dark opaque dots into bright foreground folds.
+    float birthDeathFade = smoothstep(0.0, 0.42, fade);
+    ndcZ = saturate(ndcZ + (1.0 - birthDeathFade) * 0.16);
+#endif
+#if EARTH_ENABLED == 3
+    px += FocusVertex.zw;
+#endif
+    o.Position = float4(2.0 * px / screenSize, ndcZ, 1.0);
+    o.LocalUV = corner;
+
+    float speedBoost = smoothstep(0.04, 0.15, length(va.xyz)) * (pBiome == 3 ? 0.18 : 0.09);
+    float3 albedo = sampleBiomePalette(pBiome, min(stratum + speedBoost, 0.90), rTone);
+    #if EARTH_ENABLED == 2
+    if (dust) albedo = lerp(albedo, bp.crestColor, 0.24) * (0.21+0.23*rTone);
+    o.ColorZ = float4(albedo, uv.z + 0.01);
+#elif EARTH_ENABLED == 3
+    if (dust) albedo = lerp(albedo, bp.crestColor, 0.24) * (0.21+0.23*rTone);
+    // Smoothly attenuate brightness with birth/death fade and area conservation so grains glide out of and into black.
+    float energyFade = birthDeathFade * birthDeathFade * lerp(areaKeep, 1.0, 0.40);
+    albedo *= energyFade;
+    o.ColorZ = float4(albedo, uv.z + (dust ? 2.01 : 0.01));
+#else
+    o.ColorZ = float4(albedo, uv.z + 0.01);
+#endif
+
+#if EARTH_ENABLED
+    o.VelUV = float2(velPx.x, -velPx.y) * Camera.z * Grade.xy;
+#if EARTH_ENABLED == 3
+    if (EarthPass >= 16)
+    {
+        // Exact previous position, including the swell.
+        float3 was = p - velWorld * Camera.z;
+        float2 wasPx = was.xy * focal / max(0.5, Camera.x + was.z + swellDepth(was.xy, Act.y));
+        o.VelUV = (centerPx - wasPx) * float2(1, -1) * Grade.xy;
+    }
+#endif
+#else
+    o.VelUV = float2(velPx.x, -velPx.y) * dt * Grade.xy;
+#endif
+    return o;
+}
+
+struct FPigmentGBufferOut
+{
+    float4 A : SV_Target0;
+    float4 B : SV_Target1;
+};
+
+FPigmentGBufferOut PigmentPS(FPigmentV2P input)
+{
+    float r2 = dot(input.LocalUV, input.LocalUV);
+    if (r2 > 1.0) discard;
+
+    FPigmentGBufferOut o;
+    o.A = input.ColorZ;
+    o.B = float4(input.LocalUV, input.VelUV);
+    return o;
+}

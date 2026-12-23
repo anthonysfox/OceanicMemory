@@ -47,8 +47,9 @@ enum EPigmentStage
 {
 	PTransport, PRotation, PConfine, PDivergence, PJacobi, PProject,
 	PAdvect, PDeposit, PFilterX, PFilterY, PFilterZ, PShade, PResolve,
-	PTraceDeposit, PTraceBlend,
-	PStageCount
+	PStageCount,
+	PTraceDeposit = PStageCount, PTraceBlend,
+	PDeepStageCount
 };
 
 // Compile the original arithmetic separately to avoid numerical drift in long seeded comparisons.
@@ -108,6 +109,7 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, Past)
 		SHADER_PARAMETER(FVector4f, Act)
 		SHADER_PARAMETER(FVector4f, Stage)
+		SHADER_PARAMETER(FVector4f, Turn)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, TraceIn)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, KeepsakeIn)
 	END_SHADER_PARAMETER_STRUCT()
@@ -139,6 +141,33 @@ class FPigmentVS : public FGlobalShader
 	END_SHADER_PARAMETER_STRUCT()
 };
 
+// 007 onward compiles from its own file. Adding branches to the 006 source shifts its long seeded runs.
+class FDeepCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDeepCS);
+	using FParameters = FPigmentCS::FParameters;
+	SHADER_USE_PARAMETER_STRUCT(FDeepCS, FGlobalShader);
+	class FStage : SHADER_PERMUTATION_INT("PIGMENT_STAGE", PDeepStageCount);
+	using FPermutationDomain = TShaderPermutationDomain<FStage>;
+	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& P, FShaderCompilerEnvironment& Env)
+	{
+		FGlobalShader::ModifyCompilationEnvironment(P, Env);
+		Env.SetDefine(TEXT("EARTH_ENABLED"), 3);
+	}
+};
+
+class FDeepVS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDeepVS);
+	using FParameters = FPigmentVS::FParameters;
+	SHADER_USE_PARAMETER_STRUCT(FDeepVS, FGlobalShader);
+	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& P, FShaderCompilerEnvironment& Env)
+	{
+		FGlobalShader::ModifyCompilationEnvironment(P, Env);
+		Env.SetDefine(TEXT("EARTH_ENABLED"), 3);
+	}
+};
+
 class FPigmentPS : public FGlobalShader
 {
 	DECLARE_GLOBAL_SHADER(FPigmentPS);
@@ -154,6 +183,8 @@ END_SHADER_PARAMETER_STRUCT()
 
 IMPLEMENT_GLOBAL_SHADER(FPigmentCS, "/Project/PigmentMemory.usf", "PigmentMain", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FPigmentVS, "/Project/PigmentMemory.usf", "PigmentVS", SF_Vertex);
+IMPLEMENT_GLOBAL_SHADER(FDeepCS, "/Project/DeepMemory.usf", "PigmentMain", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FDeepVS, "/Project/DeepMemory.usf", "PigmentVS", SF_Vertex);
 IMPLEMENT_GLOBAL_SHADER(FPigmentPS, "/Project/PigmentMemory.usf", "PigmentPS", SF_Pixel);
 }
 
@@ -234,6 +265,7 @@ struct FAct
 	int32 Kind = 0;
 	float Surge = 0, Contour = 0, Figure = 0;
 	FVector4f Stage = FVector4f(0, 0, 1, 0);
+	FVector4f Turn = FVector4f(0, 0, 0, 0);
 	static int32 Choose(int32 Slot, int32 Pass, uint32 Seed)
 	{
 		const int32 Count = Pass >= 18 ? 7 : Pass >= 17 ? 2 : 1;
@@ -258,11 +290,21 @@ struct FAct
 		const int32 Slot = FMath::Max(0, FMath::FloorToInt(T / PC.ActPeriod));
 		Kind = PC.Act > 0 ? PC.Act : Choose(Slot, PC.Pass, Seed);
 		FRandomStream Stream(int32((Seed + uint32(Slot + 1) * 3571u) * 0x9E3779B1u));
-		const double Centre = PC.ActPeriod * (Slot + .56);
+		const bool bFull = PC.Pass >= 19;
+		const double Centre = PC.ActPeriod * (Slot + (bFull ? .52 : .56));
 		const float Rise = 8.f + 3.f * Stream.FRand();
-		const float Env = Swell(T, Centre, Rise, 8, 10);
+		const float Env = Swell(T, Centre, Rise, bFull && Kind >= 3 ? 15 : 8, 10);
 		(Kind == 1 ? Surge : Kind == 2 ? Contour : Figure) = Env;
 		Stage = FVector4f(1.1f * (Stream.FRand() - .5f), .55f * (Stream.FRand() - .5f), .86f + .3f * Stream.FRand(), 100.f * Stream.FRand());
+		if (bFull && Kind >= 3)
+		{
+			// Partway through, one form becomes another. The change itself rises toward the viewer.
+			Turn.X = float((Kind - 3 + Stream.RandRange(1, 4)) % 5);
+			Turn.Y = FMath::SmoothStep(0.f, 1.f, float((T - Centre + 5.0) / 12.0));
+			Surge = .42f * Swell(T, Centre + 1.0, 7, 3, 8) * Env;
+			// It leaves along drawn lines instead of simply coming apart.
+			Contour = .55f * Swell(T, Centre + 14.5, 5, 1, 7);
+		}
 	}
 };
 
@@ -363,11 +405,23 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		const float Room = (1.f - FMath::Clamp(Rest, 0.f, 1.f)) * (1.f - FMath::Clamp(Recall, 0.f, 1.f));
 		A.Act = FVector4f(Now.Surge * Room, Now.Contour * Room, Now.Figure * Room, float(Now.Kind - 3));
 		A.Stage = Now.Stage;
+		A.Turn = Now.Turn;
 		// Remembered time, blend rate of the trace, tick index.
 		A.Past = FVector4f(float(R.Kept), float(FMath::Max(1.0 / (30.0 * 110.0), 1.0 / (Clock * 30.0 + 1.0))), float(FMath::RoundToInt(Clock * 30.0) & 3), 0);
 	};
 
 	// Sample the same score at a given simulation time regardless of presentation rate.
+	auto Announce = [&]()
+	{
+		const int32 Slot = FMath::FloorToInt(Clock / PC.ActPeriod);
+		if (Pass < 16 || Slot == LastSlot) return;
+		LastSlot = Slot;
+		const FAct Next(Clock, PC, Seed);
+		static const TCHAR* Names[] = { TEXT("none"), TEXT("surge"), TEXT("contours"), TEXT("shell"), TEXT("medusa"), TEXT("bloom"), TEXT("ray"), TEXT("ribs") };
+		UE_LOG(LogTemp, Display, TEXT("Act %d at %.1f: %s%s%s"), Slot, Clock, Names[Next.Kind],
+			Pass >= 19 && Next.Kind >= 3 ? TEXT(" becoming ") : TEXT(""), Pass >= 19 && Next.Kind >= 3 ? Names[int32(Next.Turn.X) + 3] : TEXT(""));
+	};
+	Announce();
 	auto MakeParams = [&]()
 	{
 		auto* A = Graph.AllocParameters<FPigmentCS::FParameters>();
@@ -407,6 +461,13 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 
 	auto RunStage = [&](EPigmentStage Stage, FPigmentCS::FParameters* A, FIntVector Groups)
 	{
+		if (Pass >= 12)
+		{
+			FDeepCS::FPermutationDomain Deep;
+			Deep.Set<FDeepCS::FStage>(Stage);
+			FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Deep %d", int32(Stage)), TShaderMapRef<FDeepCS>(Shaders, Deep), A, Groups);
+			return;
+		}
 		FPigmentCS::FPermutationDomain Perm;
 		Perm.Set<FPigmentCS::FStage>(Stage);
 		Perm.Set<FEarthEnabled>(Pass >= 9 ? 3 : Pass >= 4 ? 2 : int32(Pass != 0));
@@ -614,6 +675,8 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 			const int32 Variant = Draw->Vertex.EarthPass;
 			Perm.Set<FEarthEnabled>(Variant >= 9 ? 3 : Variant >= 4 ? 2 : int32(Variant != 0));
 			TShaderMapRef<FPigmentVS> VS(Shaders, Perm);
+			TShaderMapRef<FDeepVS> DeepVS(Shaders);
+			const bool bDeep = Variant >= 12;
 			TShaderMapRef<FPigmentPS> PS(Shaders);
 			FGraphicsPipelineStateInitializer Pipeline;
 			RHICmdList.ApplyCachedRenderTargets(Pipeline);
@@ -622,11 +685,12 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 			Pipeline.DepthStencilState = TStaticDepthStencilState<true, CF_LessEqual>::GetRHI();
 			Pipeline.PrimitiveType = PT_TriangleList;
 			Pipeline.BoundShaderState.VertexDeclarationRHI = GEmptyVertexDeclaration.VertexDeclarationRHI;
-			Pipeline.BoundShaderState.VertexShaderRHI = VS.GetVertexShader();
+			Pipeline.BoundShaderState.VertexShaderRHI = bDeep ? DeepVS.GetVertexShader() : VS.GetVertexShader();
 			Pipeline.BoundShaderState.PixelShaderRHI = PS.GetPixelShader();
 			RHICmdList.SetViewport(0, 0, 0, Size.X, Size.Y, 1);
 			SetGraphicsPipelineState(RHICmdList, Pipeline, 0);
-			SetShaderParameters(RHICmdList, VS, VS.GetVertexShader(), Draw->Vertex);
+			if (bDeep) SetShaderParameters(RHICmdList, DeepVS, DeepVS.GetVertexShader(), Draw->Vertex);
+			else SetShaderParameters(RHICmdList, VS, VS.GetVertexShader(), Draw->Vertex);
 			RHICmdList.DrawPrimitive(0, 2, Count);
 		});
 	}

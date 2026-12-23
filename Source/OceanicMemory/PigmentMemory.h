@@ -32,6 +32,7 @@ struct FPigmentState
 {
 	TRefCountPtr<IPooledRenderTarget> Velocity, Pressure, History, PrevDepth, LastDensity, Trace, Keepsake;
 	uint32 DrawnFrames = 0;
+	int32 LastSlot = -1;
 	int32 Pass = 0;
 	TRefCountPtr<FRDGPooledBuffer> Particles;
 	uint32 Seed = 0;
