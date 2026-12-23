@@ -13,15 +13,7 @@ UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.
 | `.\LivingCurrent.cmd cinematic` | Oceanic Turbulence, mode 6, 30 fps cap |
 | `.\LivingCurrent.cmd pigment` | Granular Pigment, mode 7, 1080p windowed, 60 fps cap |
 | `.\LivingCurrent.cmd pigment4k` | Granular Pigment, mode 7, native 4K (3840 × 2160) fullscreen |
-| `.\LivingCurrent.cmd pigmenthdr` | Granular Pigment, mode 7, native 4K fullscreen with HDR10 output (`om.HDR 1`) |
-| `.\LivingCurrent.cmd pigmentoled` | Mode 7 OLED TV preset: 4K fullscreen, HDR10, 120 fps cap, low-APL dark box (`om.BoxTone 0.1`), 3.5M grains, burn-in pixel shift |
-| `.\LivingCurrent.cmd galaxy` | Mode 7 locked to the Pastel Galaxy (`om.Biome 6`), 1080p windowed |
-| `.\LivingCurrent.cmd galaxy4k` | Mode 7 locked to the Pastel Galaxy (`om.Biome 6`), native 4K fullscreen |
-| `.\LivingCurrent.cmd galaxyoled` | Pastel Galaxy OLED TV preset: 4K fullscreen, HDR10, 120 fps cap, low-APL dark box, 3.5M grains |
-| `.\LivingCurrent.cmd void` | Mode 7 without the gallery box (pure black void), 1080p windowed, 60 fps cap |
-| `.\LivingCurrent.cmd void4k` | Mode 7 without the gallery box (pure black void), native 4K fullscreen |
-| `.\LivingCurrent.cmd voidoled` | Box-free OLED TV preset: pure black void, 4K fullscreen, HDR10, 120 fps cap, 3.5M grains |
-| `.\LivingCurrent.cmd galaxyvoid` | Box-free Pastel Galaxy OLED TV preset: swirling galaxy in pure black void, 4K fullscreen, HDR10, 120 fps cap |
+| `.\LivingCurrent.cmd review 7` | Six seeded 1080p Pigment PNGs (3–60 s) |
 | `.\LivingCurrent.cmd long 5`, `.\LivingCurrent.cmd long 6`, `.\LivingCurrent.cmd long 7` | Nine seeded PNGs per mode through 300 s |
 | `.\LivingCurrent.cmd clip 6` | 300 CinematicClip PNGs starting at 8 s |
 | `.\LivingCurrent.cmd profile 5`, `.\LivingCurrent.cmd profile 6` | Windowed GPU CSV at the corresponding cap |
@@ -73,28 +65,22 @@ Medium, shadow, filament and emission gains accept 0–8 before preset scaling. 
 
 ## Prototype 003 — Granular Pigment
 
-Launch `.\LivingCurrent.cmd pigment` or set `om.Mode 7`. `Source/OceanicMemory/PigmentMemory.cpp` and `Shaders/PigmentMemory.usf` combine a 96³ biome-coupled incompressible fluid velocity solver with 5,000,000 opaque hardware-rasterized Lagrangian micro-grains inside a recessed matte off-white 3D gallery box.
+Launch `.\LivingCurrent.cmd pigment` (1080p) or `.\LivingCurrent.cmd pigment4k` (4K fullscreen), or set `om.Mode 7`. `Source/OceanicMemory/PigmentMemory.cpp` and `Shaders/PigmentMemory.usf` combine a 96³ biome-coupled incompressible fluid velocity solver with 1,400,000 opaque hardware-rasterized Lagrangian micro-grains filling the full 16:9 frame against black.
 
 | Controls | Default | Range and effect |
 | --- | --- | --- |
-| `om.PigmentCount` | 5000000 | 100000–8000000 micro-grains (changing it reseeds mode 7) |
-| `om.Biome` | -1 | -1 auto cycle across 10 curated palettes, or lock 0–9 (0 Ocean, 1 Astral Gold, 2 Retro Sunset, 3 Teal & Coral, 4 Carbon Mint & Peach, 5 Vapor & Void, 6 Cyber Rose Galaxy, 7 Mermaidcore Acid Pastel, 8 Tangerine Disco, 9 Graphite & Signal Mint) |
+| `om.PigmentCount` | 1400000 | 100000–2500000 micro-grains (changing it reseeds mode 7) |
+| `om.Biome` | -1 | -1 auto cycle (0 Ocean → 1 Icelandic → 2 Desert → 3 Volcanic → 4 Woodlands → 5 Aurora), or lock 0–5 |
 | `om.BiomePeriod` | 45 | 10–600 simulated seconds per landscape in auto cycle |
-| `om.Cohesion` | 1 | 0–2.5 macro density-gradient clumping and surface tension |
 | `om.GrainSize` | 1 | 0.4–2.5 micro-grain radius multiplier |
 | `om.Relief` | 1 | 0.2–2.5 self-shadowing and crevice AO contrast |
-| `om.DoF` | 0 | 0–2 shallow macro depth-of-field strength (0 = deep sharp focus) |
-| `om.Box` | 1 | 0–2 recessed 3D architectural gallery box visibility (0 = pure black void) |
-| `om.BoxTone` | 0.65 | 0 dark charcoal, 0.65 matte off-white plaster, 1 bright gallery white |
-| `om.Glass` | 0.35 | 0–1.5 subtle museum vitrine front glass grazing reflection |
-| `om.Bloom` | 1 | 0–2.5 quarter-res pre-tonemap physical HDR bloom |
-| `om.HDR` | 0 | 0 SDR ACES tone map, 1 wide-dynamic-range HDR10 output shoulder |
+| `om.DoF` | 1 | 0–2 shallow macro depth-of-field strength |
 
 Shared controls include `om.Seed`, `om.Speed`, `om.Light`, `om.FlowGrid`, `om.PressureSteps`, `om.Stir`, `om.Confinement`, `om.Shadow`, `om.LightX/Y/Z`, and `om.Pigment`.
 
 1. **Flow & Projection.** Runs the 96³ staggered velocity transport, biome-modulated vorticity confinement, divergence, weighted Jacobi pressure solve and projection at 30 Hz. Each landscape morphs horizontal wind-shear, buoyancy/gravity, Z-upwelling, shear strength, and vertical curtain bias.
-2. **Advect, Deposit & Filter.** Moves 2.5M particles via coherent RK2 midpoint integration plus macro density-gradient clumping/surface tension, soft core pressure, shear shatter, and density-modulated memory-fossil lifespans. Updates the persistent 128³ density grid via 1-tap atomic deposit + 3-axis 5-tap Gaussian filter on each 30 Hz tick.
-3. **Raster, Shade & Resolve.** Hardware-rasterizes depth-tested circular micro-grains (with vertical filament stretching for Aurora) into a two-target G-Buffer, shades with biome-aware key light, projected caustics/canopy dapple/alpine shafts, under-lit volcanic bounce, specular sheen and crest/magma emission, and applies shallow macro depth of field plus clamped 3×3 velocity-reprojected temporal stabilization.
+2. **Advect, Deposit & Filter.** Moves 1.4M particles via coherent RK2 midpoint integration with per-particle birth biome/stratum so incoming ribbons physically fold into the previous landscape. Deposits mass into a 128³ grid via 1-tap atomic add + 3-axis 5-tap Gaussian filter on each 30 Hz tick.
+3. **Raster, Shade & Resolve.** Hardware-rasterizes depth-tested circular micro-grains (with vertical filament stretching for Aurora) into a two-target G-Buffer, shades with biome-aware key light, directional self-shadowing, crevice AO, specular sheen and crest/magma/aurora emission, and applies shallow macro depth of field plus clamped 3×3 velocity-reprojected temporal stabilization.
 
 ## Prototype 002B — Oceanic Turbulence
 

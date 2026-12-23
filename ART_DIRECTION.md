@@ -3,7 +3,7 @@
 
 ## Prototype 003 — Granular Pigment
 
-Frame the work as a recessed 1-point perspective architectural vitrine viewed from above, with a sleek dark outer bezel, all four receding matte interior walls, and the base floor visible. Spawn 2.5M fine micro-grains from the base of the box and drift organically across seven natural and cosmic regimes—**Ocean**, **Icelandic**, **Desert**, **Volcanic**, **Woodlands**, **Aurora**, and **Pastel Galaxy**. Let each regime spawn and move like its real counterpart (breaking wave swells, basalt crevasses, wind-blown barchan dunes, caldera magma fissures, rising mossy canopy clusters, magnetic aurora arcs, and Keplerian pastel color-shifting spiral galaxies), casting real 3D shadows and colored bounce light onto the matte box walls.
+Fill the 16:9 frame edge-to-edge against true black with 1.4M fluid-advected opaque micro-grains that hold sharp, unmixed pigment strata while feathering at shear edges into fine sand-like spray. Drift continuously across six physics-coupled natural landscapes—**Ocean**, **Icelandic**, **Desert**, **Volcanic**, **Woodlands**, and **Aurora**—where incoming currents carry the next landscape's pigments, surface sheen, lighting, and flow dynamics into the frame and physically fold through the previous one. Keep dark abyssal hollows and bold sculptural overhangs legible at every timestamp, with foreground grains tack-sharp and deep background folds softened by shallow macro depth of field.
 
 
 ## Prototype 002B — Oceanic Turbulence

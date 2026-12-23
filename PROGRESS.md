@@ -1,47 +1,27 @@
 # Prototype 003 — Granular Pigment
 
-Run `.\LivingCurrent.cmd pigment` (mode 7). [Compare the seeded captures](Compare.html) or see [controls and implementation](TECHNICAL.md). Modes 0–6 remain unchanged.
+Run `.\LivingCurrent.cmd pigment` (1080p) or `.\LivingCurrent.cmd pigment4k` (4K fullscreen) for mode 7. [Compare the seeded captures](Compare.html) or see [controls and implementation](TECHNICAL.md). Modes 0–6 remain unchanged.
 
-## Visual review
+## Active branch & Git milestones
 
-Built Win64 Development Editor with the project editor closed. Used the command-line review on the RTX 3080 with DX12 SM6 at 1920 × 1080, seed 71, 2,500,000 particles, `om.Biome -1` (auto metamorphosis cycle, 45 s per landscape), `om.Cohesion 1`.
+- **`main` / `pass4-6-landscapes` (active):** 6-landscape physics-coupled metamorphosis (**Ocean → Icelandic → Desert → Volcanic → Woodlands → Aurora**), 1.4M grains, 128³ 1-tap density grid, Macro DoF, locked 60 fps on RTX 3080 at 1080p.
+- **`pass3-ocean-2m`:** Pure single-biome 2M oceanic micro-grain baseline.
+- **`pre-box-2.5m-clumping` / `pass5-2.5m-clumping`:** 6 landscapes + 2.5M grains, macro clumping (`om.Cohesion`), memory-fossil lifespans, and projected landscape light.
+- **`gallery-box-10-palettes`:** Experimental 10-palette / recessed 3D gallery box / 64³ Voxel GI / OLED HDR branch.
 
-- **Pass 1–3 (Oceanic prototype):** Moved from 1.5M noisy dots to 2M coherent RK2 fluid-advected micro-grains with crest-locked pearl highlights, confirming sharp strata through 300 s.
-- **Pass 4 (6-landscape metamorphosis & 60 fps optimization):** Added six physics-coupled landscapes (**Ocean → Icelandic → Desert → Volcanic → Woodlands → Aurora**), 1-tap nearest-voxel deposition, and shallow macro depth of field.
-- **Pass 5 (2.5M grains, macro clumping, memory fossils & projected light):** Scaled to 2,500,000 finer micro-grains with per-tick 128³ density-gradient cohesion + soft pressure + shear shatter, density-modulated memory-fossil lifespans, and projected landscape lighting (ocean caustics, canopy dapple, alpine shafts, under-lit volcanic bounce). Widening the cohesion gradient to `h = 3.6/128` restored broad, velvety sculptural clumps through 300 s.
-- **Pass 6 (3D gallery box, hybrid micro-normals, rim light, HDR bloom & native 4K):** Added a ray-intersected recessed 3D architectural box (`om.Box`) with real cast particle shadows and colored wall bounce, blended 2–3 px screen-space depth normals with 3D macro normals + opposite-side studio rim light, added quarter-res pre-tonemap physical HDR bloom (`om.Bloom`), HDR10 display output mode (`om.HDR`), frame-rate-independent `VelUV` for 120 fps, and native 4K launch presets (`pigment4k`, `pigmenthdr`).
-- **Pass 7 (1-point recessed vitrine framing, museum plaster redesign, nature-event base spawning & Pastel Galaxy):** Matched `BoxScale` 1-to-1 with an inset 1-point perspective gallery box featuring clean matte museum-stone plaster walls (`om.BoxTone`, default `0.65`), directional 45° chamfer bezel framing, smooth analytical corner AO, and a 16-step soft spotlight shadow pass (removing blotchy local wall reflections and sine-grid patterns). Rewrote emitters so particles rise from the box floor according to each natural event (breaking waves, barchan dunes + cross-wind, branching magma fissures, forest-floor moss clusters, aurora horizon arcs) and added biome `6` (**Pastel Galaxy**)—a Keplerian-rotating logarithmic spiral galaxy with continuous pastel hue-shifting and cosmic dust lanes (`.\LivingCurrent.cmd galaxy` / `galaxy4k`).
+## Visual review (`pass4-6-landscapes`)
 
-Inspected seed 71 PNGs at 1920 × 1080 across the full 7-biome cycle (`.\LivingCurrent.cmd long 7`) and dedicated Pastel Galaxy review (`.\LivingCurrent.cmd review 7 "om.Biome 6"`).
+Built Win64 Development Editor with the project editor closed. Inspected seed 71 PNGs at 1920 × 1080 on the RTX 3080 with DX12 SM6 (`.\LivingCurrent.cmd review 7`), 1,400,000 particles, `om.Biome -1` (45 s per landscape), `om.DoF 1`.
 
-| Time / Mode | Observations |
+| Time | Observations |
 | --- | --- |
-| 3 s (Ocean) | Massive breaking turquoise-and-pearl wave surging inside the recessed box, casting crisp 3D shadows onto the right wall and floor with glowing HDR crest bloom. |
-| 60 s (Icelandic) | Craggy basalt and frothy glacial ridges hovering inside the box, throwing shadowed silhouettes across the receding walls. |
-| 120 s (Desert) | Wind-swept golden-ochre and burnt-sienna sand dunes curling across the vitrine with fine wind-blown spray and warm floor shadows. |
-| 180 s (Woodlands) | Mossy emerald canopy billows and persisting amber-volcanic memory fossils rising from the floor with dappled sunlight. |
-| 3–60 s (Pastel Galaxy) | Swirling pastel lavender, rose, peach-gold and mint-cyan spiral arms rotating smoothly around a dark galactic eye inside the clean matte box, casting soft violet-lavender bounce and shadows onto all four walls. |
+| 3 s (`Pigment_0090.png`) | Sweeping deep-indigo ocean overhang with a crisp luminous pearl crest against true black and fine turquoise spray peeling along the upper rim. |
+| 12 s & 12.033 s (`Pigment_0360.png`, `Pigment_0361.png`) | Broad cerulean and turquoise currents crossing a dark upper hollow; adjacent frames advance smoothly with coherent strata. |
+| 15 s (`Pigment_0450.png`) | Mid-wave swells folding across the full 16:9 canvas with dark shadowed valleys. |
+| 30 s (`Pigment_0900.png`) | Deep oceanic currents maintaining clear dark/bright sculptural relief across the frame without flat mixing. |
+| 60 s (`Pigment_1800.png`) | Glacial basalt, wet slate, and snow-crest Icelandic strata visibly overtaking the oceanic folds as the metamorphosis clock advances. |
 
-- **Pass 8 (Option A Hyper-Realism — 3D Voxel Colored GI, PBR & Camera Optics):** Upgraded the density grid to an L2-resident 64³ `RGBA16F` Voxel Colored GI volume (1-in-4 subsampled RGB+mass deposit) for smooth multi-bounce color bleed onto the matte off-white walls, white-floor upward bounce into wave undersides, and inter-particle scattering. Replaced Blinn-Phong with Cook-Torrance GGX specular + Oren-Nayar rough diffuse (with micro-plaster wall bump), added blue-noise IGN jittered soft area shadows, subtle vitrine front glass reflection (`om.Glass`), 12-tap Vogel-disk circular bokeh DoF, and fine photographic sensor grain.
-
-## GPU profile
-
-UE 5.9.0 Development Editor, RTX 3080 12 GB, DX12 SM6, **native 4K (3840 × 2160)** windowed (`OM_4K=1`), 60 fps cap, default 0.58 speed and **5,000,000 particles** with Option A (64³ Voxel GI + PBR + 12-tap bokeh DoF). Unreal CSV with GPU stats enabled (`Profile(20261222_185710).csv`), rows 121–719 of 720. Times are milliseconds.
-
-| Scope | Mean per presented frame | p95 | Mean when active | Active frames |
-| --- | ---: | ---: | ---: | ---: |
-| FrameTime | 21.088 | 29.833 | 21.088 | 599 |
-| OMPigmentFlow | 0.032 | 0.088 | 0.087 | 220 |
-| OMPigmentPressure | 0.111 | 0.295 | 0.302 | 220 |
-| OMPigmentAdvect | 1.185 | 3.367 | 3.226 | 220 |
-| OMPigmentDeposit | 0.045 | 0.121 | 0.121 | 220 |
-| OMPigmentFilter | 0.007 | 0.018 | 0.019 | 220 |
-| OMPigmentRaster | 4.008 | 4.499 | 4.008 | 599 |
-| OMPigmentShade | 0.885 | 1.100 | 0.885 | 599 |
-| OMPigmentBloom | 0.072 | 0.072 | 0.072 | 599 |
-| OMPigmentResolve | 0.360 | 0.366 | 0.360 | 599 |
-
-All nine GPU scopes totaled **6.71 ms** mean per presented frame at **native 4K 3840 × 2160** with 5,000,000 grains (lowering `om.PigmentCount` to `3500000` locks 60 fps even in windowed mode). Multi-hour stability remains untested.
+Earlier iterations (Passes 1–3) progressed from 1.5M noisy dots to 2M coherent RK2 fluid-advected grains with crest-locked pearl highlights, then switched to 1-tap nearest-voxel deposition + 1.4M grains + 6-landscape physics metamorphosis + Macro DoF in Pass 4 to hold a locked 60 fps at 1080p. Multi-hour stability remains untested.
 
 # Prototype 002 — Liquid Memory
 
