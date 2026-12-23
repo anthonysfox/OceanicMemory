@@ -102,7 +102,7 @@ The first two rows predate the last change to the premonition grains. Hours of c
 
 # Prototype 006 — Oceanic Memory in Focus
 
-On `prototype-006-in-focus` (branched from `prototype-005-living-geology` at `98ede43`), run `.\LivingCurrent.cmd focus` for native fullscreen 4K60 or `.\LivingCurrent.cmd focus120` for native fullscreen 4K120. Native 005 reference playback uses `.\LivingCurrent.cmd geologynative` / `geologynative120`, while the original 004 and 005 presets remain intact. [Compare 005D Native and 006A–D](Compare.html) (with the native 1:1 crop toggle and resolution readout) or see [controls and profiling](TECHNICAL.md).
+On `prototype-006-in-focus` (branched from `prototype-005-living-geology` at `7d76d75`), run `.\LivingCurrent.cmd focus` for native fullscreen 4K60 or `.\LivingCurrent.cmd focus120` for native fullscreen 4K120. Native 005 reference playback uses `.\LivingCurrent.cmd geologynative` / `geologynative120`, while the original 004 and 005 presets remain intact. [Compare 005D Native and 006A–D](Compare.html) (with the native 1:1 crop toggle and resolution readout) or see [controls and profiling](TECHNICAL.md).
 
 ## Visual review
 
@@ -134,7 +134,7 @@ Both caps stay well under budget (`p95 GPU` 7.057 ms vs 16.67 ms at 4K60; 4.888 
 
 # Prototype 005 — Living Geology
 
-On `prototype-005-living-geology`, run `.\LivingCurrent.cmd geology` for 4K60 or `.\LivingCurrent.cmd geology120` for 4K120. [Compare the captures](Compare.html) or [select individual passes](TECHNICAL.md). The 004 branch remains at c88fe2a, and `earth` still launches it from this build.
+On `prototype-005-living-geology`, run `.\LivingCurrent.cmd geology` for 4K60 or `.\LivingCurrent.cmd geology120` for 4K120. [Compare the captures](Compare.html) or [select individual passes](TECHNICAL.md). The 004 branch remains at 1ce46a4, and `earth` still launches it from this build.
 
 ## Visual review
 
@@ -159,7 +159,7 @@ The first three runs each sample 599 frames at speed 0.35. The accelerated run s
 
 # Prototype 004 — The Breathing Earth
 
-Branch `prototype-004-breathing-earth` starts from `main` at dadbc0a. Run `.\LivingCurrent.cmd earth` for 4K60 or `.\LivingCurrent.cmd earth120` for 4K120. [Compare 003 and 004](Compare.html) or see [controls and profiling](TECHNICAL.md). The earlier branch notes below describe 003.
+Branch `prototype-004-breathing-earth` starts from `main` at 33ede32. Run `.\LivingCurrent.cmd earth` for 4K60 or `.\LivingCurrent.cmd earth120` for 4K120. [Compare 003 and 004](Compare.html) or see [controls and profiling](TECHNICAL.md). The earlier branch notes below describe 003.
 
 Rebuilt Win64 Development Editor with Unreal closed. Reviewed seed 71 at 1920 × 1080. Pass 1 gathered the dispersed middle into broad folds. Pass 2 lowered the ridge at 30 s. Pass 3 opens a deeper central channel. Early tuning left a large empty center, so the final shader widens the supply and eases the separating force.
 
