@@ -217,15 +217,15 @@ FBasaltPose ABasaltStage::Pose(double T, float W) const
 	auto Turned = [](double At)
 	{
 		const double A = (At - 60) / FOceanicChronometer::RegimeSeconds * UE_DOUBLE_TWO_PI, B = (At - 60) / FOceanicChronometer::EpochSeconds * UE_DOUBLE_TWO_PI;
-		return FRotator(5.0 * FMath::Sin(B + A) - 1.0, -52 * FMath::Sin(A) + 74 * (FMath::Cos(A) - 1) + 12 * FMath::Sin(B) + 18, 7.0 * FMath::Sin(A - .4 * B) + 2.0);
+		return FRotator(5.0 * FMath::Sin(B + A) - 1.0, -52 * FMath::Sin(A) + 74 * (FMath::Cos(A) - 1) + 12 * FMath::Sin(B) + 1, 7.0 * FMath::Sin(A - .4 * B) + 2.0);
 	};
 	P.Cluster = Turned(T).Quaternion();
 	P.Gesture = G.Index;
 	// The canyon runs away from the viewer and to the right, whichever way the body is turned by then. Its walls are the seams nearest that line.
 	double Start = T - G.Age;
-	const double Facing = FMath::DegreesToRadians(Turned(Start).Yaw);
+	const double Facing = FMath::DegreesToRadians(Turned(Start + 80).Yaw);
 	const bool bFirst = G.Index <= 0;
-	const double Angle = bFirst ? 2.0944 : 2.42 - Facing + FMath::DegreesToRadians(FMath::Lerp(-24.f, 26.f, Dice(Seed, G.Index, 41)));
+	const double Angle = bFirst ? 2.0944 : 2.06 - Facing + FMath::DegreesToRadians(FMath::Lerp(-15.f, 15.f, Dice(Seed, G.Index, 41)));
 	const FVector Across(FMath::Cos(Angle), FMath::Sin(Angle), 0), Along(-Across.Y, Across.X, 0);
 	TArray<TPair<double, int32>> Order;
 	for (int32 K = 0; K < N; ++K) Order.Add({ Layout[K].Site | Across, K });
@@ -354,7 +354,7 @@ void ABasaltStage::Light(double T, float W, FBasaltFrame& F)
 		M->SetVectorParameterValue(TEXT("Amber"), F.Amber); M->SetVectorParameterValue(TEXT("Copper"), F.Copper); M->SetVectorParameterValue(TEXT("Teal"), F.Teal);
 		const float Fill = .11f * FillVar.GetValueOnGameThread();
 		M->SetVectorParameterValue(TEXT("Fill"), FLinearColor(.72f * Fill, .92f * Fill, 1.12f * Fill, .8f));
-		M->SetVectorParameterValue(TEXT("Rock"), FLinearColor(StoneVar.GetValueOnGameThread(), ReliefVar.GetValueOnGameThread(), RichVar.GetValueOnGameThread(), W));
+		M->SetVectorParameterValue(TEXT("Rock"), FLinearColor(StoneVar.GetValueOnGameThread(), ReliefVar.GetValueOnGameThread(), RichVar.GetValueOnGameThread() * FMath::Lerp(.72f, 1.f, Ease(.6f, 1.f, W)), W));
 		M->SetVectorParameterValue(TEXT("Melt"), FLinearColor(F.Surge, F.Cooling, float(FMath::Fmod(T, 3600.0)), W));
 		const FTransform ToBed = Bed->GetComponentTransform();
 		const FVector K = ToBed.InverseTransformVectorNoScale(ToKey);

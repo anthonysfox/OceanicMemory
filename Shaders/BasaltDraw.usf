@@ -20,7 +20,7 @@ float3 water(float2 uv)
 	// Almost black, colder and a little lighter up and to the right, where the light comes from.
 	float2 c = (uv - float2(.60, .34)) * float2(1.35, 1.2);
 	float glow = exp(-dot(c, c) * 2.2), soft = noise(float3(uv * float2(3.1, 2.0), Time * .004), 71) * .5 + .5;
-	return lerp(float3(.0005, .0013, .0026), float3(.0024, .0085, .0125), glow * (.72 + .4 * soft)) * Backdrop;
+	return lerp(float3(.0006, .0016, .0033), float3(.0029, .0100, .0160), glow * (.72 + .4 * soft)) * Backdrop;
 }
 
 void WaterPS(float4 At : SV_POSITION, out float4 Out : SV_Target0)
