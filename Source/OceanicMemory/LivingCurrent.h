@@ -39,6 +39,7 @@ private:
 	double Elapsed = 0;
 
 	// v2
+	TArray<FString> TidalLines;
 	double TidalClock = 0, PulseAt = -1000, TidalShown = 0;
 	float MonolithWeight = -1;
 	bool bPaused = false, bOverlay = false;

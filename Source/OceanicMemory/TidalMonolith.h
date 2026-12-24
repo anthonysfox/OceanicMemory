@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "RenderGraphFwd.h"
 #include "RenderTargetPool.h"
+#include "RHIGPUReadback.h"
 
 // One slow physical gesture and the rest that follows it. Both depend only on the clock and the seed.
 struct FTidalGesture
@@ -15,6 +16,58 @@ struct FTidalGesture
 
 	static FTidalGesture At(double Seconds, uint32 Seed);
 	bool Resting() const { return Age > Active; }
+};
+
+// Every slow cycle of the piece, read from one double-precision clock. The five periods share no common multiple
+// within a lifetime, so no combination returns. Each is a pure function of the time, so nothing accumulates.
+struct FOceanicChronometer
+{
+	static constexpr double GestureSeconds = 211, KeySeconds = 1151, RegimeSeconds = 1877, PaletteSeconds = 2837, EpochSeconds = 3613;
+	double Seconds = 0;
+
+	void Advance(double Delta) { Seconds += Delta; }
+	FTidalGesture Gesture(uint32 Seed) const { return FTidalGesture::At(Seconds, Seed); }
+	double Key() const { return Turn(KeySeconds) * 2.0 * UE_DOUBLE_PI; }                          // azimuth of the light, radians
+	float Regime() const { return float(.5 + .5 * FMath::Sin(Turn(RegimeSeconds) * 2.0 * UE_DOUBLE_PI)); } // 0 thick water with small eddies, 1 thin water with large ones
+	float Palette() const { return float(Turn(PaletteSeconds) * 4.0); }
+	float Epoch() const;                                                                          // 1 stone, 0 water
+private:
+	double Turn(double Period) const { return FMath::Fmod(Seconds, Period) / Period; }
+};
+
+// Numbers measured on the graphics card, a few frames after the fact.
+struct FTidalReading
+{
+	double Clock = 0;
+	float Weight = 1, Stir = 1, Rift = 0, Crest = 0;
+	float MeanKineticEnergy = 0, PeakShear = 0, MeanShear = 0, CrestCoverage = 0;
+	// The rest is filled in only for a strict reading.
+	bool bStrict = false;
+	uint32 BadGrains = 0, BadSilt = 0, BadWater = 0, BadBed = 0, BadImage = 0, Outside = 0;
+	float GrainReach = 0, SiltReach = 0, Framed = 0, Carried = 0, BedPeak = 0, BedMean = 0;
+	float Luminance = 0, Dark = 0, Mid = 0, High = 0; // display levels 0-255, then shares
+	uint32 Clipped = 0;
+	int32 FramesLate = 0;
+	float LockMs = 0;
+};
+
+// Copies wait in a small ring and are read only once the card says they are done. Nothing ever waits for them.
+class FTidalTelemetry
+{
+public:
+	static constexpr int32 Slots = 32;
+	void Poll();                                                                  // render thread
+	void Ask(FRDGBuilder& Graph, FRDGBufferRef Tally, const FTidalReading& Now, FIntPoint Out, uint32 Grains);  // render thread
+	bool Latest(FTidalReading& Out);                                              // game thread
+	TArray<FTidalReading> Take();                                                 // game thread: all since the last call
+private:
+	struct FCopy { TUniquePtr<FRHIGPUBufferReadback> Data; FTidalReading Asked; uint32 Frame = 0, Grains = 1, Pixels = 1; bool bBusy = false; };
+	FCopy Ring[6];
+	uint32 Frame = 0;
+	FCriticalSection Lock;
+	FTidalReading Last;
+	bool bAny = false;
+	TArray<FTidalReading> Fresh;
 };
 
 // v2: what the render thread needs to know about one displayed frame.
@@ -33,10 +86,9 @@ struct FTidalFrame
 	float Fade = 1;        // only as the program opens
 	float CameraDistance = 4.2f, FocalRatio = 1.178f;
 	bool bSkipImage = false;
+	int32 Measure = 1;     // 0 nothing, 1 what the sound listens to, 2 every value, for the soak test
 
 	static FTidalFrame Read();
-	// The hour-long plateau between the two epochs.
-	static float Breath(double Seconds);
 	// Seconds a requested change between the epochs takes.
 	static float MorphSeconds();
 };
@@ -51,5 +103,5 @@ struct FTidalState
 	int32 Canyon = -1;   // the gesture whose canyon is showing. It may not move while it is open
 	double Clock = 0, Remainder = 0;
 
-	void Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidalFrame& Frame);
+	void Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidalFrame& Frame, FTidalTelemetry& Telemetry);
 };

@@ -3,6 +3,7 @@
 #include "LiquidMemory.h"
 #include "PigmentMemory.h"
 #include "TidalMonolith.h"
+#include "Misc/FileHelper.h"
 #include "LiveKeys.h"
 #include "Nocturne.h"
 #include "Camera/CameraActor.h"
@@ -135,6 +136,7 @@ struct FCurrentState
 	FLiquidState Fluid;
 	FPigmentState Pigment;
 	FTidalState Tidal;
+	FTidalTelemetry Telemetry;
 
 	void Render(FRHICommandListImmediate& Cmd, FRHITexture* Target, const FCurrentFrame& Frame)
 	{
@@ -572,7 +574,7 @@ void ACurrentHUD::DrawHUD()
 	}
 }
 
-// v2. One second of simulation is one second of viewing. Phase 2: water moves both forms. No sound and no color yet.
+// v2. One second of simulation is one second of viewing. The water, the forms, the light and the color all read one clock.
 void ACurrentHUD::DrawTidal(int32 W, int32 H)
 {
 	if (Music) { Music->Stop(); Music->DestroyComponent(); Music = nullptr; MusicFor = FIntVector(0, 0, 0); }
@@ -618,7 +620,7 @@ void ACurrentHUD::DrawTidal(int32 W, int32 H)
 	TidalClock += Delta;
 	TidalShown += Wall;
 
-	const float Goal = F.WeightOverride >= 0 ? F.WeightOverride : F.Epoch == 1 ? 1.f : F.Epoch == 2 ? 0.f : FTidalFrame::Breath(TidalClock);
+	const float Goal = F.WeightOverride >= 0 ? F.WeightOverride : F.Epoch == 1 ? 1.f : F.Epoch == 2 ? 0.f : FOceanicChronometer{ TidalClock }.Epoch();
 	// A forced epoch still arrives as a slow change, never a cut.
 	MonolithWeight = MonolithWeight < 0 ? Goal : FMath::FInterpConstantTo(MonolithWeight, Goal, float(Delta), 1.f / FTidalFrame::MorphSeconds());
 	F.Weight = FMath::SmoothStep(0.f, 1.f, MonolithWeight);
@@ -636,7 +638,30 @@ void ACurrentHUD::DrawTidal(int32 W, int32 H)
 	const int32 ToGo = bReview ? (Every - Frame % Every) % Every : 0;
 	const bool bCapture = bReview && ToGo < Burst && Frame <= Until;
 	// The temporal pass needs the frames before a still, as live playback has.
-	F.bSkipImage = bReview && ToGo > Burst + 45;
+	static const bool bDrawAll = FParse::Param(FCommandLine::Get(), TEXT("DrawAll"));
+	F.bSkipImage = bReview && ToGo > Burst + 45 && !bDrawAll;
+	// -TidalLog=file writes the readings, one line each -LogEvery=n frames. -Soak checks every grain, cell and pixel as well.
+	static FString LogTo;
+	static int32 LogEvery = 1;
+	if (LogTo.IsEmpty() && Frame <= 1 && FParse::Value(FCommandLine::Get(), TEXT("TidalLog="), LogTo))
+	{
+		LogTo = FPaths::ProjectSavedDir() / LogTo;
+		FParse::Value(FCommandLine::Get(), TEXT("LogEvery="), LogEvery);
+		FFileHelper::SaveStringToFile(TEXT("clock,weight,stir,rift,crest,energy,peak_shear,mean_shear,crest_coverage,bad_grains,bad_silt,bad_water,bad_bed,bad_image,outside,grain_reach,silt_reach,framed,carried,bed_peak,bed_mean,luminance,dark,mid,high,clipped,frames_late,lock_ms\n"), *LogTo);
+	}
+	if (!LogTo.IsEmpty())
+	{
+		F.Measure = Frame % FMath::Max(1, LogEvery) ? 0 : FParse::Param(FCommandLine::Get(), TEXT("Soak")) ? 2 : 1;
+		for (const FTidalReading& R : State->Telemetry.Take())
+			TidalLines.Add(FString::Printf(TEXT("%.4f,%.5f,%.4f,%.4f,%.4f,%.8f,%.5f,%.6f,%.6f,%u,%u,%u,%u,%u,%u,%.4f,%.4f,%.5f,%.4f,%.5f,%.6f,%.4f,%.5f,%.5f,%.5f,%u,%d,%.4f"), R.Clock, R.Weight, R.Stir, R.Rift, R.Crest,
+				R.MeanKineticEnergy, R.PeakShear, R.MeanShear, R.CrestCoverage, R.BadGrains, R.BadSilt, R.BadWater, R.BadBed, R.BadImage, R.Outside, R.GrainReach, R.SiltReach, R.Framed, R.Carried, R.BedPeak, R.BedMean,
+				R.Luminance, R.Dark, R.Mid, R.High, R.Clipped, R.FramesLate, R.LockMs));
+		if (TidalLines.Num() >= 60 || (bReview && Frame == Until + 9 && TidalLines.Num()))
+		{
+			FFileHelper::SaveStringToFile(FString::Join(TidalLines, TEXT("\n")) + TEXT("\n"), *LogTo, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
+			TidalLines.Reset();
+		}
+	}
 
 	FTextureRenderTargetResource* Resource = Image->GameThread_GetRenderTargetResource();
 	ENQUEUE_RENDER_COMMAND(DrawTidalFrame)([Keep = State, Resource, F](FRHICommandListImmediate& Cmd)
@@ -644,7 +669,7 @@ void ACurrentHUD::DrawTidal(int32 W, int32 H)
 		if (Keep->Pigment.Velocity) Keep->Pigment = FPigmentState{};
 		FRDGBuilder Graph(Cmd);
 		auto* Destination = RegisterExternalTexture(Graph, Resource->GetRenderTargetTexture(), TEXT("Tidal.Output"));
-		Keep->Tidal.Render(Graph, Destination, F);
+		Keep->Tidal.Render(Graph, Destination, F, Keep->Telemetry);
 		Graph.SetTextureAccessFinal(Destination, ERHIAccess::SRVMask);
 		Graph.Execute();
 	});

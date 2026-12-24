@@ -1,3 +1,12 @@
+# v2.1, Phase 4 — Long Time
+
+- **Built:** one double-precision clock for five slow cycles (211, 1151, 1877, 2837 and 3613 s). The new one changes the water, from thick with small eddies to thin with large ones. The graphics card now measures shear, energy and crest cover, and hands them over without waiting.
+- **Soak:** four simulated hours at native 4K, every frame drawn, about 32 minutes of real time. In 1,440 readings, 10 s apart, no grain, water cell, seabed cell or pixel was broken and no pixel reached 255. Body grains stay within 1.03 box widths. The seabed's memory levels off near 0.11.
+- **Brightness over the hours:** 24 to 31/255 on average in the monolith, 32 to 38 in the relief, 27 to 47 between them, the same in every hour.
+- **Fixed on the way:** silt that had left the picture is retired, where up to 135,000 spent grains used to sit far outside. Canyons open from one place and close back to it, because shrinking evenly left two hollows like eyes. The body's edge gathers evenly instead of in torn sheets.
+- **Review:** an independent reviewer called the first soak's stills borderline for those last two faults. Both were changed and the whole soak was run again. The reviewer has not seen the new stills.
+- **Open:** a slightly tattered edge near the end of the gathering (visible at 4 h) and as the monolith starts to dissolve. Ribbons can loop.
+
 # v2.1, Phase 3 — Mineral Color
 
 - **Built:** four mineral palettes of stone, warm, cool and water, blended in Oklab. The monolith stays charcoal and shows amber and teal strata only where it is torn open. The relief lays bronze and teal along its sheets over a slate floor. `G` switches to grayscale.

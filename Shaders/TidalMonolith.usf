@@ -34,6 +34,7 @@ float DisplayDelta;
 float Weight;           // 1 monolith, 0 relief
 float Impulse;
 float Stir;             // 1 moving, 0.2 at rest
+float Regime;           // 0 thick water with small eddies, 1 thin water with large ones
 float HalfLife;
 float4 Rift;            // notch xy, heading, how far open 0-1
 float4 RiftB;           // seed, opening speed, swell, lean
@@ -89,6 +90,7 @@ Texture2D<float> SkinZ;       // depth of the packed skin at half size, smoothed
 Texture2D<float4> Lit;
 Texture2D<float4> History;
 RWTexture2D<float4> Out4;
+RWStructuredBuffer<uint> Tally;
 
 static const float3 Box = float3(4.30, 2.48, 2.20);
 static const float3 FormBox = float3(3.40, 2.30, 1.90);
@@ -197,14 +199,17 @@ float rift(float3 p, float d0, float base)
     float seed = RiftB.x;
     across += 0.13 * sin(along * 4.7 + seed) + 0.32 * gnoise(float3(p.xy * 1.9, p.z + seed * 3.1) + 71.0) + 0.07 * gnoise(float3(p.xy * 5.2, p.z * 2.0 + seed) + 79.0) + 0.018 * fbm(p * 9.5 + seed + 83.0, 2);
     float size = Rift.w * (1.0 + 0.4 * Impulse);
-    float width = 0.150 * size * smoothstep(-0.10, 0.40, along) * smoothstep(1.62, 0.85, along) * max(0.10, 0.95 + 2.1 * gnoise(float3(along * 3.4, seed, 5.0)));
+    float width = 0.150 * size * smoothstep(-0.10, 0.40, along) * smoothstep(1.62, 0.85, along) * lerp(1.0, max(0.10, 0.95 + 2.1 * gnoise(float3(along * 3.4, seed, 5.0))), smoothstep(0.35, 0.90, size));
+    // It opens from one place and closes back to it. Left to shrink evenly, it breaks into a pair of hollows like eyes.
+    float heart = abs(along - lerp(0.45, 0.95, frac(seed * 0.37))), far = lerp(0.22, 1.60, smoothstep(0.10, 0.85, size));
+    width *= smoothstep(far, 0.4 * far, heart);
     // Past its ends nothing is cut, not even a hairline.
     float o = width - abs(across) * 0.86 - 0.08 * smoothstep(0.045, 0.0, width);
     // The branch leaves the main wall and dies out on the face.
     float2 a2 = float2(cos(Rift.z + 0.85), sin(Rift.z + 0.85)), rel2 = rel - a * 0.55;
     float along2 = dot(rel2, a2), across2 = dot(rel2, float2(-a2.y, a2.x)) + 0.16 * gnoise(p * 2.3 + seed + 101.0) + 0.03 * gnoise(p * 7.0 + 103.0);
     // Joined softly, so no thin blade of rock is left standing between them.
-    float width2 = 0.085 * size * smoothstep(0.75, 0.10, along2) * smoothstep(-0.12, 0.05, along2);
+    float width2 = 0.085 * size * smoothstep(0.45, 0.90, size) * smoothstep(0.75, 0.10, along2) * smoothstep(-0.12, 0.05, along2);
     o = smax(o, width2 - abs(across2) * 0.86 - 0.08 * smoothstep(0.022, 0.0, width2), 0.06);
     // Narrower with depth, stepped by the same beds.
     float deep = terrace(-d0 * 13.0 + 1.1 * gnoise(p * 3.0 + 97.0), 0.4) / 13.0;
@@ -295,7 +300,9 @@ float shareOf(float2 cell, float seed)
     float2 u4 = u * u * u * u;
     float rim = sqrt(sqrt(u4.x + u4.y));
     // The rim arrives together. Uneven arrivals there would sprout like limbs.
-    float k = 0.04 + 0.84 * rim + (1.0 - 0.8 * smoothstep(0.55, 0.95, rim)) * 0.40 * gnoise(float3(cell.x * 0.9 + cell.y * 0.6, cell.y * 2.4 - cell.x * 0.9, 171.0)) + 0.20 * gnoise(float3(cell * 2.9, 179.0)) + 0.03 * seed;
+    // Noise fades out toward it, or the last grains hang there like torn paper.
+    float even = smoothstep(0.90, 0.45, rim);
+    float k = 0.04 + 0.84 * rim + even * (0.40 * gnoise(float3(cell.x * 0.9 + cell.y * 0.6, cell.y * 2.4 - cell.x * 0.9, 171.0)) + 0.20 * gnoise(float3(cell * 2.9, 179.0))) + lerp(0.08, 0.03, even) * seed;
     return smoothstep(0.0, 1.0, saturate(Weight * 4.6 - 3.6 * saturate(k)));
 }
 
@@ -316,10 +323,10 @@ void Main(uint3 id : SV_DispatchThreadID)
     float3 w = float3(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x);
 
     // Slow large eddies everywhere.
-    const float3 at = p * 1.15 + float3(0, 0, 0.017 * Time);
+    const float3 at = p * lerp(1.45, 0.85, Regime) + float3(0, 0, 0.017 * Time);
     float3 eddy = float3(gnoise(at + 401.0), gnoise(at + 419.0), gnoise(at + 433.0));
     float3 push = eddy * float3(0.024, 0.024, 0.018) * Stir;
-    float drag = lerp(0.55, 0.12, Stir);
+    float drag = lerp(0.55, 0.12, Stir) * lerp(1.4, 0.75, Regime);
 
     if (Weight > 0.0)
     {
@@ -347,7 +354,7 @@ void Main(uint3 id : SV_DispatchThreadID)
     }
     v += push * Dt;
     // Keep the large curls turning.
-    v += 0.10 * Stir * cross(float3(0, 0, 1), v) * clamp(w.z, -0.4, 0.4) * Dt;
+    v += lerp(0.06, 0.14, Regime) * Stir * cross(float3(0, 0, 1), v) * clamp(w.z, -0.4, 0.4) * Dt;
     v *= exp(-drag * Dt);
     float speed = length(v);
     v *= min(1.0, 0.25 / max(speed, 1e-5));
@@ -738,6 +745,8 @@ void Main(uint id : SV_DispatchThreadID)
     float inside = g.Mass > 0.5 ? 1.0 : smoothstep(1.0, 0.62, max(edge.x, edge.y));
     float match = g.Mass > 0.5 ? smoothstep(0.35, 0.0, Weight) : smoothstep(0.45, 0.9, Weight);
     g.Strain = smoothstep(0.0, 0.07, life) * smoothstep(1.0, 0.45, life) * inside * match * (loose > 0.5 ? 0.6 : 1.0);
+    // Well out of the picture it is finished, and waits there to be let out again.
+    if (max(edge.x, edge.y) > 1.30) { g.StrataDepth = g.Size; g.Strain = 0.0; g.Vel = 0.0; }
     GrainsOut[id] = g;
 }
 
@@ -1121,6 +1130,86 @@ void Main(uint2 id : SV_DispatchThreadID)
     float3 shown = max(0.0, select(c < 0.0031308, 12.92 * c, 1.055 * pow(max(c, 1e-6), 1.0 / 2.4) - 0.055) + n * (1.0 / 255.0));
     Out4[px] = float4(select(shown < 0.04045, shown / 12.92, pow((shown + 0.055) / 1.055, 2.4)), 1.0);
 }
+
+#elif TIDAL_STAGE >= 22
+// Readings. Each thread sums a small block, then adds it as a whole number. Scales match FTidalTelemetry::Poll.
+bool broken(float4 v) { return any((asuint(v) & 0x7f800000u) == 0x7f800000u); }
+void add(uint slot, uint v) { uint was; InterlockedAdd(Tally[slot], v, was); }
+void most(uint slot, float v) { uint was; InterlockedMax(Tally[slot], asuint(max(0.0, v)), was); }
+
+#if TIDAL_STAGE == 22
+[numthreads(4, 4, 4)]
+void Main(uint3 id : SV_DispatchThreadID)
+{
+    float energy = 0.0, shear = 0.0, peak = 0.0, carried = 0.0; uint bad = 0;
+    [loop] for (uint i = 0; i < 64; ++i)
+    {
+        uint3 c = id * 4 + uint3(i & 3, (i >> 2) & 3, i >> 4);
+        float4 w = Water[c], m = Carried[c];
+        if (broken(w) || broken(float4(m.xyz, Pressure[c]))) { ++bad; continue; }
+        energy += dot(w.xyz, w.xyz); shear += w.w; peak = max(peak, w.w); carried = max(carried, length(m.xyz));
+    }
+    add(0, uint(energy * 262144.0 + 0.5)); most(1, peak); add(2, uint(shear * 512.0 + 0.5)); most(3, carried);
+    if (bad) add(7, bad);
+}
+#elif TIDAL_STAGE == 23
+[numthreads(8, 8, 1)]
+void Main(uint2 id : SV_DispatchThreadID)
+{
+    float lip = 0.0, sum = 0.0, peak = 0.0; uint bad = 0;
+    [loop] for (uint i = 0; i < 16; ++i)
+    {
+        uint2 c = id * 4 + uint2(i & 3, i >> 2);
+        float2 b = Bathymetry[c]; float4 s = Seabed[c];
+        if (broken(float4(b, 0, 0)) || broken(s)) { ++bad; continue; }
+        lip += saturate(s.w); sum += b.x; peak = max(peak, b.x);
+    }
+    add(4, uint(lip * (1.0 - Weight) * 1024.0 + 0.5)); most(5, peak); add(6, uint(max(0.0, sum) * 4096.0 + 0.5));
+    if (bad) add(8, bad);
+}
+#elif TIDAL_STAGE == 24
+[numthreads(64, 1, 1)]
+void Main(uint id : SV_DispatchThreadID)
+{
+    float reach = 0.0; uint bad = 0, outside = 0, framed = 0;
+    [loop] for (uint i = 0; i < 16; ++i)
+    {
+        uint k = id * 16 + i;
+        if (k >= Population) break;
+        FMonolithGrain g = Grains[k];
+        if (broken(float4(g.Pos, g.Mass)) || broken(float4(g.Vel, g.StrataDepth)) || broken(float4(g.Strain, g.PigmentId, g.Size, g.Seed))) { ++bad; continue; }
+        float3 far = abs(g.Pos) / (0.5 * Box);
+        float r = max(far.x, max(far.y, far.z));
+        reach = max(reach, r);
+        if (r > 1.25) ++outside;
+        float2 px = abs(g.Pos.xy) * View.y / max(0.1, g.Pos.z + View.x);
+        if (all(px < 0.5 * float2(OutSize))) ++framed;
+    }
+    most(13 + Silt, reach);
+    if (bad) add(9 + Silt, bad);
+    if (outside) add(11 + Silt, outside);
+    if (!Silt) add(15, framed);
+}
+#elif TIDAL_STAGE == 25
+[numthreads(8, 8, 1)]
+void Main(uint2 id : SV_DispatchThreadID)
+{
+    float sum = 0.0; uint dark = 0, high = 0, clipped = 0, bad = 0;
+    [loop] for (uint i = 0; i < 16; ++i)
+    {
+        uint2 c = id * 4 + uint2(i & 3, i >> 2);
+        if (any(int2(c) >= OutSize)) continue;
+        float3 v = Lit[c].rgb;
+        if (broken(float4(v, 0))) { ++bad; continue; }
+        v = 255.0 * select(v < 0.0031308, 12.92 * v, 1.055 * pow(max(v, 1e-6), 1.0 / 2.4) - 0.055);
+        float l = dot(v, float3(0.2126, 0.7152, 0.0722));
+        sum += l; dark += l <= 64.5; high += l > 140.5; clipped += any(v >= 254.5);
+    }
+    add(16, uint(max(0.0, sum) + 0.5)); add(17, dark); add(18, high);
+    if (clipped) add(19, clipped);
+    if (bad) add(20, bad);
+}
+#endif
 #endif
 
 // ---- Drawing ----

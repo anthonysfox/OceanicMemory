@@ -39,8 +39,9 @@ DECLARE_GPU_STAT(OMTidalSilt);
 DECLARE_GPU_STAT(OMTidalWater);
 DECLARE_GPU_STAT(OMTidalForms);
 DECLARE_GPU_STAT(OMTidalSkin);
+DECLARE_GPU_STAT(OMTidalTelemetry);
 
-enum ETidalStage { TWater, TDivergence, TPressure, TProject, TCarry, TBathymetry, TSeabed, TForm, TPlace, TStep, TSilt, TDeposit, TFilterX, TFilterY, TFilterZ, THalve, TLight, TSkin, TSmooth, TShade, TResolve, TFinish, TStageCount };
+enum ETidalStage { TWater, TDivergence, TPressure, TProject, TCarry, TBathymetry, TSeabed, TForm, TPlace, TStep, TSilt, TDeposit, TFilterX, TFilterY, TFilterZ, THalve, TLight, TSkin, TSmooth, TShade, TResolve, TFinish, TReadWater, TReadBed, TReadGrains, TReadImage, TStageCount };
 
 struct FMonolithGrain { FVector3f Pos; float Mass; FVector3f Vel; float StrataDepth, Strain, PigmentId, Size, Seed; };
 struct FGrainHome { FVector3f Mono; uint32 MonoN; FVector2f Cell; float Share, Back; };
@@ -64,6 +65,7 @@ BEGIN_SHADER_PARAMETER_STRUCT(FTidalCommon, )
 	SHADER_PARAMETER(float, Weight)
 	SHADER_PARAMETER(float, Impulse)
 	SHADER_PARAMETER(float, Stir)
+	SHADER_PARAMETER(float, Regime)
 	SHADER_PARAMETER(float, HalfLife)
 	SHADER_PARAMETER(FVector4f, Rift)
 	SHADER_PARAMETER(FVector4f, RiftB)
@@ -129,6 +131,7 @@ class FTidalCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, Lit)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, History)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, Out4)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, Tally)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -230,16 +233,17 @@ FTidalGesture FTidalGesture::At(double Seconds, uint32 Seed)
 {
 	FTidalGesture G;
 	// The piece opens a little way into its first gesture.
-	double T = FMath::Max(0.0, Seconds) + 16.0;
-	for (;; ++G.Index)
-	{
-		const double Length = 211.0 * (1.0 + .25 * FMath::Sin(G.Index * 2.399 + Seed * .37));
-		G.Rest = 60.f + 30.f * Dice(Seed, G.Index, 1);
-		G.Active = float(Length) - G.Rest;
-		if (T < Length) break;
-		T -= Length;
-	}
-	G.Age = float(T);
+	const double T = FMath::Max(0.0, Seconds) + 16.0;
+	// Each gesture is 211 s, give or take a quarter. The starts have a closed form, so a week in costs no more than a minute in.
+	constexpr double Whole = FOceanicChronometer::GestureSeconds, Step = 2.399;
+	const double Phase = Seed * .37;
+	auto Start = [&](int32 I) { return Whole * (I + .25 * FMath::Sin(.5 * I * Step) / FMath::Sin(.5 * Step) * FMath::Sin(Phase + .5 * (I - 1) * Step)); };
+	G.Index = FMath::Max(0, int32(T / Whole) - 1);
+	while (Start(G.Index + 1) <= T) ++G.Index;
+	const double From = Start(G.Index);
+	G.Rest = 60.f + 30.f * Dice(Seed, G.Index, 1);
+	G.Active = float(Start(G.Index + 1) - From) - G.Rest;
+	G.Age = float(T - From);
 	auto Ease = [](float A, float B, float X) { return FMath::SmoothStep(A, B, X); };
 	auto Open = [&](float Age) { return Ease(.02f, .42f, Age / G.Active) * (1.f - Ease(.12f, .82f, (Age - G.Active) / G.Rest)); };
 	const float R = (G.Age - G.Active) / G.Rest;
@@ -254,15 +258,62 @@ FTidalGesture FTidalGesture::At(double Seconds, uint32 Seed)
 	return G;
 }
 
-float FTidalFrame::Breath(double Seconds)
+float FOceanicChronometer::Epoch() const
 {
 	// About 25 minutes of stone, 4 of dissolving, 27 of water and 4 of gathering.
-	const double T = FMath::Fmod(Seconds, 3613.0);
+	const double T = FMath::Fmod(Seconds, EpochSeconds);
 	return T < 3360.0 ? 1.f - FMath::SmoothStep(0.f, 1.f, float((T - 1500.0) / 240.0)) : FMath::SmoothStep(0.f, 1.f, float((T - 3360.0) / 253.0));
 }
 
-void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidalFrame& F)
+void FTidalTelemetry::Poll()
 {
+	++Frame;
+	for (FCopy& C : Ring)
+	{
+		if (!C.bBusy || !C.Data->IsReady()) continue;
+		const uint64 Began = FPlatformTime::Cycles64();
+		uint32 V[Slots];
+		FMemory::Memcpy(V, C.Data->Lock(sizeof(V)), sizeof(V));
+		C.Data->Unlock();
+		C.bBusy = false;
+		FTidalReading R = C.Asked;
+		R.LockMs = float(FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - Began));
+		R.FramesLate = int32(Frame - C.Frame);
+		auto Real = [&](int32 I) { return FMath::AsFloat(V[I]); };
+		// Scales match TidalMonolith.usf.
+		constexpr float Water = 96.f * 96.f * 96.f, Bed = 2048.f * 1152.f;
+		R.MeanKineticEnergy = .5f * V[0] / (262144.f * Water); R.PeakShear = Real(1); R.MeanShear = V[2] / (512.f * Water); R.Carried = Real(3);
+		R.CrestCoverage = V[4] / (1024.f * Bed); R.BedPeak = Real(5); R.BedMean = V[6] / (4096.f * Bed);
+		R.BadWater = V[7]; R.BadBed = V[8]; R.BadGrains = V[9]; R.BadSilt = V[10]; R.Outside = V[11] + V[12];
+		R.GrainReach = Real(13); R.SiltReach = Real(14); R.Framed = float(V[15]) / C.Grains;
+		const float Pixels = float(C.Pixels);
+		R.Luminance = V[16] / Pixels; R.Dark = V[17] / Pixels; R.High = V[18] / Pixels; R.Mid = 1.f - R.Dark - R.High; R.Clipped = V[19]; R.BadImage = V[20];
+		FScopeLock Hold(&Lock);
+		if (!bAny || R.Clock >= Last.Clock) Last = R;
+		bAny = true;
+		// The live piece looks only at the last one. Keep a bounded number for whoever records them.
+		if (Fresh.Num() < 64) Fresh.Add(R);
+	}
+}
+
+void FTidalTelemetry::Ask(FRDGBuilder& Graph, FRDGBufferRef Tally, const FTidalReading& Now, FIntPoint Out, uint32 Grains)
+{
+	for (FCopy& C : Ring)
+	{
+		if (C.bBusy) continue;
+		if (!C.Data) C.Data = MakeUnique<FRHIGPUBufferReadback>(TEXT("Tidal.Telemetry"));
+		C.Asked = Now; C.Frame = Frame; C.Grains = FMath::Max(1u, Grains); C.Pixels = uint32(Out.X) * Out.Y; C.bBusy = true;
+		AddEnqueueCopyPass(Graph, C.Data.Get(), Tally, Slots * sizeof(uint32));
+		return;
+	}
+}
+
+bool FTidalTelemetry::Latest(FTidalReading& Out) { FScopeLock Hold(&Lock); Out = Last; return bAny; }
+TArray<FTidalReading> FTidalTelemetry::Take() { FScopeLock Hold(&Lock); return MoveTemp(Fresh); }
+
+void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidalFrame& F, FTidalTelemetry& Telemetry)
+{
+	Telemetry.Poll();
 	constexpr double Tick = 1.0 / 30.0;
 	constexpr int32 Side = 128;
 	const FIntPoint Out = Target->Desc.Extent;
@@ -281,7 +332,7 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 	auto Radical = [](int32 I, int32 Base) { float R = 0, S = 1; for (; I > 0; I /= Base) { S /= Base; R += S * (I % Base); } return R; };
 	const int32 J = int32(Drawn % 16u) + 1;
 	const FVector2f Jitter(Radical(J, 2) - .5f, Radical(J, 3) - .5f);
-	const float Azimuth = float(FMath::Fmod(F.Clock / 1151.0, 1.0) * 2.0 * UE_DOUBLE_PI) + 2.45f;
+	const float Azimuth = float(FOceanicChronometer{ F.Clock }.Key()) + 2.45f;
 	const float Elevation = FMath::DegreesToRadians(FMath::Lerp(18.f, 32.f, F.Weight));
 
 	constexpr int32 Cube = 96;
@@ -291,7 +342,7 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 	float Open = 0;
 	auto Tell = [&]()
 	{
-		G = FTidalGesture::At(Clock, Seed);
+		G = FOceanicChronometer{ Clock }.Gesture(Seed);
 		// On the way to the seabed the canyon keeps widening and does not heal.
 		Open = FMath::Max(G.Rift, FMath::SmoothStep(0.f, .5f, 1.f - F.Weight) * 1.15f);
 		if (Canyon < 0 || Open < .01f) Canyon = G.Index;
@@ -300,7 +351,7 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 
 	auto Common = [&](FTidalCommon& A, int32 Set)
 	{
-		A.N = Cube; A.Stride = 1; A.Stir = G.Stir; A.HalfLife = F.HalfLife;
+		A.N = Cube; A.Stride = 1; A.Stir = G.Stir; A.Regime = FOceanicChronometer{ Clock }.Regime(); A.HalfLife = F.HalfLife;
 		// Each canyon runs down across the face from one shoulder, never level.
 		const float From = Dice(Seed, Canyon, 11) < .62f ? -1.f : 1.f, Fall = FMath::DegreesToRadians(FMath::Lerp(20.f, 40.f, Dice(Seed, Canyon, 4)));
 		A.Rift = FVector4f(From * FMath::Lerp(.66f, .92f, Dice(Seed, Canyon, 3)), From < 0 ? .34f : .20f, From < 0 ? -Fall : UE_PI + Fall * .8f, Open);
@@ -318,7 +369,7 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 		A.ShadowDensity = F.ShadowDensity * 26.f;
 		A.ContactShadow = F.ContactShadow; A.BedLuminance = F.BedLuminance; A.Exposure = F.Exposure; A.Sheen = F.Sheen;
 		A.NewFrame = F.NewFrame; A.HasHistory = 0; A.Fade = F.Fade; A.Grayscale = F.Grayscale;
-		const float Hue = F.Palette >= 0 ? F.Palette : float(FMath::Fmod(F.Clock / 2837.0, 1.0) * 4.0);
+		const float Hue = F.Palette >= 0 ? F.Palette : FOceanicChronometer{ F.Clock }.Palette();
 		A.Stone = Mineral(Hue, 0); A.Warm = Mineral(Hue, 1); A.Cool = Mineral(Hue, 2); A.Deep = Mineral(Hue, 3);
 		A.LinearSampler = TStaticSamplerState<SF_Trilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 		A.WaterSampler = TStaticSamplerState<SF_Trilinear, AM_Wrap, AM_Wrap, AM_Clamp>::GetRHI();
@@ -333,7 +384,7 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 	{
 		FTidalCS::FPermutationDomain P;
 		P.Set<FTidalCS::FStage>(Stage);
-		static const TCHAR* Names[] = { TEXT("Water"), TEXT("Divergence"), TEXT("Pressure"), TEXT("Project"), TEXT("Carry"), TEXT("Bathymetry"), TEXT("Seabed"), TEXT("Form"), TEXT("Place"), TEXT("Step"), TEXT("Silt"), TEXT("Deposit"), TEXT("FilterX"), TEXT("FilterY"), TEXT("FilterZ"), TEXT("Halve"), TEXT("Light"), TEXT("Skin"), TEXT("Smooth"), TEXT("Shade"), TEXT("Resolve"), TEXT("Finish") };
+		static const TCHAR* Names[] = { TEXT("Water"), TEXT("Divergence"), TEXT("Pressure"), TEXT("Project"), TEXT("Carry"), TEXT("Bathymetry"), TEXT("Seabed"), TEXT("Form"), TEXT("Place"), TEXT("Step"), TEXT("Silt"), TEXT("Deposit"), TEXT("FilterX"), TEXT("FilterY"), TEXT("FilterZ"), TEXT("Halve"), TEXT("Light"), TEXT("Skin"), TEXT("Smooth"), TEXT("Shade"), TEXT("Resolve"), TEXT("Finish"), TEXT("ReadWater"), TEXT("ReadBed"), TEXT("ReadGrains"), TEXT("ReadImage") };
 		FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Tidal.%s", Names[Stage]), TShaderMapRef<FTidalCS>(Shaders, P), A, Groups);
 	};
 	auto Cells = [](int32 S) { return FIntVector(S / 4); };
@@ -464,8 +515,35 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 	}
 	Graph.QueueTextureExtraction(WaterTex, &Water); Graph.QueueTextureExtraction(PressTex, &Pressure); Graph.QueueTextureExtraction(CarryTex, &Carried);
 	Graph.QueueTextureExtraction(FormTex, &Form); Graph.QueueTextureExtraction(BathyTex, &Bathymetry); Graph.QueueTextureExtraction(BedTex, &Seabed);
+	// Counted on the card and copied back without waiting. The ear and the soak test read these.
+	FRDGBufferRef Tally = nullptr;
+	const bool bRead = F.Measure > 1 || (F.Measure == 1 && Steps > 0);
+	auto Read = [&](ETidalStage Stage, FTidalCS::FParameters* P, FIntVector Groups) { P->Tally = Graph.CreateUAV(Tally); Run(Stage, P, Groups); };
+	if (bRead)
+	{
+		RDG_EVENT_SCOPE_STAT(Graph, OMTidalTelemetry, "Tidal.Telemetry");
+		Tally = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), FTidalTelemetry::Slots), TEXT("Tidal.Tally"));
+		AddClearUAVPass(Graph, Graph.CreateUAV(Tally), 0u);
+		auto* P = Make(); P->Water = WaterTex; P->Pressure = PressTex; P->Carried = CarryTex;
+		Read(TReadWater, P, FIntVector(Cube / 16));
+		P = Make(); P->Bathymetry = BathyTex; P->Seabed = BedTex;
+		Read(TReadBed, P, FIntVector(BedSize.X / 32, BedSize.Y / 32, 1));
+		for (int32 Set = 0; F.Measure > 1 && Set < Sets; ++Set)
+		{
+			P = Make(Set); P->Grains = Graph.CreateSRV(Grain[Set]);
+			Read(TReadGrains, P, FComputeShaderUtils::GetGroupCount(Count[Set], 1024));
+		}
+	}
+	auto Send = [&]()
+	{
+		if (!bRead) return;
+		FTidalReading Now;
+		Now.Clock = Clock; Now.Weight = F.Weight; Now.Stir = G.Stir; Now.Rift = Open; Now.Crest = G.Crest * (1.f - F.Weight); Now.bStrict = F.Measure > 1;
+		Telemetry.Ask(Graph, Tally, Now, Out, Count[0]);
+	};
 	if (F.bSkipImage)
 	{
+		Send();
 		History.SafeRelease();
 		AddClearUAVPass(Graph, Graph.CreateUAV(Target), 0.f);
 		return;
@@ -603,4 +681,10 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 	auto* P = Make();
 	P->Lit = Shown; P->Out4 = Graph.CreateUAV(Target);
 	Run(TFinish, P, Screen);
+	if (F.Measure > 1)
+	{
+		P = Make(); P->Lit = Target;
+		Read(TReadImage, P, FComputeShaderUtils::GetGroupCount(Out, FIntPoint(32, 32)));
+	}
+	Send();
 }

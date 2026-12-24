@@ -8,7 +8,9 @@ UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.
 
 - **Each 1/30 s:** the 96³ fluid (Water, Divergence, 14 Pressure steps, Project), Carry (how far the fluid has displaced matter), Bathymetry (2048 × 1152 `RG32F` memory of old waves), Seabed (the relief's height and overhang), Form (224 × 144 × 128 signed distance of the monolith and its rift), then Step for body grains and Silt. Place sets the grains on the surface at the start.
 - **Each frame:** Deposit into 128³, three blurs, two halvings, Light (shadow and openness), opaque beads into a G-buffer, Skin and Smooth (large-scale normals from the filtered half-size depth), Shade, Resolve, silt, then Finish with dithering. Silt never enters the history.
-- **Movements:** `FTidalGesture` gives each one about 211 s, varied by 25%, and ends it with 60 to 90 s of rest. The rift stays where it opened until it has closed. At most four ticks run per frame, so time lost in a stall is dropped.
+- **Clock:** `FOceanicChronometer` holds seconds in double precision and reads every slow cycle from them: movements (211 s, varied by 25%, ending in 60 to 90 s of rest), the light's circle (1151 s), the water's thickness and eddy size (1877 s), the palette (2837 s) and the two forms (3613 s). Each is a pure function of the time, so nothing accumulates.
+- **Movements:** a canyon stays where it opened until it has closed. It opens from one place and closes back to it. At most four ticks run per frame, so time lost in a stall is dropped.
+- **Readings:** after each tick, ReadWater and ReadBed total the shear, energy and crest cover into 32 numbers. `FTidalTelemetry` copies them back through a ring of six and only opens a copy the card has finished, so nothing waits. `-Soak` also checks every grain, cell and pixel.
 - **Bathymetry decay:** `exp(-ln(2) * dt / HalfLife)`.
 - **G-buffer:** each pixel's own bead normal, radius and grain seed, then motion with the surface normal. `MacroNormalBlend` mixes the two normals.
 - **Color:** `Mineral` in `TidalMonolith.cpp` blends the palettes and hands four tints to the shaders. Shade picks strata from the depth inside the canyon, and from the sheet number `crests` writes to the seabed.
@@ -16,7 +18,7 @@ UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.
 - **Launch:** `v2 [1|2|3] ["name=value,name=value"]` is native 4K60. `v2-1080` is a window, `v2review` saves one 4K still offscreen at 30 s, `v2profile` records 720 frames to CSV in `%LOCALAPPDATA%\UnrealEngine\5.9\Saved\Profiling\CSV` and exits.
 - **Keys:** `1` monolith, `2` relief, `3` breathing cycle, `Space` pause, `R` pulse, `S` PNG to Saved/OceanicCaptures, `H` overlay with the time, moving or resting, and how far the rift is open, `P` toggles `stat unit` and writes one `ProfileGPU` table to Saved/Logs/V2.log. `G` switches grayscale.
 - **Settings:** `r.Oceanic.` Epoch, MonolithWeightOverride, MorphSeconds (90), HalfLifeSeconds (1200), TimeScale (0 to 8), Grains, Silt, GrainSize, MacroNormalBlend, ShadowDensity, ContactShadow, BedLuminance, Exposure, Sheen, NewFrame, Grayscale, Palette (0 to 4, or -1 to drift). Changing Grains or Silt starts the piece again.
-- **Review arguments:** `-CurrentReview -StartAt= -Every= -Until= -Burst= -PulseFrame= -ReviewFps= -CaptureTag= -MorphAt=frame -MorphTo=1|2`. Set the mode with `-dpcvars=om.Mode=8,...`, since `-ExecCmds` arrives after the first frame.
+- **Review arguments:** `-CurrentReview -StartAt= -Every= -Until= -Burst= -PulseFrame= -ReviewFps= -CaptureTag= -MorphAt=frame -MorphTo=1|2 -DrawAll`. Set the mode with `-dpcvars=om.Mode=8,...`, since `-ExecCmds` arrives after the first frame.
 
 ## Live keys
 
