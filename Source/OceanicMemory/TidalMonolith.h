@@ -23,6 +23,7 @@ struct FTidalFrame
 	float TimeScale = 1, WeightOverride = -1, BedLuminance = .005f;
 	float GrainSize = 1, MacroNormalBlend = .5f, ShadowDensity = 1, ContactShadow = .6f;
 	float Exposure = 1, Sheen = .15f, NewFrame = .12f;
+	float Grayscale = 0, Palette = -1;
 	int32 Epoch = 3, Count = 1400000, SiltCount = 200000;
 	uint32 Seed = 71;
 	float HalfLife = 1200;   // seconds for a buried ridge to lose half its height

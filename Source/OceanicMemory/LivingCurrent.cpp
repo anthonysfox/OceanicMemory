@@ -582,7 +582,10 @@ void ACurrentHUD::DrawTidal(int32 W, int32 H)
 	if (Pressed(EKeys::One)) Epoch->Set(1, ECVF_SetByConsole);
 	if (Pressed(EKeys::Two)) Epoch->Set(2, ECVF_SetByConsole);
 	if (Pressed(EKeys::Three)) Epoch->Set(3, ECVF_SetByConsole);
-	if (Pressed(EKeys::G)) UE_LOG(LogTemp, Display, TEXT("Grayscale is locked until Phase 3"));
+	if (Pressed(EKeys::G)) {
+		static IConsoleVariable* Gray = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Oceanic.Grayscale"));
+		Gray->Set(Gray->GetInt() ? 0 : 1, ECVF_SetByConsole);
+	}
 	if (Pressed(EKeys::SpaceBar)) bPaused = !bPaused;
 	if (Pressed(EKeys::R)) PulseAt = TidalClock;
 	if (Pressed(EKeys::H)) bOverlay = !bOverlay;

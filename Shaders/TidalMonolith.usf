@@ -52,6 +52,11 @@ float Sheen;
 float NewFrame;
 float HasHistory;
 float Fade;
+float Grayscale;
+float3 Stone;           // tints, linear. Stone has a brightness near 1
+float3 Warm;
+float3 Cool;
+float3 Deep;            // the water behind, brightness 1
 SamplerState LinearSampler;
 SamplerState WaterSampler;    // repeats in x and y
 StructuredBuffer<FMonolithGrain> Grains;
@@ -172,7 +177,7 @@ float crust(float3 p, out float base)
     float f = beds(q);
     float big = gnoise(q * 1.3 + 61.0);
     d += plain * (0.055 - 0.135 * (0.80 + 0.6 * big) * leaf(f * 1.55, 0.30));
-    d -= plain * 0.044 * leaf(f * 4.6 + 0.5 * gnoise(q * 2.4 + 67.0), 0.32) * smoothstep(-0.12, 0.32, gnoise(q * 1.7 + 73.0));
+    d -= plain * 0.044 * leaf(f * 4.6 + 0.5 * gnoise(q * 2.4 + 67.0), 0.32) * smoothstep(-0.30, 0.22, gnoise(q * 1.7 + 73.0));
     d -= 0.030 * plain * gnoise(q * 3.4 + 11.0);
     return smax(d, (r - 1.03) * 0.56, 0.04);
 }
@@ -180,7 +185,7 @@ float crust(float3 p, out float base)
 float laminae(float3 p)
 {
     float3 q = bodyFrame(p);
-    float f = beds(q), patchy = smoothstep(-0.08, 0.34, gnoise(q * 2.2 + 113.0)) * (1.0 - 0.85 * smoothstep(0.50, 0.85, abs(q.x) / 1.42));
+    float f = beds(q), patchy = smoothstep(-0.22, 0.26, gnoise(q * 2.2 + 113.0)) * (1.0 - 0.85 * smoothstep(0.50, 0.85, abs(q.x) / 1.42));
     return patchy * (0.014 * leaf(f * 13.0 + 0.7 * gnoise(q * 3.1 + 127.0), 0.35) - 0.005) + 0.006 * gnoise(q * 13.0 + 131.0);
 }
 
@@ -190,16 +195,16 @@ float rift(float3 p, float d0, float base)
     float2 a = float2(cos(Rift.z), sin(Rift.z)), b = float2(-a.y, a.x), rel = p.xy - Rift.xy;
     float along = dot(rel, a), across = dot(rel, b) + RiftB.w * (p.z + 0.40);
     float seed = RiftB.x;
-    across += 0.10 * sin(along * 4.3 + seed) + 0.24 * gnoise(float3(p.xy * 1.9, p.z + seed * 3.1) + 71.0) + 0.07 * gnoise(float3(p.xy * 5.2, p.z * 2.0 + seed) + 79.0) + 0.018 * fbm(p * 9.5 + seed + 83.0, 2);
+    across += 0.13 * sin(along * 4.7 + seed) + 0.32 * gnoise(float3(p.xy * 1.9, p.z + seed * 3.1) + 71.0) + 0.07 * gnoise(float3(p.xy * 5.2, p.z * 2.0 + seed) + 79.0) + 0.018 * fbm(p * 9.5 + seed + 83.0, 2);
     float size = Rift.w * (1.0 + 0.4 * Impulse);
-    float width = 0.150 * size * smoothstep(-0.10, 0.40, along) * smoothstep(1.62, 0.85, along) * (1.0 + 0.9 * gnoise(float3(along * 2.6, seed, 5.0)));
+    float width = 0.150 * size * smoothstep(-0.10, 0.40, along) * smoothstep(1.62, 0.85, along) * max(0.10, 0.95 + 2.1 * gnoise(float3(along * 3.4, seed, 5.0)));
     // Past its ends nothing is cut, not even a hairline.
     float o = width - abs(across) * 0.86 - 0.08 * smoothstep(0.045, 0.0, width);
     // The branch leaves the main wall and dies out on the face.
     float2 a2 = float2(cos(Rift.z + 0.85), sin(Rift.z + 0.85)), rel2 = rel - a * 0.55;
     float along2 = dot(rel2, a2), across2 = dot(rel2, float2(-a2.y, a2.x)) + 0.16 * gnoise(p * 2.3 + seed + 101.0) + 0.03 * gnoise(p * 7.0 + 103.0);
     // Joined softly, so no thin blade of rock is left standing between them.
-    float width2 = 0.060 * size * smoothstep(0.62, 0.05, along2) * smoothstep(-0.12, 0.05, along2);
+    float width2 = 0.085 * size * smoothstep(0.75, 0.10, along2) * smoothstep(-0.12, 0.05, along2);
     o = smax(o, width2 - abs(across2) * 0.86 - 0.08 * smoothstep(0.022, 0.0, width2), 0.06);
     // Narrower with depth, stepped by the same beds.
     float deep = terrace(-d0 * 13.0 + 1.1 * gnoise(p * 3.0 + 97.0), 0.4) / 13.0;
@@ -267,8 +272,8 @@ float3 crests(float2 q, float4 Wave, float2 lane)
     mass *= 0.80 + 0.75 * gnoise(float3(q * 1.1, seed + 47.0));
     mass = max(0.0, mass);
     float big = leaf(x, 0.24);
-    float mid = leaf(x * 3.4 + 0.6 * gnoise(float3(st * 3.1, seed + 53.0)), 0.30) * smoothstep(-0.15, 0.25, gnoise(float3(st * 1.9, seed + 59.0)));
-    float thin = leaf(x * 10.5 + 0.8 * gnoise(float3(st * 4.3, seed + 61.0)), 0.36) * smoothstep(-0.10, 0.28, gnoise(float3(st * 2.3, seed + 67.0)));
+    float mid = leaf(x * 3.4 + 0.6 * gnoise(float3(st * 3.1, seed + 53.0)), 0.30) * smoothstep(-0.28, 0.20, gnoise(float3(st * 1.9, seed + 59.0)));
+    float thin = leaf(x * 10.5 + 0.8 * gnoise(float3(st * 4.3, seed + 61.0)), 0.36) * smoothstep(-0.28, 0.18, gnoise(float3(st * 2.3, seed + 67.0)));
     float h = mass * (0.090 + 0.180 * big + 0.066 * mid + 0.026 * thin);
     float lip = smoothstep(0.58, 0.74, frac(x)) * smoothstep(0.90, 0.78, frac(x)) * saturate(mass * 2.0 - 0.4);
     return float3(h, lip, x);
@@ -288,7 +293,9 @@ float shareOf(float2 cell, float seed)
 {
     float2 u = cell / (0.5 * Box.xy);
     float2 u4 = u * u * u * u;
-    float k = 0.04 + 0.84 * sqrt(sqrt(u4.x + u4.y)) + 0.40 * gnoise(float3(cell.x * 0.9 + cell.y * 0.6, cell.y * 2.4 - cell.x * 0.9, 171.0)) + 0.20 * gnoise(float3(cell * 2.9, 179.0)) + 0.03 * seed;
+    float rim = sqrt(sqrt(u4.x + u4.y));
+    // The rim arrives together. Uneven arrivals there would sprout like limbs.
+    float k = 0.04 + 0.84 * rim + (1.0 - 0.8 * smoothstep(0.55, 0.95, rim)) * 0.40 * gnoise(float3(cell.x * 0.9 + cell.y * 0.6, cell.y * 2.4 - cell.x * 0.9, 171.0)) + 0.20 * gnoise(float3(cell * 2.9, 179.0)) + 0.03 * seed;
     return smoothstep(0.0, 1.0, saturate(Weight * 4.6 - 3.6 * saturate(k)));
 }
 
@@ -541,7 +548,27 @@ void Main(uint id : SV_DispatchThreadID)
             float3 pull = float3(want - m.xy, 0.0);
             pull -= n * dot(n, pull);
             pull *= 0.10 * min(1.0, 0.14 / max(length(pull), 1e-5));
-            // In the open canyon matter sinks straight to the floor. Following the slope would leave it all on the walls.
+            // A grain stranded far from its spot, as on a canyon wall, slides to whatever lies in front of that spot now.
+            [branch] if (h.Back < 0.5 && !Initial && length(want - m.xy) > 0.02)
+            {
+                float3 hit = float3(want, -0.85);
+                bool found = false;
+                [loop] for (uint k = 0; k < 28 && hit.z < 0.7; ++k)
+                {
+                    float d = formAt(hit).x;
+                    if (d < 0.006) { found = true; break; }
+                    hit.z += clamp(0.75 * d, 0.006, 0.09);
+                }
+                if (found)
+                {
+                    float3 go = hit - m;
+                    m += go * min(1.0, 0.012 / max(length(go), 1e-5));
+                    up = normalize(n + float3(0, 0, -1e-4));
+                    h.MonoN = packN(float3(0, 0, -1));
+                    continue;
+                }
+            }
+            // In the open canyon matter sinks straight to the floor.
             bool sinking = f.x > 0.012 && f.y < 0.045 && f.z > 0.0;
             if (sinking) m += float3(pull.xy, (h.Back > 0.5 ? -1.0 : 1.0) * min(0.7 * f.x, 0.020));
             else m += pull - n * clamp(0.55 * (f.x - depth) / steep, -0.022, 0.022);
@@ -881,7 +908,9 @@ void Main(uint2 id : SV_DispatchThreadID)
     if (any(id >= uint2(OutSize))) return;
     float2 at = (float2(id) + 0.5) / OutSize * 2.0 - 1.0;
     // Deep water behind the body: a faint glow at the center, darker toward the corners.
-    float bed = lerp(0.2, 1.0, exp(-1.5 * dot(at, at))) * BedLuminance;
+    // Light reaches down from above.
+    float2 from = (at + float2(0.0, 0.55)) * float2(0.85, 0.95);
+    float3 bed = lerp(0.2, 1.0, exp(-1.5 * dot(from, from))) * BedLuminance * Deep;
     const float raw = SceneZ[id];
     const float under = SkinZ[id / 2];
     if (raw >= 0.9999 && under > 0.0)
@@ -890,10 +919,10 @@ void Main(uint2 id : SV_DispatchThreadID)
         float3 q = place(float2(id) + 0.5, under + 0.006);
         float2 l = LightVolume.SampleLevel(LinearSampler, (q + float3(0, 0, -0.03)) / Box + 0.5, 0);
         float dark = 0.045 * (0.55 * l.x + 0.25 * l.y) * Exposure;
-        Out4[id] = float4(dark.xxx, 1.0);
+        Out4[id] = float4(dark * Stone, 1.0);
         return;
     }
-    if (raw >= 0.9999) { Out4[id] = float4((bed * lerp(0.35, 1.0, Weight)).xxx, 1.0); return; }
+    if (raw >= 0.9999) { Out4[id] = float4(bed * lerp(0.35, 1.0, Weight), 1.0); return; }
 
     float4 a = GBufferA[id], b = GBufferB[id], c = GBufferC[id];
     const float3 L = Key.xyz;
@@ -976,10 +1005,46 @@ void Main(uint2 id : SV_DispatchThreadID)
         hollow = lerp(hollow, 1.0 / (1.0 + 0.55 * near), sand);
     }
 
+    const float seed = a.w, height = Floor - p.z;
+    // Mineral. Charcoal outside, warm and cool strata only where the matter is torn open or folded.
+    float3 tint = Stone;
+    float reveal = 0.0;
+    [branch] if (own > 0.02)
+    {
+        float4 f = formAt(p);
+        float deep = max(0.0, -f.y);
+        float torn = smoothstep(-0.075, -0.020, f.z) * smoothstep(0.004, 0.050, deep);
+        reveal = saturate(torn) * smoothstep(0.10, 0.45, Rift.w) * own;
+        // Beds of the wall: mostly warm near the lip, mostly cool below, never in even stripes.
+        float bedNo = deep * 11.0 + 1.6 * gnoise(p * float3(2.1, 3.3, 2.6) + 211.0);
+        float band = 1.5 * gnoise(float3(bedNo, p.x * 1.4, 223.0)) + 0.18 - 1.7 * deep + 0.25 * gnoise(p * 5.0 + 227.0);
+        float3 inner = lerp(Cool, Warm, smoothstep(-0.10, 0.14, band)) * lerp(0.80, 1.20, smoothstep(-0.3, 0.3, gnoise(float3(bedNo * 3.1, p.x * 2.0, 229.0))));
+        inner = lerp(inner, Stone, 0.70 * smoothstep(0.02, 0.30, gnoise(float3(bedNo * 1.7, p.x, 233.0))));
+        // Thin dark seams between the beds.
+        inner *= lerp(0.55, 1.0, smoothstep(0.03, 0.14, abs(gnoise(float3(bedNo * 4.3, p.x * 1.6 + p.y, 239.0)))));
+        // Worked loose by the tear, a few colored grains lie on the crust nearby.
+        float stray = step(frac(seed * 61.7), 0.06 * c.y * smoothstep(-0.34, -0.04, f.z) * smoothstep(0.1, 0.4, Rift.w));
+        tint = lerp(tint, inner, reveal);
+        tint = lerp(tint, frac(seed * 17.3) < 0.7 ? Warm : Cool, stray * own * (1.0 - reveal));
+    }
+    [branch] if (own < 0.98)
+    {
+        float4 there = bedAt(p.xy);
+        float sheet = there.z, folded = smoothstep(0.045, 0.15, height);
+        float band = gnoise(float3(sheet * 1.35, p.xy * 0.55 + 241.0)) + 0.35 * gnoise(float3(sheet * 5.0, p.xy * 0.9 + 251.0));
+        float3 mineral = lerp(lerp(Stone, Cool, 0.44), lerp(Stone, Warm * 0.62, 0.72), smoothstep(-0.13, 0.17, band));
+        // Lamina by lamina the color comes and goes.
+        mineral = lerp(mineral, Stone * 0.9, 0.65 * smoothstep(-0.05, 0.25, gnoise(float3(sheet * 9.0, p.xy * 0.8 + 269.0))));
+        // Even the calm floor is faintly stained by what settled there.
+        float stain = gnoise(float3(p.xy * 0.8, 257.0));
+        float3 floor_ = lerp(Stone, stain > 0.0 ? Warm * 0.45 : Cool, 0.14 * smoothstep(0.02, 0.40, abs(stain)));
+        float3 sandy = lerp(floor_, mineral, folded * 0.85);
+        tint = lerp(sandy, tint, own);
+        // On the way between the forms matter goes quiet.
+        tint = lerp(tint, Stone, 0.75 * saturate(5.0 * own * (1.0 - own)));
+    }
     // Charcoal, with each grain a little lighter or darker than the next.
-    float seed = a.w;
-    float height = Floor - p.z;
-    float albedo = lerp(0.115, 0.050, own) * lerp(lerp(0.86, 1.14, seed), lerp(0.74, 1.32, seed * seed), own);
+    float albedo = lerp(0.115, 0.036 * lerp(1.0, 1.22, reveal), own) * lerp(lerp(0.86, 1.14, seed), lerp(0.74, 1.32, seed * seed), own);
     albedo *= lerp(lerp(0.46, 1.12, smoothstep(0.05, 0.24, height)), 1.0, own);
     // A bead on a wall that faces away from the light stays dark, whichever way the bead itself is turned.
     float turned = smoothstep(-0.22, 0.20, dot(macro, L));
@@ -996,10 +1061,13 @@ void Main(uint2 id : SV_DispatchThreadID)
     const float3 F = normalize(float3(-L.xy, -0.45));
     float fill = saturate(dot(n, F) * 0.7 + 0.3) * open;
     float value = albedo * gap * (lerp(4.6, 6.0, own) * key * lerp(0.6, 1.0, hollow) + hollow * (lerp(0.34, 0.62, own) * fill + lerp(0.07, 0.16, own) * open * open));
-    value += Sheen * 0.35 * pow(1.0 - saturate(dot(n, V)), 4.0) * key;
-    value *= Exposure;
-    value = value * (2.51 * value + 0.03) / (value * (2.43 * value + 0.59) + 0.14);
-    Out4[id] = float4(value.xxx, 1.0);
+    float sheen = Sheen * 0.35 * pow(1.0 - saturate(dot(n, V)), 4.0) * key;
+    // Light that has already touched the warm walls, faint and only inside the tear.
+    float bounce = reveal * albedo * gap * (0.55 * open + 0.35 * light.x) * (0.35 + 0.65 * hollow);
+    float3 color = value * tint + bounce * (0.75 * tint + 0.25 * Warm) + sheen * Stone;
+    color *= Exposure;
+    color = color * (2.51 * color + 0.03) / (color * (2.43 * color + 0.59) + 0.14);
+    Out4[id] = float4(color, 1.0);
 }
 
 #elif TIDAL_STAGE == 20
@@ -1049,6 +1117,7 @@ void Main(uint2 id : SV_DispatchThreadID)
     // Break up dark gradients by one display step. High-passed noise keeps the pattern fine.
     float n = hash(px) - 0.25 * (hash(px + int2(1, 0)) + hash(px - int2(1, 0)) + hash(px + int2(0, 1)) + hash(px - int2(0, 1)));
     float3 c = max(0.0, Lit[px].rgb) * Fade;
+    c = lerp(c, dot(c, float3(0.2126, 0.7152, 0.0722)).xxx, Grayscale);
     float3 shown = max(0.0, select(c < 0.0031308, 12.92 * c, 1.055 * pow(max(c, 1e-6), 1.0 / 2.4) - 0.055) + n * (1.0 / 255.0));
     Out4[px] = float4(select(shown < 0.04045, shown / 12.92, pow((shown + 0.055) / 1.055, 2.4)), 1.0);
 }
@@ -1104,7 +1173,8 @@ struct FSiltV2P
 {
     float4 Position : SV_Position;
     float2 UV : TEXCOORD0;
-    nointerpolation float3 Look : TEXCOORD1;    // brightness, opacity, view depth
+    nointerpolation float3 Look : TEXCOORD1;    // unused, opacity, view depth
+    nointerpolation float3 Tint : TEXCOORD2;
 };
 
 FSiltV2P SiltVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
@@ -1121,7 +1191,12 @@ FSiltV2P SiltVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     float2 light = LightVolume.SampleLevel(LinearSampler, p / Box + 0.5, 0);
     // Lit like everything else, and never brighter than a grain in open light.
     float value = lerp(0.044, 0.030, saturate(Weight)) * lerp(0.7, 1.3, g.Seed) * (1.9 * light.x + 0.45 * light.y) * Exposure;
-    value = min(0.30, value * (2.51 * value + 0.03) / (value * (2.43 * value + 0.59) + 0.14));
+    // Mostly charcoal. Color gathers in some parts of a ribbon and is only scattered in others.
+    float where_ = gnoise(p * float3(1.6, 2.2, 1.6) + 263.0), pick = frac(g.Seed * 37.1);
+    float3 tint = pick < 0.10 + 0.55 * smoothstep(0.02, 0.30, where_) ? Warm : pick > 0.93 - 0.55 * smoothstep(0.05, 0.32, -where_) ? lerp(Stone, Cool * 1.3, 0.8) : Stone;
+    float3 color = value * tint;
+    color = color * (2.51 * color + 0.03) / (color * (2.43 * color + 0.59) + 0.14);
+    o.Tint = color * min(1.0, 0.30 / max(max(color.r, color.g), max(color.b, 1e-4)));
     o.Look = float3(value, 0.40 * lerp(0.5, 1.0, g.PigmentId) * g.Strain, viewZ);
     return o;
 }
@@ -1134,5 +1209,5 @@ float4 SiltPS(FSiltV2P i) : SV_Target0
     float alpha = i.Look.y * smoothstep(1.0, 0.25, r2) * smoothstep(-0.004, 0.022, scene - i.Look.z);
     // Each one is a small bead too.
     float bead = 0.45 + 0.75 * saturate(0.5 + 0.6 * dot(float3(i.UV, -sqrt(1.0 - r2)), Key.xyz));
-    return float4(i.Look.xxx * bead * alpha, alpha);
+    return float4(i.Tint * bead * alpha, alpha);
 }

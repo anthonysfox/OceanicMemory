@@ -1,3 +1,13 @@
+# v2.1, Phase 3 — Mineral Color
+
+- **Built:** four mineral palettes of stone, warm, cool and water, blended in Oklab. The monolith stays charcoal and shows amber and teal strata only where it is torn open. The relief lays bronze and teal along its sheets over a slate floor. `G` switches to grayscale.
+- **Closed from Phase 2:** grains now cover the canyon floor. The canyon has pinches and side chambers, so it no longer reads as an eye or mouth in the views that did. The body's rim gathers evenly.
+- **Brightness at 4K, seed 71** (dark is up to 64/255, highlight above 140): monolith 89% dark, 11% middle, under 0.1% highlight. Relief 96, 4 and under 0.1. The two target pictures measure 89, 10, 0.5 and 86, 14, 0.5. Nothing reaches 255.
+- **Backdrop:** a sampled dark area stays within 0.15 display steps of a smooth gradient.
+- **Measured offscreen** at 3840 × 2160, 599 frames each, one color pass before the last: GPU mean 6.3 ms and worst 9.1 (monolith), 7.3 and 9.5 (relief), 7.2 and 9.3 (halfway).
+- **Steadiness:** about 10,800 pixels of 8.3 million blink in the monolith and 60,000 in the relief.
+- **Open:** the relief is darker than its target and its crests can look satiny. Steep faces can show a short saw-toothed edge at 1080p (seed 20 at 160 s). Halfway through the change nothing dominates the frame.
+
 # v2.1, Phase 2 — Matter That Moves
 
 Branch `v2-monolith`. Run `.\LivingCurrent.cmd v2`. Ran without Anthony present, after the review stop was lifted. Four rounds of changes, the agreed limit. Not a clean pass: the gaps below went into Phase 3.

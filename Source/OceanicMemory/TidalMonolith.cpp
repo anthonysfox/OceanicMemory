@@ -21,11 +21,12 @@ TAutoConsoleVariable<float> GrainSizeVar(TEXT("r.Oceanic.GrainSize"), 1.f, TEXT(
 TAutoConsoleVariable<float> MacroVar(TEXT("r.Oceanic.MacroNormalBlend"), .5f, TEXT("0 lights each grain as its own bead, 1 lights only the form they make together."));
 TAutoConsoleVariable<float> ShadowVar(TEXT("r.Oceanic.ShadowDensity"), 1.f, TEXT("How quickly matter blocks the light, 0-4."));
 TAutoConsoleVariable<float> ContactVar(TEXT("r.Oceanic.ContactShadow"), .6f, TEXT("Short shadows between neighbouring grains, 0-1. 0 skips the work."));
-TAutoConsoleVariable<float> BedVar(TEXT("r.Oceanic.BedLuminance"), .005f, TEXT("Linear brightness of the water behind the center. It falls to a fifth of this at the corners."));
+TAutoConsoleVariable<float> BedVar(TEXT("r.Oceanic.BedLuminance"), .008f, TEXT("Linear brightness of the water behind the center. It falls to a fifth of this at the corners."));
 TAutoConsoleVariable<float> ExposureVar(TEXT("r.Oceanic.Exposure"), 1.f, TEXT("Light on the matter. The water behind is not affected."));
 TAutoConsoleVariable<float> SheenVar(TEXT("r.Oceanic.Sheen"), .15f, TEXT("Faint grazing sheen, 0-2."));
 TAutoConsoleVariable<float> NewFrameVar(TEXT("r.Oceanic.NewFrame"), .12f, TEXT("Share of the new frame in the temporal blend, 0.05-1. 1 turns smoothing off."));
-TAutoConsoleVariable<int32> GrayscaleVar(TEXT("r.Oceanic.Grayscale"), 1, TEXT("Locked on until Phase 3. There is no color to show yet."));
+TAutoConsoleVariable<int32> GrayscaleVar(TEXT("r.Oceanic.Grayscale"), 0, TEXT("1 shows brightness only, for judging form."));
+TAutoConsoleVariable<float> PaletteVar(TEXT("r.Oceanic.Palette"), -1.f, TEXT("0-4 holds one mineral palette, or a blend between neighbours. -1 lets them drift over 47 minutes."));
 
 DECLARE_GPU_STAT(OMTidalGrains);
 DECLARE_GPU_STAT(OMTidalDensity);
@@ -81,6 +82,11 @@ BEGIN_SHADER_PARAMETER_STRUCT(FTidalCommon, )
 	SHADER_PARAMETER(float, NewFrame)
 	SHADER_PARAMETER(float, HasHistory)
 	SHADER_PARAMETER(float, Fade)
+	SHADER_PARAMETER(float, Grayscale)
+	SHADER_PARAMETER(FVector3f, Stone)
+	SHADER_PARAMETER(FVector3f, Warm)
+	SHADER_PARAMETER(FVector3f, Cool)
+	SHADER_PARAMETER(FVector3f, Deep)
 	SHADER_PARAMETER_SAMPLER(SamplerState, LinearSampler)
 	SHADER_PARAMETER_SAMPLER(SamplerState, WaterSampler)
 END_SHADER_PARAMETER_STRUCT()
@@ -170,6 +176,8 @@ FTidalFrame FTidalFrame::Read()
 	F.Exposure = FMath::Clamp(ExposureVar.GetValueOnGameThread(), .1f, 4.f);
 	F.Sheen = FMath::Clamp(SheenVar.GetValueOnGameThread(), 0.f, 2.f);
 	F.HalfLife = FMath::Clamp(HalfVar.GetValueOnGameThread(), 30.f, 7200.f);
+	F.Grayscale = GrayscaleVar.GetValueOnGameThread() ? 1.f : 0.f;
+	F.Palette = FMath::Min(4.f, PaletteVar.GetValueOnGameThread());
 	F.NewFrame = FMath::Clamp(NewFrameVar.GetValueOnGameThread(), .05f, 1.f);
 	return F;
 }
@@ -182,6 +190,39 @@ namespace
 float Dice(uint32 Seed, int32 Index, int32 Which)
 {
 	return FRandomStream(int32(HashCombineFast(HashCombineFast(GetTypeHash(Seed), GetTypeHash(Index)), GetTypeHash(Which)))).GetFraction();
+}
+}
+
+// Mineral palettes, taken from the two target pictures. Blended in Oklab, so the way between two hues never turns muddy or bright.
+namespace
+{
+FVector3f ToOklab(FVector3f C)
+{
+	const float L = FMath::Pow(.4122214708f * C.X + .5363325363f * C.Y + .0514459929f * C.Z, 1 / 3.f);
+	const float M = FMath::Pow(.2119034982f * C.X + .6806995451f * C.Y + .1073969566f * C.Z, 1 / 3.f);
+	const float S = FMath::Pow(.0883024619f * C.X + .2817188376f * C.Y + .6299787005f * C.Z, 1 / 3.f);
+	return FVector3f(.2104542553f * L + .7936177850f * M - .0040720468f * S, 1.9779984951f * L - 2.4285922050f * M + .4505937099f * S, .0259040371f * L + .7827717662f * M - .8086757660f * S);
+}
+FVector3f FromOklab(FVector3f C)
+{
+	const float L = FMath::Cube(C.X + .3963377774f * C.Y + .2158037573f * C.Z), M = FMath::Cube(C.X - .1055613458f * C.Y - .0638541728f * C.Z), S = FMath::Cube(C.X - .0894841775f * C.Y - 1.2914855480f * C.Z);
+	return FVector3f(FMath::Max(0.f, 4.0767416621f * L - 3.3077115913f * M + .2309699292f * S), FMath::Max(0.f, -1.2684380046f * L + 2.6097574011f * M - .3413193965f * S), FMath::Max(0.f, -.0041960863f * L - .7034186147f * M + 1.7076147010f * S));
+}
+// Stone, warm, cool, water. sRGB.
+constexpr uint32 Minerals[4][4] = {
+	{ 0x5D5E62, 0xB98654, 0x356C70, 0x1C3642 },   // basalt, amber, deep teal
+	{ 0x5D5E5F, 0xB2905C, 0x44706A, 0x1B3539 },   // slate, ochre, verdigris
+	{ 0x5F5E61, 0xA2785C, 0x45656F, 0x1C3044 },   // ash, rust, slate blue
+	{ 0x5D5F60, 0xB69A76, 0x4D7876, 0x1D3538 },   // silt, pale sand, sea green
+};
+FVector3f Mineral(float At, int32 Which)
+{
+	const int32 A = FMath::FloorToInt32(At) % 4, B = (A + 1) % 4;
+	auto Lab = [&](int32 I) { const uint32 H = Minerals[I][Which]; return ToOklab(FVector3f(FLinearColor(FColor((H >> 16) & 255, (H >> 8) & 255, H & 255)))); };
+	const FVector3f C = FromOklab(FMath::Lerp(Lab(A), Lab(B), FMath::SmoothStep(.15f, .85f, FMath::Frac(At))));
+	// As tints: hue from the palette, brightness from here.
+	constexpr float Light[4] = { 1.f, 1.9f, 1.2f, 1.f };
+	return C * (Light[Which] / FMath::Max(1e-4f, C.X * .2126f + C.Y * .7152f + C.Z * .0722f));
 }
 }
 
@@ -276,7 +317,9 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 		// Scaled so that 1 blocks nearly all light behind one packed skin.
 		A.ShadowDensity = F.ShadowDensity * 26.f;
 		A.ContactShadow = F.ContactShadow; A.BedLuminance = F.BedLuminance; A.Exposure = F.Exposure; A.Sheen = F.Sheen;
-		A.NewFrame = F.NewFrame; A.HasHistory = 0; A.Fade = F.Fade;
+		A.NewFrame = F.NewFrame; A.HasHistory = 0; A.Fade = F.Fade; A.Grayscale = F.Grayscale;
+		const float Hue = F.Palette >= 0 ? F.Palette : float(FMath::Fmod(F.Clock / 2837.0, 1.0) * 4.0);
+		A.Stone = Mineral(Hue, 0); A.Warm = Mineral(Hue, 1); A.Cool = Mineral(Hue, 2); A.Deep = Mineral(Hue, 3);
 		A.LinearSampler = TStaticSamplerState<SF_Trilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 		A.WaterSampler = TStaticSamplerState<SF_Trilinear, AM_Wrap, AM_Wrap, AM_Clamp>::GetRHI();
 	};

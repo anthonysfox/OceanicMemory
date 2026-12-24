@@ -2,7 +2,7 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
-## v2.1 (Phase 2)
+## v2.1
 
 `om.Mode 8` runs `TidalMonolith.usf` through `FTidalState::Render`. Old modes are untouched, and world rendering is off only in this mode.
 
@@ -11,9 +11,11 @@ UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.
 - **Movements:** `FTidalGesture` gives each one about 211 s, varied by 25%, and ends it with 60 to 90 s of rest. The rift stays where it opened until it has closed. At most four ticks run per frame, so time lost in a stall is dropped.
 - **Bathymetry decay:** `exp(-ln(2) * dt / HalfLife)`.
 - **G-buffer:** each pixel's own bead normal, radius and grain seed, then motion with the surface normal. `MacroNormalBlend` mixes the two normals.
+- **Color:** `Mineral` in `TidalMonolith.cpp` blends the palettes and hands four tints to the shaders. Shade picks strata from the depth inside the canyon, and from the sheet number `crests` writes to the seabed.
+- **Canyon floor:** a grain more than 0.02 from its spot slides to the first surface in front of that spot. Without this they stay on the walls.
 - **Launch:** `v2 [1|2|3] ["name=value,name=value"]` is native 4K60. `v2-1080` is a window, `v2review` saves one 4K still offscreen at 30 s, `v2profile` records 720 frames to CSV in `%LOCALAPPDATA%\UnrealEngine\5.9\Saved\Profiling\CSV` and exits.
-- **Keys:** `1` monolith, `2` relief, `3` breathing cycle, `Space` pause, `R` pulse, `S` PNG to Saved/OceanicCaptures, `H` overlay with the time, moving or resting, and how far the rift is open, `P` toggles `stat unit` and writes one `ProfileGPU` table to Saved/Logs/V2.log. `G` only reports that grayscale is locked.
-- **Settings:** `r.Oceanic.` Epoch, MonolithWeightOverride, MorphSeconds (90), HalfLifeSeconds (1200), TimeScale (0 to 8), Grains, Silt, GrainSize, MacroNormalBlend, ShadowDensity, ContactShadow, BedLuminance, Exposure, Sheen, NewFrame, Grayscale. Changing Grains or Silt starts the piece again.
+- **Keys:** `1` monolith, `2` relief, `3` breathing cycle, `Space` pause, `R` pulse, `S` PNG to Saved/OceanicCaptures, `H` overlay with the time, moving or resting, and how far the rift is open, `P` toggles `stat unit` and writes one `ProfileGPU` table to Saved/Logs/V2.log. `G` switches grayscale.
+- **Settings:** `r.Oceanic.` Epoch, MonolithWeightOverride, MorphSeconds (90), HalfLifeSeconds (1200), TimeScale (0 to 8), Grains, Silt, GrainSize, MacroNormalBlend, ShadowDensity, ContactShadow, BedLuminance, Exposure, Sheen, NewFrame, Grayscale, Palette (0 to 4, or -1 to drift). Changing Grains or Silt starts the piece again.
 - **Review arguments:** `-CurrentReview -StartAt= -Every= -Until= -Burst= -PulseFrame= -ReviewFps= -CaptureTag= -MorphAt=frame -MorphTo=1|2`. Set the mode with `-dpcvars=om.Mode=8,...`, since `-ExecCmds` arrives after the first frame.
 
 ## Live keys
