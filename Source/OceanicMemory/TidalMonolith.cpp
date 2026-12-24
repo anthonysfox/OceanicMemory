@@ -343,8 +343,8 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 	auto Tell = [&]()
 	{
 		G = FOceanicChronometer{ Clock }.Gesture(Seed);
-		// On the way to the seabed the canyon keeps widening and does not heal.
-		Open = FMath::Max(G.Rift, FMath::SmoothStep(0.f, .5f, 1.f - F.Weight) * 1.15f);
+		// The canyon closes before the body comes apart. Left open in a half-dissolved body, it looks like an eye or a mouth.
+		Open = G.Rift * FMath::SmoothStep(.62f, .96f, F.Weight);
 		if (Canyon < 0 || Open < .01f) Canyon = G.Index;
 	};
 	Tell();

@@ -1023,7 +1023,7 @@ void Main(uint2 id : SV_DispatchThreadID)
         float4 f = formAt(p);
         float deep = max(0.0, -f.y);
         float torn = smoothstep(-0.075, -0.020, f.z) * smoothstep(0.004, 0.050, deep);
-        reveal = saturate(torn) * smoothstep(0.10, 0.45, Rift.w) * own;
+        reveal = saturate(torn) * smoothstep(0.10, 0.45, Rift.w) * own * smoothstep(0.60, 0.92, Weight);
         // Beds of the wall: mostly warm near the lip, mostly cool below, never in even stripes.
         float bedNo = deep * 11.0 + 1.6 * gnoise(p * float3(2.1, 3.3, 2.6) + 211.0);
         float band = 1.5 * gnoise(float3(bedNo, p.x * 1.4, 223.0)) + 0.18 - 1.7 * deep + 0.25 * gnoise(p * 5.0 + 227.0);
@@ -1053,7 +1053,7 @@ void Main(uint2 id : SV_DispatchThreadID)
         tint = lerp(tint, Stone, 0.75 * saturate(5.0 * own * (1.0 - own)));
     }
     // Charcoal, with each grain a little lighter or darker than the next.
-    float albedo = lerp(0.115, 0.036 * lerp(1.0, 1.22, reveal), own) * lerp(lerp(0.86, 1.14, seed), lerp(0.74, 1.32, seed * seed), own);
+    float albedo = lerp(0.115, 0.036 * lerp(1.0, 1.22, reveal), smoothstep(0.0, 0.30, own)) * lerp(lerp(0.86, 1.14, seed), lerp(0.74, 1.32, seed * seed), own);
     albedo *= lerp(lerp(0.46, 1.12, smoothstep(0.05, 0.24, height)), 1.0, own);
     // A bead on a wall that faces away from the light stays dark, whichever way the bead itself is turned.
     float turned = smoothstep(-0.22, 0.20, dot(macro, L));

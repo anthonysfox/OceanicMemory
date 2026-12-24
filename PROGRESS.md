@@ -1,3 +1,15 @@
+# v2.1, Phase 6 — Finished Piece
+
+Run `.\LivingCurrent.cmd v2` for native 4K60 with sound. Full account in [Docs/AUTONOMOUS_REPORT.md](Docs/AUTONOMOUS_REPORT.md).
+
+- **Measured in real fullscreen** on the RTX 3080, 3840 × 2160, 60 fps cap, 599 frames each: GPU mean 6.1 ms and worst 8.1 (monolith), 7.6 and 9.6 (relief), 7.5 and 9.3 (held halfway). Offscreen the worst frame was 9.7 ms, against a limit of 13.0.
+- **Changed:** the canyon now closes and loses its color before the stone comes apart, and grains turn charcoal as soon as they lift. Halfway between the forms it used to look like lips or an eye. An independent reviewer had failed that still and has not seen the new one.
+- **Soak repeated** on this version: four simulated hours, 1,440 readings, nothing broken, no pixel at 255. Brightness between the forms is now 27 to 41/255.
+- **Launch:** no text and no cursor on screen, and sound reached the speakers' mixer. Watched only as one screenshot after about 40 s.
+- **Readings:** they arrive one frame late at 60 fps. Collecting them took at most 0.005 ms.
+- **Checks:** all sixteen v1 checks pass on this build.
+- **Left for a person:** everything that needs eyes or ears over time. See the report.
+
 # v2.1, Phase 5 — Sound
 
 - **Built:** a low floor on D and A under the stone, moving to G and D under the water. Silt that hisses when the water shears. A felt piano that plays two to six notes and then rests. Nothing is sampled. `v2` now has sound, and `om.Sound 0` silences it.
