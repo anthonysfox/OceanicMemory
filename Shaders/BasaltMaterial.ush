@@ -1,0 +1,86 @@
+#pragma once
+// v3 surfaces. The materials built by BasaltImport.cpp call one function each, so everything visible about the rock is here.
+// Vertex paint: x inner wall, y openness, z crack. Edge: sharpness of the ridge. UV.x: height in the strata table.
+
+float3 BasaltTriNormal(Texture2D T, SamplerState S, float3 P, float3 N, float3 W, float3 Dx, float3 Dy, float Strength)
+{
+	float3 Add = 0;
+	[branch] if (W.x > .02) { float2 A = T.SampleGrad(S, P.yz, Dx.yz, Dy.yz).xy * 2 - 1; Add += W.x * float3(0, A.x, A.y); }
+	[branch] if (W.y > .02) { float2 A = T.SampleGrad(S, P.xz, Dx.xz, Dy.xz).xy * 2 - 1; Add += W.y * float3(A.x, 0, A.y); }
+	[branch] if (W.z > .02) { float2 A = T.SampleGrad(S, P.xy, Dx.xy, Dy.xy).xy * 2 - 1; Add += W.z * float3(A.x, A.y, 0); }
+	return Add * Strength;
+}
+float4 BasaltTri(Texture2D T, SamplerState S, float3 P, float3 W, float3 Dx, float3 Dy)
+{
+	float4 Sum = 0;
+	[branch] if (W.x > .02) Sum += W.x * T.SampleGrad(S, P.yz, Dx.yz, Dy.yz);
+	[branch] if (W.y > .02) Sum += W.y * T.SampleGrad(S, P.xz, Dx.xz, Dy.xz);
+	[branch] if (W.z > .02) Sum += W.z * T.SampleGrad(S, P.xy, Dx.xy, Dy.xy);
+	return Sum;
+}
+
+// Fill.rgb: light of the surrounding water. Fill.a: extra reach of that light into the canyon.
+// Rock.x: albedo of the crust. Rock.y: relief of the fine surface. Rock.z: how rich the strata are. Rock.w: how much of the slab is revealed.
+float3 BasaltRock(bool bInner, float3 Local, float3 LocalN, float3 Paint, float Edge, float2 UV, float3 WorldN, float3 View,
+	Texture2D BasaltN, SamplerState BasaltNS, Texture2D BasaltM, SamplerState BasaltMS, Texture2D StrataN, SamplerState StrataNS, Texture2D StrataM, SamplerState StrataMS, Texture2D Beds, SamplerState BedsS,
+	float4 Amber, float4 Copper, float4 Teal, float4 Fill, float4 Rock, float4 Facing, out float3 OutNormal, out float OutRough, out float3 OutGlow, out float OutSpecular, out float OutMetal)
+{
+	float3 N = normalize(LocalN);
+	float3 W = pow(abs(N), 5); W /= W.x + W.y + W.z;
+	float3 P = Local / 240., Dx = ddx(P) * .7, Dy = ddy(P) * .7;
+	// Two sizes of the same surface, turned so that they never line up.
+	float3 P2 = Local.yzx / 97. + .37, Dx2 = ddx(P2) * .7, Dy2 = ddy(P2) * .7;
+	float4 M = BasaltTri(BasaltM, BasaltMS, P, W, Dx, Dy);
+	float Open = Paint.y * lerp(1, M.b, .85);
+	float Broad = BasaltTri(BasaltM, BasaltMS, Local.zxy / 610. + .11, W, ddx(Local.zxy / 610.), ddy(Local.zxy / 610.)).r;
+	float3 Color; float Rough;
+	float3 Bump = BasaltTriNormal(BasaltN, BasaltNS, P, N, W, Dx, Dy, 1.) + BasaltTriNormal(BasaltN, BasaltNS, P2, N, W.yzx, Dx2, Dy2, .7).zxy
+		+ BasaltTriNormal(BasaltN, BasaltNS, Local.zxy / 610. + .11, N, W.zxy, ddx(Local.zxy / 610.), ddy(Local.zxy / 610.), .8).yzx;
+	// Dry crust. No hue but the faint cold of basalt, so nothing can bleed onto it.
+	float Tone = Rock.x * lerp(.70, .78, Rock.w) * max(.18, .74 + 1.5 * (M.r - .5) + 1.7 * (Broad - .5)) * (1 - .75 * max(M.a * .6, Paint.z)) * (1 + 1.8 * pow(Edge, 6) * Paint.y);
+	Color = Tone * lerp(float3(1.05, 1, .95), float3(.80, .985, 1.26), Rock.w);
+	Rough = clamp(M.g + .02, .84, .95);
+	OutSpecular = .5 * Open;
+	OutGlow = 0;
+	float Reach = 1;
+	if (bInner)
+	{
+		// Beds: one table shared with the geometry, so each ledge is one bed. Fine laminae ride on top.
+		float Side = dot(Local, normalize(float3(.62, .78, 0)));
+		float2 Q = float2(Side / 240., UV.x * 920. / 240.), Qx = ddx(Q), Qy = ddy(Q);
+		float4 S = StrataM.SampleGrad(StrataMS, Q, Qx, Qy);
+		float2 SN = StrataN.SampleGrad(StrataNS, Q, Qx, Qy).xy * 2 - 1;
+		float3 AlongWall = normalize(cross(float3(0, 0, 1), N) + 1e-4), UpWall = cross(N, AlongWall);
+		float Wander = (S.r - .5) * .010;
+		float4 B = Beds.SampleLevel(BedsS, float2(UV.x + Wander, .5), 0);
+		float4 Thin = Beds.SampleLevel(BedsS, float2(frac(UV.x * 5.3 + Wander * 9), .5), 0);
+		// Minerals came in with the water, so each bed is rich in one place and bare rock a little farther on.
+		float2 Q2 = float2(Side / 610., UV.x * 2.1);
+		float Rich = StrataM.SampleGrad(StrataMS, Q2, ddx(Q2), ddy(Q2)).r + .8 * (Broad - .5);
+		float3 Mineral = Amber.rgb * float3(1, .84, .8) * B.r * 1.25 + Copper.rgb * B.g + Teal.rgb * B.b * .5;
+		float Vein = saturate(B.r + B.g + B.b);
+		// Facing: away from the open rift. w: 200 + how far off it lies from the middle of this block, or 0 when every seam is open.
+		float Shown = max(saturate(1 - Facing.w / 200), smoothstep(.05, .45, -dot(N, Facing.xyz)) * smoothstep(-100, -55, -dot(Local, Facing.xyz) - (Facing.w - 200)));
+		float3 Shale = lerp(Color * .8, Copper.rgb * float3(.17, .14, .15), saturate(.45 + .9 * Thin.g + .6 * (S.r - .5)) * Shown);
+		// Dark laminae a few millimeters apart cut every bed into leaves.
+		float Leaves = smoothstep(.30, .62, S.r + .5 * (Thin.a - .4));
+		Mineral = lerp(Mineral, Copper.rgb * .55, saturate(.75 * Thin.g * B.r)) * lerp(.30, 1.35, saturate(Thin.a * 1.4)) * lerp(.45, 1.3, S.r);
+		float3 Wall = lerp(Shale, Mineral * Rock.z, Vein * lerp(.12, 1, Leaves) * smoothstep(.24, .54, Rich) * Shown) * lerp(.35, 1, Shown);
+		float In = smoothstep(.35, .75, Paint.x);
+		Color = lerp(Color, Wall * lerp(.35, 1, S.b), In);
+		Rough = lerp(Rough, lerp(.74, clamp(S.g, .38, .55), Vein), In);
+		OutSpecular = lerp(OutSpecular, .5 * Open, In);
+		// Crystals: a few grains face the light more squarely than the rest.
+		Bump = lerp(Bump, (AlongWall * SN.x + UpWall * SN.y) * 1.6 + (S.a - .5) * .35 * Vein * AlongWall, In);
+		Open *= lerp(1, S.b, In);
+		Reach = 1 + Fill.a * In;
+	}
+	OutNormal = normalize(N + Bump * Rock.y);
+	OutRough = Rough; OutMetal = 0;
+	// The water around it gives a little light, more from above.
+	float Up = .5 + .5 * WorldN.z;
+	OutGlow = Color * Fill.rgb * lerp(.45, 1.2, Up) * Open * Open * Reach;
+	return Color;
+}
+
+#include "/Project/BasaltMelt.ush"

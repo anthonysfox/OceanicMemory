@@ -28,13 +28,29 @@ if /i "%~1"=="build" (
     call "%UE_ROOT%\Engine\Build\BatchFiles\Build.bat" OceanicMemoryEditor Win64 Development "-Project=%PROJECT%" -WaitMutex -NoHotReloadFromIDE -NoUBA
     exit /b
 )
-rem v2. Usage: v2 [1 monolith, 2 relief, 3 cycle] [extra cvars as "name=value,name=value"]
+rem v3. The rock is carved and imported once, which takes about five minutes. The last step fills the shader cache.
+if /i "%~1"=="v3assets" (
+    uv run "%~dp0Tools\basalt_assets.py" || exit /b 1
+    "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" -run=BasaltImport -unattended -NoCrashDialog -NoAnalytics -NoSplash -NoLiveCoding -AbsLog="%~dp0Saved\Logs\V3Import.log" || exit /b 1
+    call "%~f0" v3warm 1
+    call "%~f0" v3warm 2
+    exit /b
+)
+rem Usage: v2 [1 monolith, 2 relief, 3 cycle] [extra cvars as "name=value,name=value"]
+rem v2 and v3 are the same piece: the fractured rock of v3. v21 is the older one made of grains.
 set "V2="
-for %%P in (v2 v2-1080 v2review v2profile) do if /i "%~1"=="%%P" set "V2=1"
+set "KIND="
+for %%P in (v2 v3 v21) do (
+    if /i "%~1"=="%%P" set "V2=%%P" & set "KIND=play"
+    for %%K in (-1080 review profile warm) do if /i "%~1"=="%%P%%K" set "V2=%%P" & set "KIND=%%K"
+)
 if not defined V2 goto :notv2
 set "EPOCH=3"
 for %%E in (1 2 3) do if "%~2"=="%%E" set "EPOCH=%%E"
-set "V2CVARS=om.Mode=8,r.Oceanic.Epoch=%EPOCH%,r.VSync=0,r.AntiAliasingMethod=0,gc.TimeBetweenPurgingPendingKillObjects=1800"
+set "V2CVARS=om.Mode=9,r.Oceanic.Epoch=%EPOCH%,r.VSync=0,r.ScreenPercentage=100,r.Shadow.Virtual.Enable=1,gc.TimeBetweenPurgingPendingKillObjects=1800"
+rem The plainest form of the temporal filter: as sharp here as the full one, for less than half its cost.
+set "V2CVARS=%V2CVARS%,r.AntiAliasingMethod=4,r.TSR.History.ScreenPercentage=100,r.TSR.ShadingRejection.Flickering=0,r.TSR.RejectionAntiAliasingQuality=1,r.TSR.Resurrection=0,r.TSR.ReprojectionField=0,r.TSR.ThinGeometryDetection=0"
+if /i "%V2%"=="v21" set "V2CVARS=om.Mode=8,r.Oceanic.Epoch=%EPOCH%,r.VSync=0,r.AntiAliasingMethod=0,gc.TimeBetweenPurgingPendingKillObjects=1800"
 rem cmd splits plain arguments at "=" and ",", so the settings are read from the whole line.
 set "V2LINE=%*"
 set "V2LINE=%V2LINE:"=%"
@@ -42,18 +58,22 @@ set "V2EXTRA="
 for /f "tokens=1,2*" %%A in ("%V2LINE%") do set "V2EXTRA=%%C"
 if defined V2EXTRA set "V2CVARS=%V2CVARS%,%V2EXTRA%"
 set "RES=-fullscreen -ResX=3840 -ResY=2160"
-if /i "%~1"=="v2-1080" set "RES=-windowed -ResX=1920 -ResY=1080"
-if /i "%~1"=="v2review" set "RES=-windowed -ResX=3840 -ResY=2160"
+if "%KIND%"=="-1080" set "RES=-windowed -ResX=1920 -ResY=1080"
+if "%KIND%"=="review" set "RES=-windowed -ResX=3840 -ResY=2160"
 rem v2 has sound, and keeps playing when another window has focus. Reviews and timings are silent.
 set "SOUND=-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0"
-if /i "%~1"=="v2review" set "SOUND=-NoSound"
-if /i "%~1"=="v2profile" set "SOUND=-NoSound"
+if "%KIND%"=="warm" set "RES=-windowed -ResX=3840 -ResY=2160"
+for %%K in (review profile warm) do if "%KIND%"=="%%K" set "SOUND=-NoSound"
 set "VIEW=-game %RES% -ForceRes -NoSplash %SOUND% -NoScreenMessages -NoLiveCoding -ini:Engine:[/Script/Engine.UserInterfaceSettings]:bAllowHighDPIInGameMode=True"
-if /i "%~1"=="v2review" (
-    "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" %VIEW% -CurrentReview -Every=900 -Until=900 -CaptureTag=v2-%EPOCH% -RenderOffscreen -unattended -NoCrashDialog -NoAnalytics "-dpcvars=%V2CVARS%" -AbsLog="%~dp0Saved\Logs\V2Review%EPOCH%.log"
+if "%KIND%"=="warm" (
+    "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" %VIEW% -CurrentReview -DrawAll -Every=9999 -Until=60 -StartAt=60 -RenderOffscreen -unattended -NoCrashDialog -NoAnalytics "-dpcvars=%V2CVARS%" -AbsLog="%~dp0Saved\Logs\V3Warm%EPOCH%.log"
     exit /b
 )
-if /i "%~1"=="v2profile" (
+if "%KIND%"=="review" (
+    "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" %VIEW% -CurrentReview -Every=900 -Until=900 -CaptureTag=%V2%-%EPOCH% -RenderOffscreen -unattended -NoCrashDialog -NoAnalytics "-dpcvars=%V2CVARS%" -AbsLog="%~dp0Saved\Logs\V2Review%EPOCH%.log"
+    exit /b
+)
+if "%KIND%"=="profile" (
     "%UE_BIN%\UnrealEditor.exe" "%PROJECT%" %VIEW% -CurrentProfile -csvCaptureFrames=720 -csvCompression=0 -NoAnalytics "-dpcvars=%V2CVARS%" -ExecCmds="t.MaxFPS 60,r.GPUCsvStatsEnabled 1" -AbsLog="%~dp0Saved\Logs\V2Profile%EPOCH%.log"
     exit /b
 )

@@ -1,0 +1,54 @@
+#pragma once
+// Small helpers shared by the v3 shaders.
+int2 Size;
+int2 OutSize;
+float Time;
+float Dt;
+float Weight;
+float Fade;
+float Grayscale;
+float Exposure;
+float Backdrop;
+float Amount;
+uint Seed;
+uint FrameIndex;
+uint Initial;
+uint EmitterCount;
+float4 Fog;
+float4 Eye;
+float4 Ahead;
+float4 Right;
+float4 Up;
+float4 ToKey;
+float4 Amber;
+float4 Copper;
+float4 Teal;
+float4 Melt;
+float4 MeltB;
+float4 Told;
+float4 Plane;
+float4 Rows[48];
+float4 Side[16];
+float4 Past[8];
+SamplerState Smooth;
+
+uint mix32(uint h) { h ^= h >> 16; h *= 0x85ebca6bu; h ^= h >> 13; h *= 0xc2b2ae35u; return h ^ (h >> 16); }
+float dice(uint a, uint b) { return (mix32(a * 0x9E3779B9u + b * 0x7F4A7C15u + Seed) >> 8) / 16777216.0; }
+float3 dice3(uint a, uint b) { return float3(dice(a, b), dice(a, b + 101), dice(a, b + 202)); }
+float grid3(int3 p, uint k) { return (mix32(uint(p.x) * 0x8da6b343u ^ uint(p.y) * 0xd8163841u ^ uint(p.z) * 0xcb1ab31fu ^ k) >> 8) / 16777216.0; }
+float noise(float3 p, uint k)
+{
+	int3 i = int3(floor(p)); float3 f = frac(p); f = f * f * f * (f * (f * 6 - 15) + 10);
+	float4 a = float4(grid3(i, k), grid3(i + int3(1, 0, 0), k), grid3(i + int3(0, 1, 0), k), grid3(i + int3(1, 1, 0), k));
+	float4 b = float4(grid3(i + int3(0, 0, 1), k), grid3(i + int3(1, 0, 1), k), grid3(i + int3(0, 1, 1), k), grid3(i + int3(1, 1, 1), k));
+	float4 c = lerp(a, b, f.z); float2 d = lerp(c.xy, c.zw, f.y);
+	return lerp(d.x, d.y, f.x) * 2 - 1;
+}
+// Swirling and without sources, so nothing carried by it piles up.
+float3 curl(float3 p)
+{
+	const float e = .12;
+	float3 a = float3(noise(p, 1), noise(p, 2), noise(p, 3)), x = float3(0, noise(p + float3(e, 0, 0), 2), noise(p + float3(e, 0, 0), 3));
+	float3 y = float3(noise(p + float3(0, e, 0), 1), 0, noise(p + float3(0, e, 0), 3)), z = float3(noise(p + float3(0, 0, e), 1), noise(p + float3(0, 0, e), 2), 0);
+	return float3((y.z - a.z) - (z.y - a.y), (z.x - a.x) - (x.z - a.z), (x.y - a.y) - (y.x - a.x)) / e;
+}

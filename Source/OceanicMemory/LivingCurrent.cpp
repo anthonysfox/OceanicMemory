@@ -1,4 +1,5 @@
 #include "LivingCurrent.h"
+#include "Basalt.h"
 #include "LivingMatter.h"
 #include "LiquidMemory.h"
 #include "PigmentMemory.h"
@@ -289,6 +290,8 @@ void ACurrentHUD::BeginPlay()
 	PlayerOwner->bAutoManageActiveCameraTarget = false;
 	PlayerOwner->SetViewTarget(Camera);
 	PlayerOwner->bShowMouseCursor = false;
+	// v3 is a real scene, so it is built before the first frame and not drawn from here.
+	if (FLivingMatter::ReadControls().Mode == 9 && (Stage = GetWorld()->SpawnActor<ABasaltStage>())) Stage->Camera = Camera;
 }
 
 // 019 follows the same clock, seed and landscape as the picture.
@@ -321,6 +324,11 @@ void ACurrentHUD::EndPlay(const EEndPlayReason::Type Reason)
 void ACurrentHUD::DrawHUD()
 {
 	if (!Canvas || !State || Canvas->SizeX < 1 || Canvas->SizeY < 1) return;
+	if (Stage)
+	{
+		Stage->DrawOverlay(Canvas);
+		return;
+	}
 	const int32 W = Canvas->SizeX, H = Canvas->SizeY;
 	if (!Image || Image->SizeX != W || Image->SizeY != H)
 	{
