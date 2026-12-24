@@ -1,6 +1,6 @@
 # v2 — Abyssal Monolith and Tidal Relief
 
-One body of heavy matter that breathes between a fractured mass and a tidal bed over about an hour. It should feel touchable: wet clay, volcanic silt, worn stone. Light rakes across it and never comes from within. The bed is almost black but never empty. About 70% dark, 25% middle, under 5% soft highlight. Nothing may read as a face, an eye or a creature, nothing cuts, and nothing fades to black to start over. Judge form in grayscale first. Color waits for approval.
+One body of heavy matter that breathes between a fractured mass and a tidal bed over about an hour. It should feel touchable: wet clay, volcanic silt, worn stone. Light rakes across it and never comes from within. Every grain is a separate matte bead. The water behind is almost black but never empty. About 70% dark, 25% middle, under 5% soft highlight. Nothing may read as a face, an eye or a creature, nothing cuts, and nothing fades to black to start over. Judge form in grayscale first. Color waits for approval.
 
 # Prototypes 018–024 — The Water's Own Memory
 

@@ -2,15 +2,17 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
-## v2 (Phase 1)
+## v2.1 (Phase 1)
 
 `om.Mode 8` runs `TidalMonolith.usf` through `FTidalState::Render`. Old modes are untouched, and world rendering is off only in this mode.
 
-- **Each 1/30 s:** Field (960 × 540 height, current and outline), a 320 × 180 count of grains with a near and a broad blur, then Step.
-- **Each frame:** Splat (atomic sums), Normalize, two blurs, a quarter-size height, ShadowAO, Composite at full size, Stabilize with dithering. The surface is `r.Oceanic.SplatScale` times the output, 0.667 by default.
-- **Launch:** `v2 [1|2|3] ["name=value,name=value"]` is native 4K60. `v2-1080` is a window, `v2review` saves one 4K still offscreen at 30 s, `v2profile` records 720 frames to CSV and exits.
+- **Once per seed:** Shape writes a hidden core that blocks light. Place settles every grain on the monolith's and the relief's surface and stores both homes with their normals.
+- **Each 1/30 s:** Step moves the grains toward home plus a slow swell. Drawing carries them forward between ticks.
+- **Each frame:** Deposit into 128³, three blurs, two halvings, Light (shadow and openness), opaque beads into a G-buffer, Shade, Resolve, silt, then Finish with dithering. Silt is drawn after Resolve and never enters its history.
+- **G-buffer:** each pixel's own bead normal, radius and grain seed, then motion with the surface normal. `MacroNormalBlend` mixes the two normals.
+- **Launch:** `v2 [1|2|3] ["name=value,name=value"]` is native 4K60. `v2-1080` is a window, `v2review` saves one 4K still offscreen at 30 s, `v2profile` records 720 frames to CSV in `%LOCALAPPDATA%\UnrealEngine\5.9\Saved\Profiling\CSV` and exits.
 - **Keys:** `1` monolith, `2` relief, `3` breathing cycle, `Space` pause, `R` pulse, `S` PNG to Saved/OceanicCaptures, `H` overlay, `P` toggles `stat unit` and writes one `ProfileGPU` table to Saved/Logs/V2.log. `G` only reports that grayscale is locked.
-- **Settings:** `r.Oceanic.` Epoch, MonolithWeightOverride, TimeScale, Grains, SplatScale, BedLuminance, Exposure, Grain, Sheen, NewFrame, Grayscale.
+- **Settings:** `r.Oceanic.` Epoch, MonolithWeightOverride, TimeScale, Grains, Silt, GrainSize, MacroNormalBlend, ShadowDensity, ContactShadow, BedLuminance, Exposure, Sheen, NewFrame, Grayscale. Changing Grains or Silt starts the piece again.
 - **Review arguments:** `-CurrentReview -StartAt= -Every= -Until= -Burst= -PulseFrame= -ReviewFps= -CaptureTag=`. Set the mode with `-dpcvars=om.Mode=8,...`, since `-ExecCmds` arrives after the first frame.
 
 ## Live keys

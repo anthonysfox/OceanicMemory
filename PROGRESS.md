@@ -1,6 +1,19 @@
-# v2, Phase 1 — Matter Before Color
+# v2.1, Phase 1 — Real Grains in Space
 
-Branch `v2-monolith`. Run `.\LivingCurrent.cmd v2`. The first three 4K reviews failed. The fourth pass below is waiting for review. Phase 2 has not started.
+Branch `v2-monolith`. Run `.\LivingCurrent.cmd v2`. Waiting for Anthony's verdict on the 4K captures. Phase 2 has not started.
+
+- **Built:** 1.4M opaque lit beads and 200,000 silt grains in a real volume, replacing the height surface. A 128³ density volume is rebuilt every displayed frame for shadow and occlusion. Grayscale is locked. The old renderer is saved in `f785caa`.
+- **Measured offscreen** on the RTX 3080, 3840 × 2160, 60 fps cap, 599 frames each: GPU mean 6.2 ms and worst 7.6 (monolith), 6.2 and 7.5 (relief), 6.0 and 8.0 (held halfway between). Drawing the grains is the largest part, 2.6 to 3.1 ms. Native fullscreen has not been timed.
+- **Framing:** measured by eye, the monolith's body fills about 72% of the frame width. All four edges are clear, silt included, in the seed 71 still at 2 s.
+- **Steadiness:** across eight consecutive 4K frames, 58 to 111 pixels of 8.3 million blink by more than 20 levels in the monolith and 139 to 167 in the relief. No pulse on simulation ticks showed in those frames.
+- **Inspected in stills:** both modes at 4K. At 1080p, the monolith at 80 s, both modes with seed 20 (before the last silt change) and the halfway state.
+- **Checks:** all sixteen pass on this build, and 006 and 017 still match their bookmarks.
+- **Still weak:** a small clump at the monolith's left tip, spurs on the canyon lip and tiny dark gaps on its front. Its silt reads as dust more than ribbons. With seed 20 it looks a little like a shell. The relief's terraces are fairly regular. Motion is only a gentle swell. Not watched live.
+- **For Phase 2:** fine lighting uses surface normals stored when the grains are placed. Once grains flow freely, those must be worked out again as they move.
+
+# v2, Phase 1 — Matter Before Color (replaced)
+
+The height surface version. Its 4K reviews failed and v2.1 above replaced it.
 
 **Fourth pass** (`Shaders/TidalMonolith.usf` and two defaults in `TidalMonolith.cpp`)
 

@@ -572,7 +572,7 @@ void ACurrentHUD::DrawHUD()
 	}
 }
 
-// v2. One second of simulation is one second of viewing. Phase 1: provisional forms, no sound, no color.
+// v2. One second of simulation is one second of viewing. Phase 1: grains hold still forms that drift, with no sound and no color.
 void ACurrentHUD::DrawTidal(int32 W, int32 H)
 {
 	if (Music) { Music->Stop(); Music->DestroyComponent(); Music = nullptr; MusicFor = FIntVector(0, 0, 0); }
@@ -616,6 +616,8 @@ void ACurrentHUD::DrawTidal(int32 W, int32 H)
 	F.Weight = FMath::SmoothStep(0.f, 1.f, MonolithWeight);
 	F.Delta = Delta;
 	F.Clock = TidalClock;
+	F.CameraDistance = CameraDistance;
+	F.FocalRatio = FocalRatio;
 	F.Seed = uint32(CVarCurrentSeed.GetValueOnGameThread());
 	const float Since = float(TidalClock - PulseAt);
 	F.Impulse = FMath::SmoothStep(0.f, 7.f, Since) * (1.f - FMath::SmoothStep(16.f, 48.f, Since));
@@ -653,9 +655,9 @@ void ACurrentHUD::DrawTidal(int32 W, int32 H)
 	{
 		const float Fps = 1.f / FMath::Max(1e-4f, FApp::GetDeltaTime());
 		const float Gpu = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
-		const FString Text = FString::Printf(TEXT("%.1f fps   GPU %.2f ms   %dx%d\n%s   monolith %.2f   t %.0f s%s\nsurface %.3f   bed %.4f   pulse %.2f"), Fps, Gpu, W, H,
+		const FString Text = FString::Printf(TEXT("%.1f fps   GPU %.2f ms   %dx%d\n%s   monolith %.2f   t %.0f s%s\ngrain %.2f   bed %.4f   pulse %.2f"), Fps, Gpu, W, H,
 			F.WeightOverride >= 0 ? TEXT("Weight override") : F.Epoch == 1 ? TEXT("Abyssal Monolith") : F.Epoch == 2 ? TEXT("Tidal Relief") : TEXT("Breathing cycle"),
-			F.Weight, TidalClock, bPaused ? TEXT("   paused") : TEXT(""), F.SplatScale, F.BedLuminance, F.Impulse);
+			F.Weight, TidalClock, bPaused ? TEXT("   paused") : TEXT(""), F.GrainSize, F.BedLuminance, F.Impulse);
 		DrawText(Text, FLinearColor(.35f, .38f, .38f), W * .02f, H * .03f, GEngine->GetMediumFont(), H / 1080.f);
 	}
 	if (bProfile && !bReview && ++Frame == 800) FPlatformMisc::RequestExit(false);

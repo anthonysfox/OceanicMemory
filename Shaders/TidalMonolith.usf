@@ -1,83 +1,72 @@
-// Oceanic Memory v2. Grains are splatted into a height surface, filtered into matter and lit from the side.
-// Phase 1: the forms and their slow motion are provisional. Phase 2 replaces Field and Step with physics.
+// Oceanic Memory v2.1. Real grains in 3D, drawn as opaque matte beads and lit through a 128^3 density volume.
+// Phase 1: grains are placed once in a packed skin and drift gently. Phase 2 replaces Place and Step with physics.
+// Space: x right, y up, z away from the viewer. The camera sits on -z and never moves.
 #include "/Engine/Public/Platform.ush"
 
 #ifndef TIDAL_STAGE
-#define TIDAL_STAGE 0
+#define TIDAL_STAGE -1
 #endif
 
-struct FGrainParticle
+struct FMonolithGrain
 {
-    float2 Pos;         // [-Aspect, Aspect] x [-1, 1]
-    float2 Vel;
-    float HeightZ;      // 0-1
-    float VelZ;
-    float Mass;         // 0.5-2
-    float StrataDepth;  // 0 crust, 1 core
-    float Strain;       // 0-1
-    float PigmentId;
-    float Size;
-    float Age;
+    float3 Pos; float Mass;
+    float3 Vel; float StrataDepth;
+    float Strain; float PigmentId; float Size; float Seed;
 };
+// Where a grain rests in each epoch, with the direction the surface faces there.
+struct FGrainHome { float3 Mono; uint MonoN; float3 Relief; uint ReliefN; };
 
-int2 FieldSize;
-int2 CoarseSize;
-int2 SplatSize;
-int2 LowSize;
-int2 OutSize;
+int D;
 uint Population;
-uint RandomSeed;
+uint Bodies;            // body grain count, whichever set is being processed
+uint Silt;              // 1 while processing silt
 uint Initial;
+uint RandomSeed;
 uint FrameIndex;
-float Aspect;
-float Dt;
 float Time;
-float Fraction;
-float Weight;
+float Dt;
+float Fraction;         // seconds since the last tick
+float DisplayDelta;
+float Weight;           // 1 monolith, 0 relief
 float Impulse;
-float4 Key;             // xy toward the light in the picture, z tan(elevation), w azimuth
+float4 Key;             // direction toward the light, w azimuth
+float4 View;            // camera distance, focal length in pixels, jitter xy
+int2 OutSize;
+float GrainSize;
+float MacroNormalBlend;
+float ShadowDensity;
+float ContactShadow;
 float BedLuminance;
 float Exposure;
+float Sheen;
 float NewFrame;
 float HasHistory;
-float DisplayDelta;
 float Fade;
-float Grain;
-float Sheen;
 SamplerState LinearSampler;
-Texture2D<float4> FieldA;       // height, velocity, signed distance
-Texture2D<float> FieldB;        // how open the fractures are
-Texture2D<float4> CoarseTex;    // density, velocity
-Texture2D<float4> CoarseWide;   // density over a broad neighbourhood
-Texture2D<float4> Surface;      // height, coverage, strain, raw grain relief
-Texture2D<float4> RawSurface;
-Texture2D<float> LowHeight;
-Texture2D<float4> Geometry;     // normal xy, shadow, occlusion
+StructuredBuffer<FMonolithGrain> Grains;
+RWStructuredBuffer<FMonolithGrain> GrainsOut;
+StructuredBuffer<FGrainHome> Homes;
+RWStructuredBuffer<FGrainHome> HomesOut;
+StructuredBuffer<uint> MassIn;
+RWStructuredBuffer<uint> MassOut;
+Texture3D<float2> Shape;      // signed distance to the monolith and to the relief
+Texture3D<float> Density;
+Texture3D<float> Density2;
+Texture3D<float> Density4;
+Texture3D<float2> LightVolume; // light reaching a point, openness around it
+RWTexture3D<float2> Out3;
+RWTexture3D<float> Scalar;
+Texture2D<float4> GBufferA;   // bead position in the quad, radius in pixels, seed
+Texture2D<float4> GBufferB;   // motion, surface direction
+Texture2D<float4> GBufferC;   // strata, strain, how settled, size
+Texture2D<float> SceneZ;
 Texture2D<float4> Lit;
 Texture2D<float4> History;
-StructuredBuffer<FGrainParticle> Grains;
-RWStructuredBuffer<FGrainParticle> GrainsOut;
-StructuredBuffer<int> CoarseIn;
-RWStructuredBuffer<int> CoarseSum;
-Texture2D<uint> SumWeight;
-Texture2D<uint> SumHeight;
-Texture2D<uint> SumStrain;
-RWTexture2D<uint> WeightOut;
-RWTexture2D<uint> HeightOut;
-RWTexture2D<uint> StrainOut;
 RWTexture2D<float4> Out4;
-RWTexture2D<float4> Out4B;
-RWTexture2D<float> Out1;
 
-
+static const float3 Box = float3(4.30, 2.48, 2.20);
 static const float PI2 = 6.2831853;
-static const float MARGIN = 1.07;   // matter continues past the frame, so edges never show a seam
-static const float FIXED = 4096.0;
-
-float2 Domain() { return float2(Aspect, 1.0) * MARGIN; }
-float2 domainUV(float2 p) { return p / Domain() * 0.5 + 0.5; }
-float2 frameUV(float2 p) { return float2(0.5, 0.5) + float2(0.5, -0.5) * p / float2(Aspect, 1.0); }
-float2 framePos(float2 uv) { return (uv - 0.5) * float2(2.0, -2.0) * float2(Aspect, 1.0); }
+static const float ZNear = 1.2, ZRange = 5.8;
 
 uint3 pcg3(uint3 v)
 {
@@ -87,7 +76,7 @@ uint3 pcg3(uint3 v)
     v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
     return v;
 }
-float3 rand3(uint3 v) { return float3(pcg3(v) >> 8) * (1.0 / 16777216.0); }
+float3 rand3(uint a, uint b, uint c) { return float3(pcg3(uint3(a, b, c)) >> 8) * (1.0 / 16777216.0); }
 
 float gnoise(float3 p)
 {
@@ -97,7 +86,8 @@ float gnoise(float3 p)
     [unroll] for (int k = 0; k < 8; ++k)
     {
         float3 c = float3(k & 1, (k >> 1) & 1, k >> 2);
-        float3 g = rand3(uint3(int3(i + c) + 4096) + RandomSeed * uint3(7, 13, 29)) * 2.0 - 1.0;
+        uint3 h = uint3(int3(i + c) + 4096) + RandomSeed * uint3(7, 13, 29);
+        float3 g = rand3(h.x, h.y, h.z) * 2.0 - 1.0;
         r[k] = dot(g, f - c);
     }
     return lerp(lerp(lerp(r[0], r[1], u.x), lerp(r[2], r[3], u.x), u.y), lerp(lerp(r[4], r[5], u.x), lerp(r[6], r[7], u.x), u.y), u.z);
@@ -105,596 +95,586 @@ float gnoise(float3 p)
 float fbm(float3 p, int octaves)
 {
     float a = 1.0, s = 0.0;
-    for (int i = 0; i < octaves; ++i) { s += a * gnoise(p); p = p * 2.03 + 17.1; a *= 0.5; }
+    [loop] for (int i = 0; i < octaves; ++i) { s += a * gnoise(p); p = p * 2.03 + 17.1; a *= 0.5; }
     return s;
 }
-// Rounded on top with a tight valley, like clay pressed together.
-float folded(float x) { return 1.0 - sqrt(x * x + 0.0012); }
+// Flat tread, short riser.
+float terrace(float x, float riser) { return floor(x) + smoothstep(1.0 - riser, 1.0, frac(x)); }
+float smax(float a, float b, float k) { float h = saturate(0.5 + 0.5 * (a - b) / k); return lerp(b, a, h) + k * h * (1.0 - h); }
 
-float amplitude() { return lerp(0.17, 0.42, Weight); }
-
-// ---- Provisional forms ----
-float bodyAt(float2 p, float when)
+uint packN(float3 n)
 {
-    float t = when * 0.0045;
-    float2 q = p - float2(0.13, -0.08);
-    q = float2(q.x * 0.978 + q.y * 0.208, q.y * 0.978 - q.x * 0.208);
-    q += 0.30 * float2(fbm(float3(q * 0.85, 3.1 + t), 2), fbm(float3(q * 0.85, 9.7 - t), 2));
-    float2 n = abs(q) / float2(1.48, 0.84);
-    float r = pow(pow(n.x, 2.5) + pow(n.y, 2.5), 0.4);
-    float edge = 0.10 * fbm(float3(q * 2.3, 21.0 + t), 3);
-    return (r - 1.0 + edge) * 0.72;
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    float2 o = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * select(n.xy >= 0.0, 1.0, -1.0);
+    uint2 q = uint2(round(saturate(o * 0.5 + 0.5) * 65535.0));
+    return q.x | (q.y << 16);
+}
+float3 unpackN(uint v)
+{
+    float2 o = float2(v & 0xffff, v >> 16) / 65535.0 * 2.0 - 1.0;
+    float3 n = float3(o, 1.0 - abs(o.x) - abs(o.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * select(n.xy >= 0.0, 1.0, -1.0);
+    return normalize(n);
 }
 
-float bodyDistance(float2 p) { return bodyAt(p, Time); }
-
-void monolith(float2 p, out float height, out float dist, out float open)
+// ---- Where matter is ----
+// The original crust, before anything opened it. Negative inside.
+float crust(float3 p)
 {
-    float t = Time * 0.0045;
-    dist = bodyDistance(p);
-    height = 0.0; open = 0.0;
-    // Nothing stands outside the outline, so the rest is only worked out inside it.
-    [branch] if (dist >= 0.0) return;
-    float inside = saturate(-dist / 0.72);
-    float dome = pow(saturate(1.0 - (1.0 - inside) * (1.0 - inside)), 0.62);
-    // Broad worn planes that meet in ledges.
-    float2 w = p + 0.35 * float2(fbm(float3(p * 1.1, 31.0 + t), 3), fbm(float3(p * 1.1, 47.0 - t), 3));
-    float slab = fbm(float3(w * float2(1.0, 1.6) + 5.3, 405.0 + t), 2);
-    float steps = slab * 4.5;
-    float ledge = (floor(steps) + smoothstep(0.52, 0.98, frac(steps))) / 4.5;
-    float mass = lerp(slab, ledge, 0.62);
-    float knots = fbm(float3(w.x * 2.6 + 1.2 * w.y, w.y * 4.4 - 0.8 * w.x, 412.0 + t), 4);
-    // One broad rift and a few faint cracks, wider while the pressure is up.
-    float line1 = abs(gnoise(float3(w * 1.25 + 3.0, 61.0 + t)) + 0.036 * fbm(float3(p * 6.0, 2.0), 2));
-    float line2 = abs(gnoise(float3(w * 2.6 - 5.0, 83.0 - t)) + 0.018 * fbm(float3(p * 8.0, 6.0), 2));
-    float where1 = smoothstep(-0.12, 0.30, gnoise(float3(p * 0.8 + 11.0, 71.0 + t)));
-    float where2 = smoothstep(0.02, 0.32, gnoise(float3(p * 1.1 - 7.0, 91.0 + t)));
-    // Faint cracks may only run one way. A crack that could turn back would close into a ring.
-    float oneWay = 0.0;
-    [branch] if (line2 < 0.033 && where2 > 0.0)
-    {
-        const float2 c2 = w * 2.6 - 5.0;
-        float2 turn = float2(gnoise(float3(c2 + float2(0.08, 0), 83.0 - t)) - gnoise(float3(c2 - float2(0.08, 0), 83.0 - t)),
-            gnoise(float3(c2 + float2(0, 0.08), 83.0 - t)) - gnoise(float3(c2 - float2(0, 0.08), 83.0 - t)));
-        oneWay = smoothstep(0.20, 0.85, -dot(turn, float2(0.30, 0.954)) * rsqrt(dot(turn, turn) + 1e-5));
-    }
-    float width = 0.085 + 0.050 * Impulse;
-    open = max(where1 * (1.0 - smoothstep(width * 0.25, width, line1)), 0.25 * where2 * oneWay * (1.0 - smoothstep(0.009, 0.033, line2)));
-    open *= smoothstep(0.02, 0.16, inside);
-    float seams = folded(1.9 * gnoise(float3(w.x * 1.6, w.y * 5.5 + 1.5 * slab, 141.0 + t)));
-    height = dome * (0.56 + 0.86 * mass + 0.13 * knots + 0.09 * (seams - 0.6)) + 0.05 * Impulse * inside;
-    height -= 0.22 * open * dome;
-    height = max(0.0, height);
-    height *= rsqrt(sqrt(1.0 + pow(height * 1.05, 4.0)));
+    float3 q = p - float3(0.02, -0.06, 0.05);
+    q.xy = float2(q.x * 0.985 + q.y * 0.174, q.y * 0.985 - q.x * 0.174);
+    q += 0.17 * float3(gnoise(q * 1.25 + 3.1), gnoise(q * 1.25 + 19.7), gnoise(q * 1.25 + 41.3));
+    float3 n = abs(q) / float3(1.25, 0.64, 0.54);
+    float r = pow(pow(n.x, 2.5) + pow(n.y, 2.5) + pow(n.z, 2.5), 0.4);
+    float d = (r - 1.0) * 0.60;
+    const float bound = (r - 1.035) * 0.60;
+    // Beds of sediment, tilted against the body, some standing proud of others.
+    float bed = dot(q, float3(-0.30, 0.92, 0.24)) * 8.0 + 1.6 * gnoise(q * 1.6 + 7.0);
+    float proud = terrace(bed, 0.35) - bed;
+    d += 0.036 * proud * smoothstep(-0.35, 0.25, gnoise(q * 1.9 + 61.0));
+    d -= 0.13 * fbm(q * 2.3 + 11.0, 3);
+    // No lump may grow into a limb.
+    return smax(d, bound, 0.05);
 }
 
-float foldPhase(float2 p, out float2 a, out float2 b, out float2 q)
+float monolith(float3 p, out float torn)
 {
-    float t = Time * 0.0060;
-    a = float2(fbm(float3(p * 0.62, 101.0 + t), 2), fbm(float3(p * 0.62, 131.0 - t), 2));
-    b = float2(fbm(float3(p * 0.95 + 1.3 * a, 151.0 + t), 2), fbm(float3(p * 0.95 + 1.3 * a, 171.0 - t), 2));
-    q = p + 0.52 * a + 0.20 * b;
-    return q.y * 1.8 + q.x * 0.7 + 0.50 * b.x + 0.35 * Impulse;
+    float d0 = crust(p);
+    // One canyon, from a notch in the upper outline down across the flank. It leans back, so its upper wall overhangs.
+    float along = dot(p.xy - float2(0.30, 0.52), float2(-0.62, -0.785));
+    float across = dot(p - float3(0.30, 0.52, -0.40), normalize(float3(0.785, -0.62, -0.42)));
+    across += 0.17 * gnoise(float3(p.xy * 1.9, p.z) + 71.0) + 0.045 * fbm(p * 5.5 + 83.0, 2);
+    float width = 0.115 * smoothstep(1.02, 0.25, along) * smoothstep(-0.75, -0.25, along);
+    width *= 1.0 + 0.5 * Impulse;
+    // Narrower with depth, in the same beds that step the crust.
+    float walls = terrace(-d0 * 15.0 + 0.8 * gnoise(p * 3.0 + 97.0), 0.4) / 15.0;
+    float open = width * smoothstep(-0.50, 0.02, -walls) - abs(across) * 0.86;
+    torn = smoothstep(-0.05, 0.0, open);
+    float d = smax(d0, open, 0.035);
+    return d + 0.011 * fbm(p * 15.0 + 29.0, 2);
 }
 
-float relief(float2 p, out float open)
+static const float2 Lee = float2(0.55, -0.835), Along = float2(0.835, 0.55);
+static const float Floor = 0.30;   // depth of the calm sea floor
+float crestLine(float s) { return -0.16 + 0.20 * sin(1.55 * s + 0.7) + 0.10 * gnoise(float3(s * 0.9, 3.0, 5.0)); }
+
+// Height of the bed before the crest leans over.
+float relief(float2 q)
 {
-    float t = Time * 0.0060;
-    float2 a, b, q;
-    // Long folds that lean one way: a slow back and a steep face.
-    float phase = foldPhase(p, a, b, q);
-    float s = frac(phase);
-    float back = smoothstep(0.0, 0.80, s), face = 1.0 - smoothstep(0.80, 1.0, s);
-    float fold = back * back * face * 1.22;
-    float strength = smoothstep(-0.38, 0.30, fbm(float3(q * 0.9, 191.0 + t), 2));
-    // Folds may only run one way. Where they would turn back they sink instead, since a closed ring reads as an eye.
-    float2 a2, b2, q2;
-    const float2 along = float2(0.355, 0.935);
-    float rise = (foldPhase(p + 0.05 * along, a2, b2, q2) - foldPhase(p - 0.05 * along, a2, b2, q2)) / 0.10;
-    strength *= smoothstep(0.25, 1.75, rise);
-    // One current carries the folds. The ground either side of it stays low and quiet.
-    float lane = (dot(p, along) + 0.45 * a.x) / 0.55;
-    float gather = exp(-lane * lane);
-    strength *= lerp(0.12, 1.0, gather);
-    float fine = folded(2.0 * gnoise(float3(q * float2(2.2, 5.2) + 2.0 * b, 211.0 + t)));
-    float basin = fbm(float3(p * 0.7 + a, 231.0 - t), 2);
-    open = 0.0;
-    float swell = Impulse * exp(-3.0 * dot(p - float2(-0.5, 0.1), p - float2(-0.5, 0.1)));
-    // A soft floor: clipped heights would leave smooth patches with no grain.
-    float form = lerp(0.10, 0.30, gather) + 0.52 * basin * lerp(0.4, 1.0, gather) + 0.56 * fold * strength + 0.10 * fine * (0.35 + 0.65 * strength) + 0.18 * swell;
-    // Silt settles in thin stepped layers along the folds, in bundles with bare ground between them.
-    float x = frac(phase * 12.0 + 1.5 * basin);
-    float ledge = smoothstep(0.0, 0.70, x) * (1.0 - smoothstep(0.70, 1.0, x));
-    float bundle = smoothstep(-0.10, 0.30, gnoise(float3(q * 1.3, 261.0 + t)));
-    form += 0.06 * ledge * bundle * strength;
-    // Tall ridges ease toward the limit, so they stay round and keep their grain.
-    return tanh(0.05 + 0.5 * (form + sqrt(form * form + 0.012)));
+    float s = dot(q, Along), c = dot(q, Lee);
+    float t = c - crestLine(s) + 0.05 * gnoise(float3(q * 2.2, 131.0)) + 0.012 * gnoise(float3(q * 8.0, 137.0));
+    float tall = 0.38 * (0.80 + 0.45 * gnoise(float3(s * 0.8, 9.0, 143.0)));
+    float back = saturate((t + 0.98) / 0.98);
+    back = back * back * (1.6 - 0.6 * back);
+    // Terraces of uneven width that come and go along the crest.
+    float bent = 0.9 * gnoise(float3(q * 1.5, 151.0)) + 0.55 * sin(back * 7.0 + 1.1);
+    float steps = 6.0, x = back * steps + bent;
+    float cut = lerp(x, terrace(x, 0.34), smoothstep(0.05, 0.35, back) * smoothstep(-0.35, 0.10, gnoise(float3(s * 1.1, c * 2.6, 157.0)))) - bent;
+    float face = 1.0 - smoothstep(0.0, 0.17, t);
+    float h = tall * max(0.0, cut / steps) * face;
+    // The floor: long low swells and nothing sharp.
+    h += 0.030 * (fbm(float3(q * 1.3, 163.0), 2) + 0.4) + 0.0035 * gnoise(float3(q * 14.0, 167.0));
+    return max(0.0, h);
+}
+// How far matter at this height has been carried over the lee side.
+float lean(float h) { float x = max(0.0, h - 0.10); return 1.9 * x * x * 1.6 + 0.10 * x; }
+float3 reliefPoint(float2 q) { float h = relief(q); return float3(q + Lee * lean(h), Floor - h); }
+float reliefDistance(float3 p) { float h = Floor - p.z; return (h - relief(p.xy - Lee * lean(h))) * 0.55; }
+
+// A slow swell that carries the whole form. Phase 1's only motion.
+float3 swell(float3 p)
+{
+    float t = Time;
+    return float3(0.026 * sin(p.y * 2.1 + 0.071 * t) + 0.012 * sin(p.z * 3.7 - 0.113 * t),
+        0.020 * sin(p.x * 1.9 - 0.083 * t) + 0.010 * sin(p.x * 4.1 + 0.127 * t),
+        0.026 * sin(p.x * 2.3 + p.y * 1.7 + 0.097 * t));
 }
 
-float stream(float2 p)
+// Grains leave for the other epoch in patches, not all at once.
+float share(float3 home, float seed)
 {
-    float t = Time * 0.012;
-    float wide = 0.040 * gnoise(float3(p * 0.75, 301.0 + t)) + 0.012 * gnoise(float3(p * 1.9, 331.0 - t));
-    // Toward the sides the current gradually turns along the edge, so no side runs short of grains.
-    float2 room = Domain() - abs(p);
-    float2 r = saturate(room / float2(0.95, 0.80));
-    r = r * r * r * (r * (r * 6.0 - 15.0) + 10.0);
-    wide *= r.x * r.y;
-    // Inside the body the current turns back before it reaches the edge.
-    float held = 0.35 * wide * smoothstep(0.0, 0.30, -bodyDistance(p));
-    return lerp(wide, held, Weight);
+    float k = saturate(0.5 + 0.28 * sin(home.x * 2.7 + 1.3) + 0.22 * sin(home.y * 4.3 + home.x * 1.1) + 0.16 * (seed - 0.5));
+    return smoothstep(0.0, 1.0, saturate(Weight * 1.6 - 0.6 * k));
 }
+float settled(float w) { return saturate(abs(2.0 * w - 1.0) * 1.6 - 0.6); }
+
+float2 frameHalf(float viewZ) { return 0.5 * float2(OutSize) * viewZ / View.y; }
 
 #if TIDAL_STAGE == 0
-[numthreads(8, 8, 1)]
-void Main(uint2 id : SV_DispatchThreadID)
+// Shape: distances, worked out once.
+[numthreads(4, 4, 4)]
+void Main(uint3 id : SV_DispatchThreadID)
 {
-    float2 p = ((float2(id) + 0.5) / FieldSize * 2.0 - 1.0) * Domain();
-    float h = 0.0, dist = -1.0, open = 0.0, hr = 0.0, openR = 0.0;
-    if (Weight > 0.0) monolith(p, h, dist, open);
-    if (Weight < 1.0) hr = relief(p, openR);
-    const float e = 0.004;
-    float2 v = float2(stream(p + float2(0, e)) - stream(p - float2(0, e)), stream(p - float2(e, 0)) - stream(p + float2(e, 0))) / (2.0 * e);
-    if (Weight > 0.0 && dist > -0.5)
-    {
-        // The outline breathes, and the matter near it has to move with it.
-        float2 g = float2(bodyDistance(p + float2(e, 0)) - bodyDistance(p - float2(e, 0)), bodyDistance(p + float2(0, e)) - bodyDistance(p - float2(0, e))) / (2.0 * e);
-        float opening = (bodyAt(p, Time + 2.0) - dist) / 2.0;
-        v -= Weight * opening * g / max(dot(g, g), 0.15) * smoothstep(-0.5, -0.05, dist);
-    }
-    Out4[id] = float4(lerp(hr, h, Weight), v, dist);
-    Out1[id] = lerp(openR, open, Weight);
+    float3 p = ((float3(id) + 0.5) / D - 0.5) * Box;
+    float torn;
+    Out3[id] = float2(monolith(p, torn), reliefDistance(p));
 }
 
 #elif TIDAL_STAGE == 1
-// Coarse count and momentum, for even spreading and for motion vectors.
-[numthreads(64, 1, 1)]
-void Main(uint id : SV_DispatchThreadID)
-{
-    if (id >= Population) return;
-    FGrainParticle g = Grains[id];
-    // A random offset each tick stops grains from settling into the grid's own pattern.
-    int2 c = int2(floor(domainUV(g.Pos) * CoarseSize + rand3(uint3(id, uint(Time * 30.0 + 0.5), 7)).xy - 0.5));
-    if (any(c < 0) || any(c >= CoarseSize)) return;
-    int at = 3 * (c.y * CoarseSize.x + c.x);
-    InterlockedAdd(CoarseSum[at], 1);
-    InterlockedAdd(CoarseSum[at + 1], int(round(g.Vel.x * 65536.0)));
-    InterlockedAdd(CoarseSum[at + 2], int(round(g.Vel.y * 65536.0)));
-}
-
-#elif TIDAL_STAGE == 2
-// Density is averaged over the body alone. Counting the empty bed would drag grains into rings at the edge.
-[numthreads(8, 8, 1)]
-void Main(uint2 id : SV_DispatchThreadID)
-{
-    float3 sum = 0.0; float total = 0.0, inner = 0.0, room = 0.0;
-    // The tails must fade out fully. A clipped blur turns spreading into clumping at some spacings.
-    for (int y = -4; y <= 4; ++y) for (int x = -4; x <= 4; ++x)
-    {
-        int2 c = int2(id) + int2(x, y);
-        if (any(c < 0) || any(c >= CoarseSize)) continue;
-        int at = 3 * (c.y * CoarseSize.x + c.x);
-        float w = exp(-0.28 * dot(float2(x, y), float2(x, y)));
-        // How much of this cell the body covers.
-        float held = lerp(1.0, saturate(0.5 - FieldA.SampleLevel(LinearSampler, (float2(c) + 0.5) / CoarseSize, 0).w / 0.0119), Weight);
-        float3 v = float3(CoarseIn[at], CoarseIn[at + 1] / 65536.0, CoarseIn[at + 2] / 65536.0);
-        sum += w * v;
-        inner += held > 0.0 ? w * v.x : 0.0;
-        room += w * held;
-        total += w;
-    }
-    float expected = float(Population) / (CoarseSize.x * CoarseSize.y);
-    // A cell the body barely touches says nothing reliable about density.
-    float known = room / total;
-    Out4[id] = float4(known > 0.1 ? inner / (room * expected) : 0.0, sum.yz / max(sum.x, 1.0), known > 0.1 ? known : 0.0);
-}
-
-#elif TIDAL_STAGE == 12
-[numthreads(8, 8, 1)]
-void Main(uint2 id : SV_DispatchThreadID)
-{
-    float sum = 0.0, total = 1e-6;
-    for (int y = -8; y <= 8; ++y) for (int x = -8; x <= 8; ++x)
-    {
-        int2 c = int2(id) + 2 * int2(x, y);
-        if (any(c < 0) || any(c >= CoarseSize)) continue;
-        float4 t = CoarseTex[c];
-        float w = exp(-0.075 * dot(float2(x, y), float2(x, y))) * t.w;
-        sum += w * t.x;
-        total += w;
-    }
-    Out4[id] = float4(sum / total, 0.0, 0.0, 0.0);
-}
-
-#elif TIDAL_STAGE == 3
-float2 crowding(Texture2D<float4> tex, float2 uv, float2 o)
-{
-    return float2(tex.SampleLevel(LinearSampler, uv + float2(o.x, 0), 0).x - tex.SampleLevel(LinearSampler, uv - float2(o.x, 0), 0).x,
-        tex.SampleLevel(LinearSampler, uv + float2(0, o.y), 0).x - tex.SampleLevel(LinearSampler, uv - float2(0, o.y), 0).x) / (4.0 * o * Domain());
-}
+// Place: find each grain a spot on the surface of both forms.
+float shapeAt(float3 p) { return Shape.SampleLevel(LinearSampler, p / Box + 0.5, 0).x; }
 
 [numthreads(64, 1, 1)]
 void Main(uint id : SV_DispatchThreadID)
 {
     if (id >= Population) return;
-    // A few grains stay outside the body as suspended silt.
-    const bool silt = id % 90u == 0u;
-    FGrainParticle g = (FGrainParticle)0;
-    if (Initial)
+    const uint salt = RandomSeed + Silt * 7919u;
+    float3 a = rand3(id, 1, salt), b = rand3(id, 2, salt), c = rand3(id, 3, salt);
+    FMonolithGrain g = (FMonolithGrain)0;
+    FGrainHome home;
+    g.Mass = lerp(0.6, 1.8, a.x * a.x);
+    g.PigmentId = a.y;
+    g.Size = lerp(0.7, 1.5, a.z * a.z * a.z);
+    g.Seed = b.x;
+
+    // Relief: one grain to each small cell of the bed, anywhere inside its cell. Even, but never a grid.
+    const float2 reach2 = float2(2.04, 1.16);
+    uint2 cells; cells.x = uint(ceil(sqrt(float(Population) * reach2.x / reach2.y))); cells.y = (Population + cells.x - 1) / cells.x;
+    float2 q = ((float2(id % cells.x, id / cells.x) + c.xy) / float2(cells) * 2.0 - 1.0) * reach2;
+    [branch] if (a.x * 57.0 - floor(a.x * 57.0) < 0.30)
     {
-        // An even scatter, tried again until it lands in the body.
-        [loop] for (int k = 0; k < 24; ++k)
+        // Steep and leaning faces have more surface than their outline suggests, so they get extra grains.
+        [loop] for (uint k = 0; k < 40; ++k)
         {
-            float2 r = k == 0 ? float2(id * 3242174889u, id * 2447445414u) * (1.0 / 4294967296.0) : rand3(uint3(id, k, RandomSeed)).xy;
-            g.Pos = (r * 2.0 - 1.0) * Domain();
-            if (silt || Weight < 0.5 || FieldA.SampleLevel(LinearSampler, domainUV(g.Pos), 0).w < 0.0) break;
+            float3 r = rand3(id, 40 + k, salt);
+            q = (r.xy * 2.0 - 1.0) * reach2;
+            float3 tu = reliefPoint(q + float2(0.008, 0)) - reliefPoint(q - float2(0.008, 0)), tv = reliefPoint(q + float2(0, 0.008)) - reliefPoint(q - float2(0, 0.008));
+            // Extra surface, plus a little for matter that stands closer to the viewer.
+            float extra = length(cross(tu, tv)) / (0.016 * 0.016) - 1.0 + 0.8 * max(0.0, relief(q) - 0.05);
+            if (r.z * 3.0 < extra) break;
         }
-        float3 a = rand3(uint3(id, 77, RandomSeed)), b = rand3(uint3(id, 78, RandomSeed));
-        g.Vel = 0.0;
-        g.HeightZ = FieldA.SampleLevel(LinearSampler, domainUV(g.Pos), 0).x;
-        g.VelZ = 0.0;
-        g.Mass = lerp(0.5, 2.0, a.x * a.x);
-        g.StrataDepth = a.y;
-        g.Strain = 0.0;
-        g.PigmentId = a.z;
-        g.Size = lerp(0.75, 1.30, b.x * b.x);
-        g.Age = b.y;
     }
-    else g = GrainsOut[id];
+    const float e = 0.006;
+    float3 du = reliefPoint(q + float2(e, 0)) - reliefPoint(q - float2(e, 0)), dv = reliefPoint(q + float2(0, e)) - reliefPoint(q - float2(0, e));
+    float3 n = -normalize(cross(du, dv));
+    float sink = 0.016 * b.y * b.y;
+    home.Relief = reliefPoint(q) - n * sink;
+    home.ReliefN = packN(n);
 
-    float2 uv = domainUV(g.Pos);
-    float4 field = FieldA.SampleLevel(LinearSampler, uv, 0);
-    float2 v = field.yz * lerp(1.15, 0.85, saturate(g.Mass * 0.5));
-    if (silt) v += Weight * 0.007 * (rand3(uint3(id, 91, RandomSeed)).xy - 0.5);
-
-    // Crowded grains lean away from each other: gently up close, further across open distances.
-    // This moves them directly, since inertia would ring. The far term needs its own blurred density:
-    // a long finite difference pulls grains together at half its own length.
-    const float2 cell = 1.0 / CoarseSize;
-    float2 near = crowding(CoarseTex, uv, cell), wide = crowding(CoarseWide, uv, 2.0 * cell);
-    near *= lerp(1.0, smoothstep(0.008, -0.012, field.w), Weight);
-    float2 spread = -0.0022 * near - 0.0200 * wide;
-    spread *= min(1.0, 0.08 / max(length(spread), 1e-5));
-
-    if (silt) spread *= 1.0 - Weight;
-    // The body gathers whatever lies outside it, and crowding may not push past its edge.
-    if (Weight > 0.0 && !silt && field.w > -0.12)
+    // Monolith: a random point near the surface, then moved onto it.
+    float3 p = 0.0, best = 0.0;
+    float nearest = 1e3;
+    bool found = false;
+    [loop] for (uint j = 0; j < 220 && !found; ++j)
     {
-        float2 n = float2(
-            FieldA.SampleLevel(LinearSampler, uv + float2(0.006, 0), 0).w - FieldA.SampleLevel(LinearSampler, uv - float2(0.006, 0), 0).w,
-            FieldA.SampleLevel(LinearSampler, uv + float2(0, 0.010), 0).w - FieldA.SampleLevel(LinearSampler, uv - float2(0, 0.010), 0).w)
-            / (float2(0.012, 0.020) * 2.0 * Domain());
-        n *= rsqrt(dot(n, n) + 1e-4);
-        spread -= Weight * n * max(0.0, dot(spread, n)) * smoothstep(-0.05, -0.01, field.w);
-        v -= Weight * n * min(0.22, 0.9 * max(0.0, field.w));
+        // Grains keep to roughly the same side of the frame in both epochs. The window wraps, so coverage stays even.
+        float3 r = rand3(id, 300 + j, salt), s = rand3(id, 700 + j, salt);
+        p = float3((frac(q / reach2 * 0.5 + 0.5 + 0.7 * (r.xy - 0.5)) * 2.0 - 1.0) * float2(1.45, 0.95), (r.z * 2.0 - 1.0) * 0.80);
+        float d = shapeAt(p);
+        if (abs(d) < nearest) { nearest = abs(d); best = p; }
+        if (abs(d) > 0.03) continue;
+        // Fewer are spent on the hidden back.
+        float facing = shapeAt(p + float3(0, 0, 0.03)) - shapeAt(p - float3(0, 0, 0.03));
+        if (s.y > (facing > 0.012 ? 0.12 : lerp(0.40, 1.0, saturate(-facing / 0.034)))) continue;
+        found = true;
     }
-
-    // Kept short for now: slower grains drift out of eddies and leave holes in them.
-    float ease = 1.0 - exp(-Dt / (0.22 * g.Mass));
-    g.Vel = Initial ? v : lerp(g.Vel, v, ease);
-    g.Vel *= min(1.0, 0.30 / max(length(g.Vel), 1e-5));
-    g.Pos += (g.Vel + (Initial ? 0.0 : spread)) * Dt;
-    // Leaving one side means entering the other, beyond the visible frame.
-    float2 d = Domain();
-    if (any(abs(g.Pos) > d))
+    if (!found) p = best;
+    float torn = 0.0;
+    float depth = Silt ? 0.004 + 0.075 * b.y * b.y * b.y : -0.018 * b.y * b.y;
+    n = float3(0, 0, -1);
+    float d = 0.0;
+    [loop] for (uint i = 0; i < 7; ++i)
     {
-        g.Pos -= 2.0 * d * sign(g.Pos) * float2(abs(g.Pos) > d);
-        g.HeightZ = FieldA.SampleLevel(LinearSampler, domainUV(g.Pos), 0).x;
+        float t0;
+        d = monolith(p, torn);
+        float3 grad = float3(monolith(p + float3(e, 0, 0), t0) - d, monolith(p + float3(0, e, 0), t0) - d, monolith(p + float3(0, 0, e), t0) - d) / e;
+        float l2 = max(dot(grad, grad), 0.12);
+        n = grad * rsqrt(l2);
+        if (i < 6) p -= grad * clamp(0.85 * (d - depth) / l2, -0.035, 0.035);
     }
-    float was = g.HeightZ;
-    g.HeightZ = saturate(g.HeightZ + (field.x - g.HeightZ) * (1.0 - exp(-Dt / 0.9)));
-    g.VelZ = Dt > 0.0 ? (g.HeightZ - was) / Dt : 0.0;
-    float open = FieldB.SampleLevel(LinearSampler, uv, 0);
-    g.Strain += (open - g.Strain) * (1.0 - exp(-Dt / (open > g.Strain ? 1.5 : 40.0)));
-    g.Age += Dt;
+    // A grain that could not settle would hang off the outline, so it is buried.
+    float t1;
+    if (abs(d - depth) > 0.010 || monolith(p - n * 0.024, t1) > depth - 0.005) p *= 0.80;
+    home.Mono = p;
+    home.MonoN = packN(normalize(n + float3(0, 0, -1e-4)));
+    g.StrataDepth = smoothstep(0.02, 0.34, -crust(p));
+    g.Strain = torn * smoothstep(0.02, 0.12, -crust(p));
+    HomesOut[id] = home;
     GrainsOut[id] = g;
 }
 
-#elif TIDAL_STAGE == 4
+#elif TIDAL_STAGE == 2
+// Step: grains follow their place in the form.
+// Silt runs in closed paths, out of the canyon and back into the body, so none is born or lost in view.
+// Bands have depth. A thin sheet would show bright creases wherever it folds.
+float3 loose(uint id)
+{
+    float3 a = rand3(id, 16, RandomSeed), b = rand3(id, 17, RandomSeed);
+    float l = sqrt(-2.0 * log(max(a.x, 1e-4)));
+    return l * float3(cos(PI2 * a.y), sin(PI2 * a.y), 1.4 * (b.x + b.y - 1.0)) * b.z;
+}
+float3 siltMono(uint id, FMonolithGrain g, float3 home)
+{
+    float3 a = rand3(id, 11, RandomSeed), b = rand3(id, 12, RandomSeed);
+    if (a.x < 0.34) return home + swell(home);
+    const uint k = uint(a.y * 5.0);
+    float3 s = rand3(k, 13, RandomSeed + 5), s2 = rand3(k, 14, RandomSeed + 5);
+    float turn = b.x * PI2 + Time * lerp(0.016, 0.028, s.x) * lerp(0.85, 1.15, g.Seed);
+    float side = k == 4 ? 1.0 : -1.0;
+    // They rise from behind the lip of the rift and never cross its open wall, where strands would look like gills.
+    float3 from = float3(0.30 - 0.22 * s.y, 0.40 + 0.06 * s.y, 0.06 + 0.16 * s2.y);
+    float3 e1 = normalize(float3(side * (0.75 + 0.3 * s.z), 0.20 - 0.16 * s2.x, -0.10 + 0.40 * s2.y)), e2 = normalize(float3(-0.35 * side, 0.55, lerp(-0.8, 0.8, s2.z)));
+    float strand = floor(b.y * 5.0);
+    // Every grain turns back at its own distance, so the band frays out and has no edge.
+    float reach = (0.34 + 0.30 * s2.x) * lerp(0.86, 1.0, rand3(id, 15, RandomSeed).x) * lerp(0.62, 1.0, rand3(uint(strand), 18 + k, RandomSeed).x) * (side < 0.0 ? 1.35 : 0.9);
+    float outward = 0.5 - 0.5 * cos(turn);
+    // Each band is a handful of loose strands with stray grains between them.
+    float v = lerp((strand + 0.5) / 2.5 - 1.0 + 0.22 * (b.z - 0.5), b.z * 2.0 - 1.0, a.z < 0.40);
+    turn += 0.5 * strand;
+    float3 p = from + e1 * reach * outward * 1.5 + e2 * reach * 0.34 * sin(turn);
+    float3 w = p * 2.4 + float3(0, 0, 0.03 * Time);
+    p += (0.05 + 0.20 * outward) * float3(gnoise(w + 211.0), gnoise(w + 223.0), gnoise(w + 239.0)) * 1.5;
+    float3 wide = float3(-e1.y, e1.x, 0.9);
+    w = p * 5.5 + wide * v * 0.8;
+    return p + wide * v * lerp(0.05, 0.20, outward) + 0.11 * outward * float3(gnoise(w + 251.0), gnoise(w + 263.0), gnoise(w + 277.0)) + loose(id) * (0.006 + 0.028 * outward);
+}
+float3 siltRelief(uint id, FMonolithGrain g)
+{
+    float3 a = rand3(id, 21, RandomSeed), b = rand3(id, 22, RandomSeed);
+    // The band leaves and re-enters well outside the frame.
+    float s = (frac(b.x + Time * lerp(0.0016, 0.0026, g.Seed)) * 2.0 - 1.0) * 2.7;
+    float c = crestLine(s), v = b.y + b.z - 1.0;
+    float far = a.x < 0.6 ? 0.02 + 0.17 * abs(v) : -0.17 * log(max(a.y, 0.004));
+    float2 q = Along * s + Lee * (c + 0.01);
+    float h = relief(q);
+    float3 p = reliefPoint(q) + float3(Lee * far, 0.55 * h * smoothstep(0.0, 0.5, far) - 0.012 - 0.05 * a.z);
+    float3 w = float3(p.xy * 2.6, 0.02 * Time);
+    return p + 0.15 * smoothstep(0.0, 0.2, far) * float3(gnoise(w + 311.0), gnoise(w + 331.0), 0.6 * gnoise(w + 353.0)) + loose(id) * float3(1, 1, 0.5) * 0.020;
+}
+
 [numthreads(64, 1, 1)]
 void Main(uint id : SV_DispatchThreadID)
 {
     if (id >= Population) return;
-    FGrainParticle g = Grains[id];
-    float2 at = frameUV(g.Pos + g.Vel * Fraction) * SplatSize;
-    int2 base = int2(floor(at));
-    if (any(base < -1) || any(base > SplatSize)) return;
-    // Each grain sits a little proud of its neighbours or a little under them.
-    float own = (frac(g.PigmentId * 57.31) - 0.5) * 0.034 * Grain;
-    float h = saturate(g.HeightZ + g.VelZ * Fraction + own);
-    float k = 1.05 / (g.Size * g.Size);
-    [unroll] for (int y = -1; y <= 1; ++y) [unroll] for (int x = -1; x <= 1; ++x)
+    FMonolithGrain g = GrainsOut[id];
+    FGrainHome h = Homes[id];
+    float w = share(h.Relief, g.Seed);
+    float3 m = 0.0, r = 0.0;
+    [branch] if (Silt)
     {
-        int2 px = base + int2(x, y);
-        if (any(px < 0) || any(px >= SplatSize)) continue;
-        float2 d = float2(px) + 0.5 - at;
-        float w = exp(-k * dot(d, d)) * FIXED;
-        // Adding zero costs as much as adding anything else, and most grains carry no strain.
-        const uint mass = uint(w + 0.5), torn = uint(w * g.Strain + 0.5);
-        if (mass == 0u) continue;
-        InterlockedAdd(WeightOut[px], mass);
-        InterlockedAdd(HeightOut[px], uint(w * h * 16.0 + 0.5));
-        [branch] if (torn > 0u) InterlockedAdd(StrainOut[px], torn);
+        if (w > 0.0) m = siltMono(id, g, h.Mono);
+        if (w < 1.0) r = siltRelief(id, g);
     }
+    else
+    {
+        m = h.Mono + swell(h.Mono) + unpackN(h.MonoN) * 0.03 * Impulse * smoothstep(1.2, 0.0, length(h.Mono - float3(0.2, 0.2, -0.3)));
+        r = h.Relief + 0.45 * swell(h.Relief) * float3(1, 1, 0.6) - float3(0, 0, 0.04) * Impulse * smoothstep(1.0, 0.0, length(h.Relief.xy));
+    }
+    float3 to = lerp(r, m, w);
+    float mid = w * (1.0 - w) * 4.0;
+    if (mid > 0.0) to += mid * 0.16 * float3(sin(to.y * 3.1 + 1.0), sin(to.x * 2.7 + 2.0), sin(to.x * 2.2 + to.y * 2.9)) + mid * 0.10 * (rand3(id, 31, RandomSeed) - 0.5);
+    // Land exactly where the last displayed frame was heading, so ticks never show.
+    if (Initial) { g.Pos = to; g.Vel = 0.0; }
+    else { g.Pos += g.Vel * Dt; g.Vel = (to - g.Pos) / Dt; }
+    float speed = length(g.Vel);
+    g.Vel *= min(1.0, 0.8 / max(speed, 1e-5));
+    GrainsOut[id] = g;
 }
 
+#elif TIDAL_STAGE == 3
+// Deposit
+[numthreads(64, 1, 1)]
+void Main(uint id : SV_DispatchThreadID)
+{
+    if (id >= Population) return;
+    FMonolithGrain g = Grains[id];
+    float3 u = (g.Pos + g.Vel * Fraction) / Box + 0.5;
+    if (any(u <= 0.0) || any(u >= 1.0)) return;
+    uint3 k = uint3(u * D);
+    InterlockedAdd(MassOut[k.x + D * (k.y + D * k.z)], uint((Silt ? 24.0 : 256.0) * g.Size * g.Size));
+}
+
+#elif TIDAL_STAGE >= 4 && TIDAL_STAGE <= 6
+// Smooth the counts, one axis at a time.
+[numthreads(4, 4, 4)]
+void Main(uint3 id : SV_DispatchThreadID)
+{
+    static const float w[3] = { 0.34, 0.24, 0.09 };
+    float s = 0.0;
+    [unroll] for (int o = -2; o <= 2; ++o)
+    {
+#if TIDAL_STAGE == 4
+        int3 c = clamp(int3(id) + int3(o, 0, 0), 0, D - 1);
+        s += w[abs(o)] * MassIn[c.x + D * (c.y + D * c.z)];
 #elif TIDAL_STAGE == 5
-[numthreads(8, 8, 1)]
-void Main(uint2 id : SV_DispatchThreadID)
-{
-    float w = SumWeight[id];
-    float mean = float(Population) / (SplatSize.x * SplatSize.y * MARGIN * MARGIN) * 2.6 * FIXED;
-    Out4[id] = w > 0.0 ? float4(SumHeight[id] / (16.0 * w), w / mean, SumStrain[id] / w, 0.0) : 0.0;
+        s += w[abs(o)] * Density[clamp(int3(id) + int3(0, o, 0), 0, D - 1)];
+#else
+        s += w[abs(o)] * Density[clamp(int3(id) + int3(0, 0, o), 0, D - 1)];
+#endif
+    }
+#if TIDAL_STAGE == 4
+    s *= 1400000.0 / float(Bodies) / (256.0 * 32.0);
+#elif TIDAL_STAGE == 6
+    // An unseen core, so light cannot pass through a body whose grains sit only in its skin.
+    float3 p = ((float3(id) + 0.5) / D - 0.5) * Box;
+    float2 d = Shape.SampleLevel(LinearSampler, (p - swell(p) * float3(1, 1, 1)) / Box + 0.5, 0);
+    float core = smoothstep(-0.020, -0.055, d.x) * smoothstep(0.72, 1.0, Weight) + smoothstep(-0.015, -0.040, d.y) * smoothstep(0.28, 0.0, Weight);
+    s = max(s, 4.0 * core);
+#endif
+    Scalar[id] = s;
 }
 
-#elif TIDAL_STAGE == 6 || TIDAL_STAGE == 7
-// Edge-keeping blur weighted by how much matter is there, so holes fill from their surroundings.
-[numthreads(8, 8, 1)]
-void Main(uint2 id : SV_DispatchThreadID)
+#elif TIDAL_STAGE == 7
+[numthreads(4, 4, 4)]
+void Main(uint3 id : SV_DispatchThreadID)
 {
-#if TIDAL_STAGE == 6
-    const int2 axis = int2(1, 0);
-#else
-    const int2 axis = int2(0, 1);
-#endif
-    float4 c = Surface[id];
-    float3 sum = 0.0; float total = 0.0, cover = 0.0, reach = 0.0;
-    [unroll] for (int i = -5; i <= 5; ++i)
-    {
-        float4 s = Surface[clamp(int2(id) + i * axis, 0, SplatSize - 1)];
-        float g = exp(-0.095 * i * i);
-        float dh = (s.x - c.x) / 0.22;
-        float w = g * min(s.y, 3.0) * (c.y > 0.15 ? exp(-dh * dh) : 1.0);
-        sum += w * float3(s.x, s.z, 1.0);
-        cover += g * s.y; reach += g;
-    }
-    float h = sum.z > 1e-5 ? sum.x / sum.z : 0.0, strain = sum.z > 1e-5 ? sum.y / sum.z : 0.0;
-    cover /= reach;
-#if TIDAL_STAGE == 6
-    Out4[id] = float4(h, cover, strain, 0.0);
-#else
-    float4 raw = RawSurface[id];
-    const float local = h;
-    float solid = smoothstep(0.10, 0.70, cover);
-    // The mass is solid. Where grains have parted inside it, the form beneath shows, never the bed.
-    float2 at = domainUV(framePos((float2(id) + 0.5) / SplatSize)), o = 0.5 / FieldSize;
-    float4 form = 0.25 * (FieldA.SampleLevel(LinearSampler, at + o, 0) + FieldA.SampleLevel(LinearSampler, at - o, 0)
-        + FieldA.SampleLevel(LinearSampler, at + float2(o.x, -o.y), 0) + FieldA.SampleLevel(LinearSampler, at + float2(-o.x, o.y), 0));
-    float within = max(smoothstep(0.0, -0.012, form.w), 1.0 - smoothstep(0.0, 0.15, Weight));
-    // Thinning matter sinks as a sheet while the epochs change. Counted grain by grain it would turn to sponge.
-    float sheet = smoothstep(0.10, 0.60, CoarseTex.SampleLevel(LinearSampler, domainUV(framePos((float2(id) + 0.5) / SplatSize)), 0).x);
-    within = max(within, sheet * (1.0 - smoothstep(0.85, 1.0, Weight)));
-    h = lerp(h, form.x, within * (1.0 - smoothstep(0.0, 0.10, cover)));
-    solid = max(solid, within);
-    // Grains bunch into lines along the outline. There the form sets the height and the grains add only their own relief.
-    float rim = Weight * within * smoothstep(-0.26, -0.10, form.w);
-    h = lerp(h, form.x, rim);
-    // What the blur removed is the grain itself, and it travels with the matter.
-    float detail = raw.y > 0.0 ? clamp(raw.x - local, -0.03, 0.03) + 0.0035 * (1.0 - rim) * clamp(raw.y - cover, -1.0, 1.0) : -0.0035 * (1.0 - rim);
-    Out4[id] = float4(h * solid, solid, strain, detail * solid);
-#endif
+    float s = 0.0;
+    [unroll] for (int k = 0; k < 8; ++k) s += Density[id * 2 + uint3(k & 1, (k >> 1) & 1, k >> 2)];
+    Scalar[id] = s / 8.0;
 }
 
 #elif TIDAL_STAGE == 8
-[numthreads(8, 8, 1)]
-void Main(uint2 id : SV_DispatchThreadID)
+// Light: how much of the key reaches each cell, and how open its surroundings are.
+[numthreads(4, 4, 4)]
+void Main(uint3 id : SV_DispatchThreadID)
 {
-    float2 uv = (float2(id) + 0.5) / LowSize, o = 0.25 / LowSize;
-    Out1[id] = 0.25 * (Surface.SampleLevel(LinearSampler, uv + o, 0).x + Surface.SampleLevel(LinearSampler, uv - o, 0).x
-        + Surface.SampleLevel(LinearSampler, uv + float2(o.x, -o.y), 0).x + Surface.SampleLevel(LinearSampler, uv + float2(-o.x, o.y), 0).x);
+    float3 p = ((float3(id) + 0.5) / D - 0.5) * Box;
+    float t = 0.020, depth = 0.0;
+    [loop] for (int i = 0; i < 40; ++i)
+    {
+        float dt = 0.013 + 0.045 * t;
+        float3 u = (p + Key.xyz * t) / Box + 0.5;
+        if (any(u < 0.0) || any(u > 1.0)) break;
+        // Farther blockers are read more softly, which widens the edge of their shadow.
+        float d1 = Density.SampleLevel(LinearSampler, u, 0), d2 = Density2.SampleLevel(LinearSampler, u, 0);
+        float d = t < 0.3 ? lerp(d1, d2, t / 0.3) : lerp(d2, Density4.SampleLevel(LinearSampler, u, 0), saturate((t - 0.3) / 0.7));
+        depth += d * dt;
+        t += dt;
+    }
+    float blocked = 0.0;
+    [unroll] for (int k = 0; k < 14; ++k)
+    {
+        float3 dir = k < 6 ? float3(k / 2 == 0, k / 2 == 1, k / 2 == 2) * ((k & 1) ? -1.0 : 1.0)
+            : float3((k & 1) ? 1 : -1, (k & 2) ? 1 : -1, ((k - 6) & 4) ? 1 : -1) * 0.577;
+        float near = Density2.SampleLevel(LinearSampler, (p + dir * 0.065) / Box + 0.5, 0);
+        float far = Density4.SampleLevel(LinearSampler, (p + dir * 0.20) / Box + 0.5, 0);
+        blocked += 1.0 - exp(-1.1 * near) + 1.0 - exp(-1.4 * far);
+    }
+    Out3[id] = float2(exp(-ShadowDensity * depth), 1.0 - blocked / 28.0);
 }
 
 #elif TIDAL_STAGE == 9
-float noiseAt(float2 px) { return frac(52.9829189 * frac(dot(px, float2(0.06711056, 0.00583715))) + 0.61803399 * float(FrameIndex % 64u)); }
-float at(int2 p) { return Surface[clamp(p, 0, SplatSize - 1)].x; }
+float viewAt(int2 px) { return SceneZ[clamp(px, 0, OutSize - 1)] * ZRange + ZNear; }
+float3 place(float2 px, float viewZ)
+{
+    float2 c = float2(px.x - 0.5 * OutSize.x, 0.5 * OutSize.y - px.y);
+    return float3(c * viewZ / View.y, viewZ - View.x);
+}
+// Rough, dusty matter.
+float orenNayar(float3 n, float3 l, float3 v)
+{
+    float nl = saturate(dot(n, l)), nv = saturate(dot(n, v));
+    float s = dot(l, v) - nl * nv;
+    return nl * (0.72 + 0.40 * s / (s > 0.0 ? max(max(nl, nv), 0.05) : 1.0));
+}
 
 [numthreads(8, 8, 1)]
 void Main(uint2 id : SV_DispatchThreadID)
 {
-    const int2 p = id;
-    const float amp = amplitude(), unit = 2.0 / SplatSize.y;
-    float2 slope = float2(
-        3.0 * (at(p + int2(1, -1)) - at(p + int2(-1, -1))) + 10.0 * (at(p + int2(1, 0)) - at(p + int2(-1, 0))) + 3.0 * (at(p + int2(1, 1)) - at(p + int2(-1, 1))),
-        3.0 * (at(p + int2(-1, -1)) - at(p + int2(-1, 1))) + 10.0 * (at(p + int2(0, -1)) - at(p + int2(0, 1))) + 3.0 * (at(p + int2(1, -1)) - at(p + int2(1, 1))))
-        * amp / (32.0 * unit);
-    const float2 uv = (float2(id) + 0.5) / SplatSize;
-    const float2 toUV = float2(0.5 / Aspect, -0.5);
-    if (Weight > 0.0)
+    if (any(id >= uint2(OutSize))) return;
+    float2 at = (float2(id) + 0.5) / OutSize * 2.0 - 1.0;
+    // Deep water behind the body: a faint glow at the center, darker toward the corners.
+    float bed = lerp(0.2, 1.0, exp(-1.5 * dot(at, at))) * BedLuminance;
+    const float raw = SceneZ[id];
+    if (raw >= 0.9999) { Out4[id] = float4((bed * lerp(0.35, 1.0, Weight)).xxx, 1.0); return; }
+
+    float4 a = GBufferA[id], b = GBufferB[id], c = GBufferC[id];
+    const float3 L = Key.xyz;
+    float viewZ = raw * ZRange + ZNear;
+    float r2 = saturate(dot(a.xy, a.xy)), up = sqrt(1.0 - r2);
+    float radius = a.z * viewZ / View.y;
+    float3 p = place(float2(id) + 0.5, viewZ - radius * up);
+    float3 V = normalize(float3(0, 0, -View.x) - p);
+    float3 bead = normalize(float3(a.x, a.y, -up));
+
+    // Which way the matter as a whole faces here.
+    float3 u = p / Box + 0.5, h = 1.6 / D;
+    float3 slope = float3(
+        Density.SampleLevel(LinearSampler, u + float3(h.x, 0, 0), 0) - Density.SampleLevel(LinearSampler, u - float3(h.x, 0, 0), 0),
+        Density.SampleLevel(LinearSampler, u + float3(0, h.y, 0), 0) - Density.SampleLevel(LinearSampler, u - float3(0, h.y, 0), 0),
+        Density.SampleLevel(LinearSampler, u + float3(0, 0, h.z), 0) - Density.SampleLevel(LinearSampler, u - float3(0, 0, h.z), 0)) / Box;
+    float3 broad = -slope * rsqrt(dot(slope, slope) + 1e-6);
+    float3 fine = float3(b.zw, -sqrt(saturate(1.0 - dot(b.zw, b.zw))));
+    float3 macro = normalize(lerp(broad, fine, 0.75 * c.z) + float3(0, 0, -1e-3));
+    float3 n = normalize(lerp(bead, macro, MacroNormalBlend));
+
+    float2 light = LightVolume.SampleLevel(LinearSampler, (p + macro * 0.040 + L * 0.020) / Box + 0.5, 0);
+    float shadow = light.x, open = saturate(light.y / 0.62);
+    // Short shadows between neighbouring grains, finer than the volume can hold.
+    [branch] if (ContactShadow > 0.0 && shadow > 0.02)
     {
-        // The slope of the whole mass, read from a very wide neighbourhood, so light wraps around one body.
-        float2 broad = 0.0;
-        [unroll] for (int j = 0; j < 12; ++j)
+        float jitter = frac(52.9829189 * frac(dot(float2(id), float2(0.06711056, 0.00583715))) + 0.61803399 * float(FrameIndex % 64u));
+        float block = 0.0;
+        [loop] for (int i = 0; i < 6; ++i)
         {
-            float2 dir; sincos(j * PI2 / 12.0, dir.y, dir.x);
-            broad += dir * (LowHeight.SampleLevel(LinearSampler, uv + dir * 0.16 * toUV, 0) / 0.16 + LowHeight.SampleLevel(LinearSampler, uv + dir * 0.34 * toUV, 0) / 0.34);
+            float t = (i + 0.3 + jitter) * 0.0052;
+            float3 q = p + macro * 0.002 + L * t;
+            float qz = q.z + View.x;
+            int2 px = int2(float2(0.5 * OutSize.x + q.x * View.y / qz, 0.5 * OutSize.y - q.y * View.y / qz));
+            float over = qz - viewAt(px);
+            block = max(block, smoothstep(0.0015, 0.006, over) * smoothstep(0.09, 0.05, over));
         }
-        slope += Weight * 1.1 * broad * amp / 12.0;
+        shadow *= 1.0 - ContactShadow * block;
     }
-    float3 n = normalize(float3(-slope, 1.0));
-    const float h0 = at(p) * amp, jitter = noiseAt(float2(id));
 
-    // Walk toward the light. Later steps are longer and read the smaller height map.
-    const float far = min(1.15, (amp * 1.02 - h0) / Key.z);
-    float block = 0.0;
-    [loop] for (int i = 0; i < 16; ++i)
-    {
-        float f = (i + jitter) / 16.0;
-        float t = 2.0 * unit + far * f * f;
-        float2 s = uv + Key.xy * t * toUV;
-        float h = t < 0.05 ? Surface.SampleLevel(LinearSampler, s, 0).x : LowHeight.SampleLevel(LinearSampler, s, 0);
-        // Matter beyond the frame still casts its shadow inward. Past the field's own margin its last height holds.
-        if (any(s < 0.0) || any(s > 1.0)) h = FieldA.SampleLevel(LinearSampler, domainUV(framePos(s)), 0).x;
-        // The light has some width, so distant edges cast softer shadows.
-        block = max(block, (h * amp - h0 - t * Key.z - 0.0025) / (0.010 + 0.16 * t) + 0.25);
-    }
-    float shadow = 1.0 - smoothstep(0.0, 1.0, block);
-
-    float closed = 0.0;
-    const float turn = jitter * PI2 / 8.0;
-    [unroll] for (int k = 0; k < 8; ++k)
-    {
-        float2 dir; sincos(turn + k * PI2 / 8.0, dir.y, dir.x);
-        float r1 = 0.022, r2 = 0.12;
-        float s1 = (LowHeight.SampleLevel(LinearSampler, uv + dir * r1 * toUV, 0) * amp - h0) / r1;
-        float s2 = (LowHeight.SampleLevel(LinearSampler, uv + dir * r2 * toUV, 0) * amp - h0) / r2;
-        float s = max(0.0, max(s1, 1.1 * s2) - 0.03);
-        closed += s / sqrt(1.0 + s * s);
-    }
-    float ao = saturate(1.0 - 1.15 * closed / 8.0);
-    Out4[id] = float4(n.xy, shadow, ao * ao);
-}
-
-#elif TIDAL_STAGE == 10
-float4 catmull(Texture2D<float4> tex, float2 uv, float2 size)
-{
-    float2 s = uv * size, c = floor(s - 0.5) + 0.5, f = s - c;
-    float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
-    float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
-    float2 a = (c - 1.0) / size, b = (c + w2 / w12) / size, d = (c + 2.0) / size;
-    float4 sum = tex.SampleLevel(LinearSampler, float2(b.x, b.y), 0) * w12.x * w12.y;
-    sum += tex.SampleLevel(LinearSampler, float2(a.x, b.y), 0) * w0.x * w12.y + tex.SampleLevel(LinearSampler, float2(d.x, b.y), 0) * w3.x * w12.y;
-    sum += tex.SampleLevel(LinearSampler, float2(b.x, a.y), 0) * w12.x * w0.y + tex.SampleLevel(LinearSampler, float2(b.x, d.y), 0) * w12.x * w3.y;
-    return sum / (w12.x * w12.y + (w0.x + w3.x) * w12.y + w12.x * (w0.y + w3.y));
-}
-
-float orenNayar(float3 n, float3 l)
-{
-    // Rough, dusty matter seen from straight ahead.
-    float nl = saturate(n.z > 0 ? dot(n, l) : 0.0), nv = saturate(n.z);
-    float s = l.z - nl * nv;
-    float t = s > 0.0 ? max(nl, nv) : 1.0;
-    return nl * (0.70 + 0.42 * s / max(t, 0.05));
-}
-
-[numthreads(8, 8, 1)]
-void Main(uint2 id : SV_DispatchThreadID)
-{
-    const float2 uv = (float2(id) + 0.5) / OutSize;
-    const float2 p = framePos(uv), e = 1.0 / SplatSize;
-    float4 s = catmull(Surface, uv, SplatSize);
-    float4 g = catmull(Geometry, uv, SplatSize);
-    const float cosE = rsqrt(1.0 + Key.z * Key.z);
-    const float3 L = float3(Key.xy * cosE, Key.z * cosE);
-    // Where light only grazes, small lumps would stand out as lit dots. Along a shadow's edge a calmer surface takes over.
-    float3 calm = 0.0;
-    [unroll] for (int k = 0; k < 8; ++k)
-    {
-        float2 dir; sincos(k * PI2 / 8.0, dir.y, dir.x);
-        calm += Geometry.SampleLevel(LinearSampler, uv + dir * e * ((k & 1) ? 7.0 : 3.5), 0).xyz / 8.0;
-    }
-    float lit = smoothstep(0.04, 0.34, dot(float3(calm.xy, sqrt(saturate(1.0 - dot(calm.xy, calm.xy)))), L)) * smoothstep(0.10, 0.90, calm.z);
-    // In the relief, silt in the hollows is smooth too. The monolith is coarse all over.
-    float rough = lerp(smoothstep(0.30, 0.70, s.x), 1.0, Weight);
-    g.xy = lerp(calm.xy, g.xy, lit * lerp(0.10, 1.0, rough));
-    g.z = lerp(calm.z, g.z, lit);
-    float cover = saturate(s.y), strain = saturate(s.z), shadow = saturate(g.z), ao = saturate(g.w);
-
-    // Coarse sand on the surface. It comes from the grains, so it moves with them.
-    float2 grit = float2(catmull(Surface, uv + float2(e.x, 0), SplatSize).w - catmull(Surface, uv - float2(e.x, 0), SplatSize).w,
-        catmull(Surface, uv - float2(0, e.y), SplatSize).w - catmull(Surface, uv + float2(0, e.y), SplatSize).w);
-    float nz = sqrt(saturate(1.0 - dot(g.xy, g.xy)));
-    // On steep faces neighbouring grains differ in height anyway, so their relief counts for less.
-    float even = lerp(0.35, 1.0, nz * nz);
-    // Coarse sand collects on crests, fine silt in the hollows.
-    even *= lerp(0.35, 1.25, rough);
-    const float3 F = normalize(float3(-Key.xy, 1.1));
-    // Single grains catching light on a face that is turning dark would sparkle along the shadow edge.
-    float facing = dot(float3(g.xy, nz), L);
-    grit *= lerp(0.06, 1.0, lit);
-    float3 n = normalize(float3(g.xy - grit * even * Grain * lerp(13.0, 20.0, Weight), nz));
-
-    // Matte crust, slightly paler where fractures have opened it.
-    float tone = lerp(lerp(0.60, 1.10, smoothstep(0.34, 0.62, s.x)), 0.86 + 0.28 * s.x, Weight);
-    float albedo = lerp(0.19, 0.135, Weight) * tone * (1.0 + 0.45 * tanh(24.0 / 0.45 * Grain * even * s.w)) * lerp(1.0, 1.7, strain * Weight);
+    // Charcoal, with each grain a little lighter or darker than the next.
+    float seed = a.w;
+    float height = Floor - p.z;
+    float albedo = lerp(0.13, 0.115, Weight) * lerp(0.72, 1.35, seed * seed) * (seed > 0.985 ? 1.35 : 1.0);
+    albedo *= lerp(lerp(0.42, 1.30, smoothstep(0.04, 0.26, height)), lerp(0.92, 1.30, c.x) * lerp(1.0, 1.25, c.y), Weight);
+    // A bead on a wall that faces away from the light stays dark, whichever way the bead itself is turned.
+    float turned = smoothstep(-0.22, 0.20, dot(macro, L));
     // Raking light falls away quickly on faces that turn from it.
-    float key = pow(orenNayar(n, L), 1.9) * shadow;
-    // On faces turned toward the light this formula stops responding to small tilts and grain vanishes into flat plates.
-    // There the form alone is lit, and each grain adds or removes light by how far it leans toward the key.
-    float lean = -dot(grit, Key.xy) * even * Grain * lerp(13.0, 20.0, Weight);
-    float smoothKey = pow(orenNayar(float3(g.xy, nz), L), 1.9) * shadow * exp(0.8 * tanh(2.2 * lean) - 0.06);
-    key = lerp(key, smoothKey, smoothstep(0.35, 0.75, facing));
-    float fill = saturate(dot(n, F)) * ao;
-    float light = albedo * (lerp(3.9, 1.5, Weight) * key + lerp(0.075, 0.12, Weight) * fill + lerp(0.022, 0.035, Weight) * ao);
-
-    // A little damp along the crests, never on the bed. The form shapes it and the grain breaks it up;
-    // lit grain by grain, its flat peak would hide them.
-    float3 H = normalize(L + float3(0, 0, 1));
-    float nh = saturate(dot(float3(g.xy, nz), H)), vh = saturate(H.z);
-    const float a2 = 0.075;
-    float dist = nh * nh * (a2 - 1.0) + 1.0;
-    float fresnel = 0.035 + 0.965 * pow(1.0 - vh, 5.0);
-    light += Sheen * lerp(0.10, 1.0, rough) * 0.32 * fresnel * a2 / (dist * dist) * saturate(facing) * exp(0.8 * tanh(2.2 * lean)) * shadow * (1.0 - strain);
-    // The mass turns away at its outline: quickly on the lit side, over a long flank on the far side.
-    const float2 fuv = domainUV(p), wide = 0.03 / Domain();
-    const float edge = FieldA.SampleLevel(LinearSampler, fuv, 0).w;
-    float2 outward = float2(FieldA.SampleLevel(LinearSampler, fuv + float2(wide.x, 0), 0).w - FieldA.SampleLevel(LinearSampler, fuv - float2(wide.x, 0), 0).w,
-        FieldA.SampleLevel(LinearSampler, fuv + float2(0, wide.y), 0).w - FieldA.SampleLevel(LinearSampler, fuv - float2(0, wide.y), 0).w);
-    outward *= rsqrt(dot(outward, outward) + 1e-5);
-    float away = smoothstep(0.6, -0.7, dot(outward, Key.xy));
-    light *= lerp(1.0, lerp(lerp(0.50, 0.35, away), 1.0, smoothstep(0.0, lerp(-0.12, -0.22, away), edge)), Weight);
-    // The outline is loose grain, not a cut.
-    float depth = saturate(-edge / 0.024);
-    cover *= lerp(1.0, smoothstep(0.0, 1.0, depth + 22.0 * s.w * (1.0 - depth)), Weight);
-    light *= Exposure;
-    // Filmic shoulder: soft highlights, deep but open shadows.
-    float shown = light * (2.51 * light + 0.03) / (light * (2.43 * light + 0.59) + 0.14);
-
-    // The bed is set in display light, so the tuning value is what the television shows.
-    float2 toward = p - 0.55 * Key.xy;
-    float spill = exp(-0.55 * dot(toward, toward)) * (1.0 - smoothstep(0.55, 1.12, length(p / float2(Aspect, 1.0))) * 0.6);
-    float bed = BedLuminance * lerp(0.22, 1.0, spill);
-    // Fine silt hanging behind the mass, a little denser toward the light.
-    float2 behind = (p - float2(0.13, -0.08) - 0.05 * Key.xy) / float2(1.85, 1.15);
-    float haze = Weight * 0.90 * BedLuminance * exp(-1.1 * dot(behind, behind));
-    // Some of it drifts in front of the far flank, so the mass never looks like a hole. Fractures stay clear of it.
-    float veil = Weight * smoothstep(-0.34, -0.02, edge) * lerp(0.25, 1.0, away) * smoothstep(0.15, 0.75, ao) * (1.0 - strain);
-    shown += veil * 1.10 * (bed + haze);
-    // The relief rests on its bed and darkens it. The monolith hangs clear of it.
-    bed = bed * lerp(lerp(0.45, 0.92, Weight), 1.0, ao) * lerp(lerp(0.60, 0.95, Weight), 1.0, shadow) + haze;
-    float value = lerp(bed, max(shown, BedLuminance * 0.2), cover);
+    float key = pow(orenNayar(n, L, V), 1.8) * shadow * turned;
+    // The slope of the whole mass, so light wraps around one body and not only its lumps.
+    float3 wide = 0.15 / Box, whole = float3(
+        Density4.SampleLevel(LinearSampler, u + float3(wide.x, 0, 0), 0) - Density4.SampleLevel(LinearSampler, u - float3(wide.x, 0, 0), 0),
+        Density4.SampleLevel(LinearSampler, u + float3(0, wide.y, 0), 0) - Density4.SampleLevel(LinearSampler, u - float3(0, wide.y, 0), 0),
+        Density4.SampleLevel(LinearSampler, u + float3(0, 0, wide.z), 0) - Density4.SampleLevel(LinearSampler, u - float3(0, 0, wide.z), 0));
+    key *= lerp(1.0, lerp(0.42, 1.25, smoothstep(0.15, 0.85, dot(-whole * rsqrt(dot(whole, whole) + 1e-6), L))), Weight);
+    // The narrow gaps between beads.
+    float gap = lerp(0.42, 1.0, smoothstep(0.0, 0.75, up));
+    const float3 F = normalize(float3(-L.xy, -0.45));
+    float fill = saturate(dot(n, F) * 0.7 + 0.3) * open;
+    float value = albedo * gap * (4.3 * key + 0.34 * fill + 0.07 * open * open);
+    value += Sheen * 0.35 * pow(1.0 - saturate(dot(n, V)), 4.0) * key;
+    value *= Exposure;
+    value = value * (2.51 * value + 0.03) / (value * (2.43 * value + 0.59) + 0.14);
     Out4[id] = float4(value.xxx, 1.0);
 }
 
+#elif TIDAL_STAGE == 10
+// Resolve, after the 007 resolve in DeepMemory.usf: average shifted frames along the motion of the nearest grain.
+[numthreads(8, 8, 1)]
+void Main(uint2 id : SV_DispatchThreadID)
+{
+    const int2 px = id;
+    if (any(px >= OutSize)) return;
+    float3 now = Lit[px].rgb, m1 = 0.0, m2 = 0.0;
+    float near = 2.0; int2 nearPx = px;
+    [unroll] for (int y = -1; y <= 1; ++y) [unroll] for (int x = -1; x <= 1; ++x)
+    {
+        int2 c = clamp(px + int2(x, y), 0, OutSize - 1);
+        float z = SceneZ[c];
+        if (z < near) { near = z; nearPx = c; }
+        float3 s = Lit[c].rgb; m1 += s; m2 += s * s;
+    }
+    m1 /= 9.0; m2 /= 9.0;
+    float2 size = OutSize;
+    float2 back = (float2(px) + 0.5) / size - (near < 0.9999 ? GBufferB[nearPx].xy : 0.0);
+    if (HasHistory < 0.5 || any(back < 0.0) || any(back > 1.0)) { Out4[px] = float4(now, 1.0); return; }
+    float2 sp = back * size, tc = floor(sp - 0.5) + 0.5, f = sp - tc;
+    float2 w0 = f*(-0.5 + f*(1.0 - 0.5*f)), w1 = 1.0 + f*f*(-2.5 + 1.5*f), w2 = f*(0.5 + f*(2.0 - 1.5*f)), w3 = f*f*(-0.5 + 0.5*f);
+    float2 w12 = w1 + w2, t0 = (tc - 1.0)/size, t3 = (tc + 2.0)/size, t12 = (tc + w2/w12)/size;
+    float3 past = History.SampleLevel(LinearSampler, float2(t12.x, t0.y), 0).rgb * (w12.x*w0.y)
+        + History.SampleLevel(LinearSampler, float2(t0.x, t12.y), 0).rgb * (w0.x*w12.y)
+        + History.SampleLevel(LinearSampler, t12, 0).rgb * (w12.x*w12.y)
+        + History.SampleLevel(LinearSampler, float2(t3.x, t12.y), 0).rgb * (w3.x*w12.y)
+        + History.SampleLevel(LinearSampler, float2(t12.x, t3.y), 0).rgb * (w12.x*w3.y);
+    past /= w12.x*w0.y + w0.x*w12.y + w12.x*w12.y + w3.x*w12.y + w12.x*w3.y;
+    float3 dev = sqrt(max(0.0, m2 - m1*m1)) * 1.7;
+    past = clamp(past, max(0.0, m1 - dev), m1 + dev);
+    // One frame that jumps away from its surroundings counts for less, so it cannot flash.
+    float jump = length(now - past) / (0.12 + length(m1));
+    Out4[px] = float4(lerp(past, now, lerp(NewFrame, 0.4 * NewFrame, saturate(jump))), 1.0);
+}
+
 #elif TIDAL_STAGE == 11
-float hash(int2 p) { return rand3(uint3(p + 16, 5)).x; }
+float hash(int2 p) { return rand3(p.x + 16, p.y + 16, 5).x; }
 
 [numthreads(8, 8, 1)]
 void Main(uint2 id : SV_DispatchThreadID)
 {
     const int2 px = id;
-    float3 now = Lit[px].rgb, m1 = 0.0, m2 = 0.0;
-    [unroll] for (int y = -1; y <= 1; ++y) [unroll] for (int x = -1; x <= 1; ++x)
-    {
-        float3 c = Lit[clamp(px + int2(x, y), 0, OutSize - 1)].rgb;
-        m1 += c; m2 += c * c;
-    }
-    m1 /= 9.0;
-    float3 dev = sqrt(max(0.0, m2 / 9.0 - m1 * m1));
-    float2 uv = (float2(px) + 0.5) / OutSize;
-    float2 moved = CoarseTex.SampleLevel(LinearSampler, domainUV(framePos(uv)), 0).yz * DisplayDelta;
-    float2 from = uv - moved * float2(0.5, -0.5) / float2(Aspect, 1.0);
-    float3 color = now;
-    if (HasHistory > 0.0 && all(from > 0.0) && all(from < 1.0))
-    {
-        // Sharp resampling, or detail would soften a little every frame.
-        float2 s = from * OutSize, c = floor(s - 0.5) + 0.5, f = s - c;
-        float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
-        float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
-        float2 a = (c - 1.0) / OutSize, b = (c + w2 / w12) / OutSize, d = (c + 2.0) / OutSize;
-        float3 old = History.SampleLevel(LinearSampler, b, 0).rgb * w12.x * w12.y
-            + History.SampleLevel(LinearSampler, float2(a.x, b.y), 0).rgb * w0.x * w12.y + History.SampleLevel(LinearSampler, float2(d.x, b.y), 0).rgb * w3.x * w12.y
-            + History.SampleLevel(LinearSampler, float2(b.x, a.y), 0).rgb * w12.x * w0.y + History.SampleLevel(LinearSampler, float2(b.x, d.y), 0).rgb * w12.x * w3.y;
-        old /= w12.x * w12.y + (w0.x + w3.x) * w12.y + w12.x * (w0.y + w3.y);
-        old = clamp(old, m1 - 1.5 * dev - 1e-4, m1 + 1.5 * dev + 1e-4);
-        color = lerp(old, now, NewFrame);
-    }
-    color = max(color, 0.0);
-    Out4[px] = float4(color, 1.0);
-
+    if (any(px >= OutSize)) return;
     // Break up dark gradients by one display step. High-passed noise keeps the pattern fine.
     float n = hash(px) - 0.25 * (hash(px + int2(1, 0)) + hash(px - int2(1, 0)) + hash(px + int2(0, 1)) + hash(px - int2(0, 1)));
-    float3 c = color * Fade;
+    float3 c = max(0.0, Lit[px].rgb) * Fade;
     float3 shown = max(0.0, select(c < 0.0031308, 12.92 * c, 1.055 * pow(max(c, 1e-6), 1.0 / 2.4) - 0.055) + n * (1.0 / 255.0));
-    Out4B[px] = float4(select(shown < 0.04045, shown / 12.92, pow((shown + 0.055) / 1.055, 2.4)), 1.0);
+    Out4[px] = float4(select(shown < 0.04045, shown / 12.92, pow((shown + 0.055) / 1.055, 2.4)), 1.0);
 }
 #endif
+
+// ---- Drawing ----
+static const float2 Corners[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
+
+struct FGrainV2P
+{
+    float4 Position : SV_Position;
+    float2 UV : TEXCOORD0;
+    nointerpolation float4 Body : TEXCOORD1;    // radius, seed, strata, strain
+    nointerpolation float4 Moved : TEXCOORD2;   // motion, surface direction
+    nointerpolation float2 Rest : TEXCOORD3;    // how settled, size
+};
+
+FGrainV2P GrainVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
+{
+    FGrainV2P o = (FGrainV2P)0;
+    FMonolithGrain g = Grains[id];
+    FGrainHome h = Homes[id];
+    float w = share(h.Relief, g.Seed), rest = settled(w);
+    float3 n = unpackN(w > 0.5 ? h.MonoN : h.ReliefN);
+    float3 p = g.Pos + g.Vel * Fraction, was = p - g.Vel * DisplayDelta;
+    float viewZ = p.z + View.x;
+    // Settled grains on the far side of the body are never seen.
+    if (viewZ < ZNear + 0.05 || (w >= 1.0 && n.z > 0.55)) { o.Position = float4(2, 2, 2, 1); return o; }
+    if (n.z > 0.0) n = normalize(float3(n.xy, 0.0));
+    float2 px = p.xy * View.y / viewZ, before = was.xy * View.y / (was.z + View.x);
+    // Radii are set for 4K. Never under 0.8 px, or grains would blink between pixel centers.
+    float scale = View.y / 4523.0 * 4.2 / viewZ;
+    float radius = max(0.8, lerp(3.2, 2.85, w) * g.Size * GrainSize * scale);
+    float2 at = px + Corners[vertex] * radius + View.zw;
+    o.Position = float4(2.0 * at / float2(OutSize), saturate((viewZ - ZNear) / ZRange), 1.0);
+    o.UV = Corners[vertex];
+    o.Body = float4(radius, g.Seed, g.StrataDepth, g.Strain);
+    o.Moved = float4((px - before) * float2(1, -1) / float2(OutSize), n.xy);
+    o.Rest = float2(rest, g.Size);
+    return o;
+}
+
+struct FGrainOut { float4 A : SV_Target0; float4 B : SV_Target1; float4 C : SV_Target2; };
+FGrainOut GrainPS(FGrainV2P i)
+{
+    if (dot(i.UV, i.UV) > 1.0) discard;
+    FGrainOut o;
+    // The bead's own normal is (UV, -sqrt(1 - UV.UV)), different at every pixel. Lighting blends it with the form.
+    o.A = float4(i.UV, i.Body.x, i.Body.y);
+    o.B = i.Moved;
+    o.C = float4(i.Body.z, i.Body.w, i.Rest.x, i.Rest.y * 0.5);
+    return o;
+}
+
+struct FSiltV2P
+{
+    float4 Position : SV_Position;
+    float2 UV : TEXCOORD0;
+    nointerpolation float3 Look : TEXCOORD1;    // brightness, opacity, view depth
+};
+
+FSiltV2P SiltVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
+{
+    FSiltV2P o = (FSiltV2P)0;
+    FMonolithGrain g = Grains[id];
+    float3 p = g.Pos + g.Vel * Fraction;
+    float viewZ = p.z + View.x;
+    if (viewZ < ZNear + 0.05) { o.Position = float4(2, 2, 2, 1); return o; }
+    float radius = max(1.3, 2.0 * lerp(0.8, 1.35, g.PigmentId) * GrainSize * View.y / 4523.0 * 4.2 / viewZ);
+    float2 at = p.xy * View.y / viewZ + Corners[vertex] * radius;
+    o.Position = float4(2.0 * at / float2(OutSize), 0.5, 1.0);
+    o.UV = Corners[vertex];
+    float2 light = LightVolume.SampleLevel(LinearSampler, p / Box + 0.5, 0);
+    // Lit like everything else, and never brighter than a grain in open light.
+    float value = 0.115 * lerp(0.75, 1.25, g.Seed) * (1.75 * light.x + 0.30 * light.y) * Exposure;
+    value = min(0.30, value * (2.51 * value + 0.03) / (value * (2.43 * value + 0.59) + 0.14));
+    o.Look = float3(value, 0.26 * lerp(0.5, 1.0, g.PigmentId), viewZ);
+    return o;
+}
+
+float4 SiltPS(FSiltV2P i) : SV_Target0
+{
+    float r2 = dot(i.UV, i.UV);
+    if (r2 > 1.0) discard;
+    float scene = SceneZ[int2(i.Position.xy)] * ZRange + ZNear;
+    float alpha = i.Look.y * (1.0 - r2) * (1.0 - r2) * smoothstep(-0.004, 0.022, scene - i.Look.z);
+    return float4(i.Look.xxx * alpha, alpha);
+}
