@@ -1,3 +1,13 @@
+# Prototype 025 — One Life, First Pass
+
+Run `.\LivingCurrent.cmd 025`. Anthony asked for something more cohesive than six landscapes, that tells a story, with a new palette for each life. References: Refik Anadol and Maxim Zhestkov.
+
+- **Built:** six chapters (before, it forms, it lives, forgotten, remembered, it lets go) replace the landscapes, and each borrows one of their movements. Six palettes of five colors. A life lasts 315 simulated seconds, about 15 minutes.
+- **Reviewed in 1080p stills:** all six palettes with seed 71, and the change from one life to the next. Not watched live.
+- **Corrected along the way:** pale crests turned the second chapter grey.
+- **Unchanged:** 019 and 024 match a separate build of the previous commit in twelve stills each. `bookmark`, `bookmark017` and `repeatable` pass. The other checks were not run on this build.
+- **Not built yet:** shapes still return on 024's schedule, not once per chapter five. The color pulse, the stain left for the next life and the music for each chapter are still to come.
+
 # Prototype 024 — Longer and Fuller
 
 Run `.\LivingCurrent.cmd 024`. Solo piano at Anthony's request: pieces a little more complicated and a little longer.

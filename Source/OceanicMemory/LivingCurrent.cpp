@@ -498,8 +498,8 @@ void ACurrentHUD::DrawHUD()
 	{
 		if (bInCadenceBurst)
 		{
-			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014"), TEXT("P015"), TEXT("P016"), TEXT("P017"), TEXT("P018"), TEXT("P019"), TEXT("P020"), TEXT("P021"), TEXT("P022"), TEXT("P023"), TEXT("P024") };
-			const TCHAR* Series = Params.Pigment.Pass >= 8 ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 21)] : TEXT("GeoD");
+			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014"), TEXT("P015"), TEXT("P016"), TEXT("P017"), TEXT("P018"), TEXT("P019"), TEXT("P020"), TEXT("P021"), TEXT("P022"), TEXT("P023"), TEXT("P024"), TEXT("P025") };
+			const TCHAR* Series = Params.Pigment.Pass >= 8 ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 22)] : TEXT("GeoD");
 			FString Name = FString::Printf(TEXT("Cadence_%s_%dfps"), Series, CadenceFps);
 			FString Tag;
 			if (FParse::Value(FCommandLine::Get(), TEXT("CaptureTag="), Tag) && !Tag.IsEmpty())
@@ -525,12 +525,12 @@ void ACurrentHUD::DrawHUD()
 		if (bCapture)
 		{
 			static const TCHAR* GeologyNames[] = { TEXT("GeoA"), TEXT("GeoB"), TEXT("GeoC"), TEXT("GeoD") };
-			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014"), TEXT("P015"), TEXT("P016"), TEXT("P017"), TEXT("P018"), TEXT("P019"), TEXT("P020"), TEXT("P021"), TEXT("P022"), TEXT("P023"), TEXT("P024") };
+			static const TCHAR* FocusNames[] = { TEXT("FocusA"), TEXT("FocusB"), TEXT("FocusC"), TEXT("FocusD"), TEXT("P007"), TEXT("P008"), TEXT("P009"), TEXT("P010"), TEXT("P011"), TEXT("P012"), TEXT("P013"), TEXT("P014"), TEXT("P015"), TEXT("P016"), TEXT("P017"), TEXT("P018"), TEXT("P019"), TEXT("P020"), TEXT("P021"), TEXT("P022"), TEXT("P023"), TEXT("P024"), TEXT("P025") };
 			const bool bNativeRef = Params.Matter.Mode == 7 && Params.Pigment.Pass == 7 && FParse::Param(FCommandLine::Get(), TEXT("NativeRef"));
 			const bool bCheckGeo = Params.Matter.Mode == 7 && Params.Pigment.Pass == 7 && FParse::Param(FCommandLine::Get(), TEXT("CheckGeo"));
 			const bool bFocus = Params.Matter.Mode == 7 && Params.Pigment.Pass >= 8;
 			const TCHAR* FluidName = Params.Matter.Mode == 7 ? (
-				bFocus ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 21)] :
+				bFocus ? FocusNames[FMath::Clamp(Params.Pigment.Pass - 8, 0, 22)] :
 				bNativeRef ? TEXT("GeoDRef") :
 				bCheckGeo ? TEXT("GeoCheck") :
 				Params.Pigment.Pass >= 4 ? GeologyNames[Params.Pigment.Pass - 4] :

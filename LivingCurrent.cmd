@@ -15,14 +15,14 @@ if /i "%~1"=="galaxyvoid" set "RES=-fullscreen -ResX=3840 -ResY=2160"
 for %%P in (earth earth120 earth60 geology geology60 geology120) do if /i "%~1"=="%%P" set "RES=-fullscreen -ResX=3840 -ResY=2160"
 for %%P in (geologynative geologynative60 geologynative120 geologynativereview geologynativeprofile geologynativestress) do if /i "%~1"=="%%P" set "RES=-fullscreen -ResX=3840 -ResY=2160"
 for %%P in (focus focus60 focus120 focusa focusb focusc focusd focus4k focus4kspot focusprofile focusstress focuscadence) do if /i "%~1"=="%%P" set "RES=-fullscreen -ResX=3840 -ResY=2160"
-for %%P in (007 008 009 010 011 012 013 014 015 016 017 018 019 020 021 022 023 024 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120 017-120 018-120 019-120 020-120 021-120 022-120 023-120 024-120 evolve evolve120 evolveprofile remember remember120 rememberprofile logic logic120 logic023) do if /i "%~1"=="%%P" set "RES=-fullscreen -ResX=3840 -ResY=2160"
+for %%P in (007 008 009 010 011 012 013 014 015 016 017 018 019 020 021 022 023 024 025 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120 017-120 018-120 019-120 020-120 021-120 022-120 023-120 024-120 025-120 evolve evolve120 evolveprofile remember remember120 rememberprofile logic logic120 logic023) do if /i "%~1"=="%%P" set "RES=-fullscreen -ResX=3840 -ResY=2160"
 for %%P in (earthprofile geologyprofile geostress) do if /i "%~1"=="%%P" set "RES=-windowed -ResX=3840 -ResY=2160"
 if /i "%OM_4K%"=="1" set "RES=-windowed -ResX=3840 -ResY=2160"
 set "HIDPI="
-for %%P in (geologynative geologynative60 geologynative120 geologynativereview geologynativeprofile geologynativestress focus focus60 focus120 focusa focusb focusc focusd focus4k focus4kspot focusprofile focusstress focuscadence 007 008 009 010 011 012 013 014 015 016 017 018 019 020 021 022 023 024 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120 017-120 018-120 019-120 020-120 021-120 022-120 023-120 024-120 evolve evolve120 evolveprofile remember remember120 rememberprofile logic logic120 logic023) do if /i "%~1"=="%%P" set "HIDPI=-ini:Engine:[/Script/Engine.UserInterfaceSettings]:bAllowHighDPIInGameMode=True"
-rem Only 019 to 024 have sound. They keep playing when another window has focus.
+for %%P in (geologynative geologynative60 geologynative120 geologynativereview geologynativeprofile geologynativestress focus focus60 focus120 focusa focusb focusc focusd focus4k focus4kspot focusprofile focusstress focuscadence 007 008 009 010 011 012 013 014 015 016 017 018 019 020 021 022 023 024 025 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120 017-120 018-120 019-120 020-120 021-120 022-120 023-120 024-120 025-120 evolve evolve120 evolveprofile remember remember120 rememberprofile logic logic120 logic023) do if /i "%~1"=="%%P" set "HIDPI=-ini:Engine:[/Script/Engine.UserInterfaceSettings]:bAllowHighDPIInGameMode=True"
+rem Only 019 to 025 have sound. They keep playing when another window has focus.
 set "SOUND=-NoSound"
-for %%P in (019 019-120 020 020-120 021 021-120 022 022-120 023 023-120 024 024-120 remember remember120 remember1080) do if /i "%~1"=="%%P" set "SOUND=-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0"
+for %%P in (019 019-120 020 020-120 021 021-120 022 022-120 023 023-120 024 024-120 025 025-120 remember remember120 remember1080) do if /i "%~1"=="%%P" set "SOUND=-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0"
 set "VIEW=-game %RES% -ForceRes -NoSplash %SOUND% -NoScreenMessages -NoLiveCoding %HIDPI%"
 if /i "%~1"=="build" (
     call "%UE_ROOT%\Engine\Build\BatchFiles\Build.bat" OceanicMemoryEditor Win64 Development "-Project=%PROJECT%" -WaitMutex -NoHotReloadFromIDE -NoUBA
@@ -37,7 +37,7 @@ set "FOCUS="
 for %%P in (focus focus60 focus120 focus1080 focusa focusb focusc focusd focusreview focuslong focus4k focus4kspot focusprofile focusstress focuscadence) do if /i "%~1"=="%%P" set "FOCUS=1"
 set "EVOLVE="
 set "STEP=0"
-for %%P in (007 008 009 010 011 012 013 014 015 016 017 018 019 020 021 022 023 024) do (
+for %%P in (007 008 009 010 011 012 013 014 015 016 017 018 019 020 021 022 023 024 025) do (
     set /a STEP+=1
     if /i "%~1"=="%%P" call set "EVOLVE=%%STEP%%"
     if /i "%~1"=="%%P-120" call set "EVOLVE=%%STEP%%"
@@ -80,7 +80,7 @@ for %%M in (0 1 2 3 4 5 6 7) do if "%~2"=="%%M" set "MODE=%%M"
 set "FPS=60"
 if /i "%~1"=="evolveprofile" if "%~2"=="120" set "FPS=120"
 if /i "%~1"=="rememberprofile" if "%~2"=="120" set "FPS=120"
-for %%P in (earth120 geology120 geologynative120 focus120 evolve120 remember120 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120 017-120 018-120 019-120 020-120 021-120 022-120 023-120 024-120 logic120) do if /i "%~1"=="%%P" set "FPS=120"
+for %%P in (earth120 geology120 geologynative120 focus120 evolve120 remember120 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120 017-120 018-120 019-120 020-120 021-120 022-120 023-120 024-120 025-120 logic120) do if /i "%~1"=="%%P" set "FPS=120"
 if /i "%~1"=="geologyprofile" if "%~2"=="120" set "FPS=120"
 if /i "%~1"=="geologynativeprofile" if "%~2"=="120" set "FPS=120"
 if /i "%~1"=="focusprofile" if "%~2"=="120" set "FPS=120"

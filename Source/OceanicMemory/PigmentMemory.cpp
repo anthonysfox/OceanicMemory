@@ -14,13 +14,14 @@
 
 namespace
 {
-TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010), 9 surge (011), 10 contours (012), 11 apparitions (013), 12 metamorphosis (014), 13 premonition (015), 14 the hour (016), 15 many and one (017), 16 the water's own memory (018), 17 with sound (019), 18 with music that settles and is answered (020), 19 with one theme and a flowing left hand (021), 20 with few notes and instruments that take turns (022), 21 with one piano (023), 22 with longer, fuller piano music (024)."));
+TAutoConsoleVariable<int32> FocusVar(TEXT("om.Focus"), 0, TEXT("0 off, 1 verify pixels (006A), 2 fine detail (006B), 3 stability (006C), 4 focal ridge (006D), 5 velvet (007), 6 trace (008), 7 recollection (009), 8 rest (010), 9 surge (011), 10 contours (012), 11 apparitions (013), 12 metamorphosis (014), 13 premonition (015), 14 the hour (016), 15 many and one (017), 16 the water's own memory (018), 17 with sound (019), 18 with music that settles and is answered (020), 19 with one theme and a flowing left hand (021), 20 with few notes and instruments that take turns (022), 21 with one piano (023), 22 with longer, fuller piano music (024), 23 one body of water that lives and is remembered (025)."));
 TAutoConsoleVariable<float> StainVar(TEXT("om.Stain"), 1.f, TEXT("008 how strongly old pigment tints new currents (0-2). Zero is the memory-off comparison."));
 TAutoConsoleVariable<float> RecallVar(TEXT("om.Recall"), 1.f, TEXT("009 how closely an earlier silhouette re-forms (0-2)."));
 TAutoConsoleVariable<float> RecallPeriodVar(TEXT("om.RecallPeriod"), 240.f, TEXT("009 simulated seconds between recollections (40-2000)."));
 TAutoConsoleVariable<int32> ActVar(TEXT("om.Act"), -1, TEXT("-1 seeded order, 0 none, 1 surge, 2 contours, 3 shell, 4 medusa, 5 bloom, 6 ray, 7 ribs, 8 shoal, 9 branches (8 and 9 need 017). A chosen act repeats every slot. In 018 to 024: 1 surge, 2 contours, 3 whirlpool, 4 parting."));
 TAutoConsoleVariable<float> ActPeriodVar(TEXT("om.ActPeriod"), 42.f, TEXT("Simulated seconds between acts (32-400)."));
 TAutoConsoleVariable<float> ReturnPeriodVar(TEXT("om.ReturnPeriod"), 66.f, TEXT("018 simulated seconds between returning shapes (62-600). Multiply by 2.9 for real seconds. 024 adds a third."));
+TAutoConsoleVariable<int32> LifeVar(TEXT("om.Life"), 0, TEXT("025 palette: 0 seeded order, 1 tide, 2 ember, 3 fern, 4 dusk, 5 mineral, 6 orchid."));
 TAutoConsoleVariable<float> HourVar(TEXT("om.Hour"), -1.f, TEXT("016 hour of the day, 0-24. -1 follows this computer's clock."));
 TAutoConsoleVariable<float> RestVar(TEXT("om.Rest"), 1.f, TEXT("010 depth of the quiet before a recollection (0-1)."));
 TAutoConsoleVariable<float> FocusResolveVar(TEXT("om.FocusResolve"), 0.15f, TEXT("006 spatial resolve smoothing blend (0-1)."));
@@ -122,6 +123,7 @@ class FPigmentCS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, Recall)
 		SHADER_PARAMETER(FVector4f, Water)
 		SHADER_PARAMETER(FVector4f, Frame)
+		SHADER_PARAMETER(FVector4f, Life)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, Kept)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint2>, KeptOut)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, Tally)
@@ -155,12 +157,14 @@ class FPigmentVS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, Turn)
 		SHADER_PARAMETER(FVector4f, Act)
 		SHADER_PARAMETER(FVector4f, Stage)
+		SHADER_PARAMETER(FVector4f, Life)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
 // 007 onward compiles from its own file. Adding branches to the 006 source shifts its long seeded runs.
 // 018 is a separate permutation for the same reason.
-class FWaterMemory : SHADER_PERMUTATION_BOOL("WATER_MEMORY");
+// 1 is 018 to 024, and 2 is 025.
+class FWaterMemory : SHADER_PERMUTATION_INT("WATER_MEMORY", 3);
 
 class FDeepCS : public FGlobalShader
 {
@@ -172,7 +176,7 @@ class FDeepCS : public FGlobalShader
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P)
 	{
 		const FPermutationDomain Domain(P.PermutationId);
-		return Domain.Get<FStage>() < PSurvey || Domain.Get<FWaterMemory>();
+		return Domain.Get<FStage>() < PSurvey || Domain.Get<FWaterMemory>() > 0;
 	}
 	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& P, FShaderCompilerEnvironment& Env)
 	{
@@ -254,6 +258,34 @@ static void GeologyScore(FPigmentCS::FParameters& A)
 		const int32 Stride = Stream.FRand() < .5f ? 1 : 5;
 		return (Start + Stride * (Step % 6)) % 6;
 	};
+	if (A.EarthPass >= 30)
+	{
+		// 025: six chapters in order make a life. The next life takes the next palette.
+		const int32 C = FMath::FloorToInt(U);
+		const int32 Pinned = LifeVar.GetValueOnAnyThread();
+		auto Palette = [&](int32 Life)
+		{
+			if (Pinned > 0) return float((Pinned - 1) % 6);
+			// Every palette once before any repeats, and never the same one twice running.
+			auto Deal = [&](int32 Round, int32* Bag)
+			{
+				auto Stream = StreamFor(7349u * uint32(Round + 1));
+				for (int32 J = 0; J < 6; ++J) Bag[J] = J;
+				for (int32 J = 5; J > 0; --J) Swap(Bag[J], Bag[Stream.RandRange(0, J)]);
+			};
+			int32 Bag[6], Last[6];
+			Life = FMath::Max(0, Life);
+			Deal(Life / 6, Bag);
+			if (Life >= 6) { Deal(Life / 6 - 1, Last); if (Last[5] == Bag[0]) Swap(Bag[0], Bag[1]); }
+			return float(Bag[Life % 6]);
+		};
+		A.Season = FVector4f(float(C % 6), float((C + 1) % 6), FMath::SmoothStep(.56f, 1.f, U - C), 0);
+		A.Life = FVector4f(Palette(C / 6), Palette(C / 6 - 1), float(C % 6), Palette(C / 6 + 1));
+		const float Turned = FMath::SmoothStep(.12f, .98f, U - C);
+		auto Drift = [&](int32 Index) { auto S = StreamFor(65537u * uint32(Index)); FVector4f V; for (int32 J = 0; J < 4; ++J) V[J] = 2.f * S.FRand() - 1.f; V.Z *= .2f; return V; };
+		A.Variation = Drift(C) * (1.f - Turned) + Drift(C + 1) * Turned;
+		return;
+	}
 	A.Season = FVector4f(float(Landscape(K)), float(Landscape(K+1)), FMath::SmoothStep(.56f, 1.f, Score-K), 0);
 	auto Palette = [&](int32 Index)
 	{
@@ -359,13 +391,14 @@ struct FAct
 
 FPigmentControls FPigmentControls::Read()
 {
-	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 22);
+	const int32 Focus = FMath::Clamp(FocusVar.GetValueOnGameThread(), 0, 23);
 	const int32 Geology = FMath::Clamp(GeologyVar.GetValueOnGameThread(), 0, 4);
 	return {
 		Focus ? 7 + Focus : (Geology ? 3 + Geology : FMath::Clamp(EarthVar.GetValueOnGameThread(), 0, 3)),
 		FMath::Clamp(PigmentCountVar.GetValueOnGameThread(), 100000, 2500000),
 		FMath::Clamp(BiomeVar.GetValueOnGameThread(), -1, 5),
-		FMath::Clamp(BiomePeriodVar.GetValueOnGameThread(), 10.f, 600.f),
+		// 025: a life is six chapters of 52.5 simulated seconds, about 15 real minutes.
+		FMath::Clamp(BiomePeriodVar.GetValueOnGameThread() * (Focus >= 23 ? 52.5f / 90.f : 1.f), 10.f, 600.f),
 		FMath::Clamp(GrainSizeVar.GetValueOnGameThread(), .4f, 2.5f),
 		FMath::Clamp(ReliefVar.GetValueOnGameThread(), .2f, 2.5f),
 		FMath::Clamp(DoFVar.GetValueOnGameThread(), 0.f, 2.f),
@@ -449,6 +482,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 
 	// 018: where every grain belongs in each kept shape.
 	const bool bWater = Pass >= 23;
+	const int32 Water = Pass >= 30 ? 2 : int32(bWater);
 	FRDGBufferRef KeptBuf = nullptr;
 	if (bWater && Kept) KeptBuf = Graph.RegisterExternalBuffer(Kept);
 	else if (bWater)
@@ -549,6 +583,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		A->Motion = FVector4f(0, 0, 0, 0);
 		A->Variation = FVector4f(0, 0, 0, 0);
 		A->Season = FVector4f(0, 0, 0, 0);
+		A->Life = FVector4f(0, 0, 0, 0);
 		A->FocusParams = FVector4f(PC.FocusResolve, PC.FocusFilm, PC.FocusHistory, PC.FocusStretch);
 		A->Phase = float(Seed % 65521u) * .137f;
 		if (Pass >= 6) GeologyScore(*A);
@@ -578,7 +613,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 		{
 			FDeepCS::FPermutationDomain Deep;
 			Deep.Set<FDeepCS::FStage>(Stage);
-			Deep.Set<FWaterMemory>(bWater);
+			Deep.Set<FWaterMemory>(Water);
 			FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Deep %d", int32(Stage)), TShaderMapRef<FDeepCS>(Shaders, Deep), A, Groups);
 			return;
 		}
@@ -871,6 +906,7 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 			SetMemory(*Score);
 			Draw->Vertex.Act = Score->Act;
 			Draw->Vertex.Stage = Score->Stage;
+			Draw->Vertex.Life = Score->Life;
 			Draw->Vertex.Turn = Score->Turn;
 			// The surge moves the image itself, so motion vectors need its previous height.
 			Score->Time = FMath::Max(0.f, Score->Time - Delta);
@@ -883,14 +919,14 @@ void FPigmentState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FLiq
 			DepthTex, ERenderTargetLoadAction::EClear, ERenderTargetLoadAction::ENoAction, FExclusiveDepthStencil::DepthWrite_StencilNop);
 
 		Graph.AddPass(RDG_EVENT_NAME("Pigment.RasterGrains"), Draw, ERDGPassFlags::Raster,
-		[Draw, Size, Shaders, Count, bWater](FRHICommandList& RHICmdList)
+		[Draw, Size, Shaders, Count, Water](FRHICommandList& RHICmdList)
 		{
 			FPigmentVS::FPermutationDomain Perm;
 			const int32 Variant = Draw->Vertex.EarthPass;
 			Perm.Set<FEarthEnabled>(Variant >= 9 ? 3 : Variant >= 4 ? 2 : int32(Variant != 0));
 			TShaderMapRef<FPigmentVS> VS(Shaders, Perm);
 			FDeepVS::FPermutationDomain Deep;
-			Deep.Set<FWaterMemory>(bWater);
+			Deep.Set<FWaterMemory>(Water);
 			TShaderMapRef<FDeepVS> DeepVS(Shaders, Deep);
 			const bool bDeep = Variant >= 12;
 			TShaderMapRef<FPigmentPS> PS(Shaders);

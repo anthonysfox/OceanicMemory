@@ -62,6 +62,10 @@ StructuredBuffer<float> Tally;
 RWStructuredBuffer<float> TallyOut;
 StructuredBuffer<float> MaskIn;
 StructuredBuffer<uint> Grains;  // four real grains per cell: 8 bits of chance, 15 of place, 8 of pigment
+#if WATER_MEMORY == 2
+// 025: one body of water. The six landscapes become six chapters, and each life has its own five colors.
+float4 Life; // x=palette of this life, y=of the last, z=chapter now, w=palette of the next
+#endif
 // Water lit as water, with only a little of the figure's rim.
 #define FIGURE_LIGHT (0.45*Act.z)
 #else
@@ -132,6 +136,55 @@ struct FBiomePhysics
     float3 crestColor;  // sunlit ridge crest tint
 };
 
+#if WATER_MEMORY == 2
+// tide, ember, fern, dusk, mineral, orchid: deep, body, second body, accent, light. Linear.
+static const float3 LifeColors[30] = {
+    float3(0.0024, 0.0110, 0.0545), float3(0.0000, 0.3231, 0.3515), float3(0.1046, 0.0704, 0.7454), float3(1.0000, 0.2122, 0.1070), float3(0.9647, 0.8632, 0.7454),
+    float3(0.0296, 0.0030, 0.0144), float3(0.3916, 0.0176, 0.0452), float3(0.6939, 0.1221, 0.0130), float3(1.0000, 0.4851, 0.0423), float3(1.0000, 0.8632, 0.6445),
+    float3(0.0018, 0.0212, 0.0116), float3(0.0130, 0.2961, 0.1170), float3(0.3372, 0.4793, 0.0395), float3(0.8070, 0.2307, 0.4564), float3(0.9047, 0.8963, 0.6867),
+    float3(0.0086, 0.0044, 0.0685), float3(0.0823, 0.0648, 0.7157), float3(0.5776, 0.1274, 0.5149), float3(1.0000, 0.3916, 0.1384), float3(1.0000, 0.8550, 0.7157),
+    float3(0.0030, 0.0116, 0.0232), float3(0.0232, 0.1946, 0.3916), float3(0.0482, 0.4342, 0.2789), float3(0.7305, 0.1070, 0.0252), float3(0.8879, 0.8228, 0.7011),
+    float3(0.0296, 0.0024, 0.0343), float3(0.4793, 0.0116, 0.2462), float3(0.0723, 0.1500, 0.8714), float3(0.1500, 0.7758, 0.8388), float3(0.9216, 0.8879, 0.9734)
+};
+
+// Before, it forms, it lives, forgotten, remembered, it lets go: each moves like one of the old landscapes.
+int habitOf(int chapter) { static const int Habit[6] = { 1, 4, 0, 2, 5, 0 }; return Habit[clamp(chapter, 0, 5)]; }
+
+void lifeStops(int chapter, out float3 c0, out float3 c1, out float3 c2, out float3 c3, out float3 c4, out float3 c5)
+{
+    int now = int(Life.z);
+    float life = chapter == 0 && now == 5 ? Life.w : chapter > now + 1 ? Life.y : Life.x;
+    int k = 5*int(life);
+    float3 D = LifeColors[k], A = LifeColors[k + 1], B = LifeColors[k + 2], C = LifeColors[k + 3], L = LifeColors[k + 4];
+    c0 = 0.30*D; c5 = L;
+    if (chapter == 0)      { c0 = 0.15*D; c1 = 0.45*D; c2 = D; c3 = lerp(D, A, 0.35); c4 = lerp(D, A, 0.70); c5 = lerp(A, L, 0.5); }
+    else if (chapter == 1) { c1 = D; c2 = lerp(D, A, 0.6); c3 = A; c4 = lerp(A, B, 0.55); }
+    else if (chapter == 2) { c1 = lerp(D, A, 0.5); c2 = A; c3 = B; c4 = C; }
+    else if (chapter == 3) { c1 = 0.8*lerp(D, B, 0.4); c2 = 0.6*B; c3 = lerp(B, dot(B, float3(0.2126, 0.7152, 0.0722)), 0.45); c4 = 0.7*lerp(C, L, 0.4); c5 = 0.85*L; }
+    else if (chapter == 4) { c0 = 0.15*D; c1 = 0.6*D; c2 = lerp(D, A, 0.5); c3 = 0.8*C; c4 = lerp(C, L, 0.12); }
+    else                   { c1 = D; c2 = lerp(D, B, 0.5); c3 = lerp(A, B, 0.5); c4 = lerp(B, L, 0.22); }
+}
+
+FBiomePhysics getLandscape(int b);
+FBiomePhysics getSingleBiome(int b)
+{
+    FBiomePhysics p = getLandscape(habitOf(b));
+    float3 c0, c1, c2, c3, c4, c5;
+    lifeStops(b, c0, c1, c2, c3, c4, c5);
+    // The light belongs to the life, so nothing in the frame falls outside its palette.
+    p.keyTint = lerp(1.0, c5, 0.30) * 1.06;
+    p.ambLow = 0.45*c1;
+    p.ambHigh = 0.03*c5 + 0.42*c2;
+    // Crests keep the pigment's hue. A pale crest over everything turned the early chapters grey.
+    p.crestColor = lerp(c5, 1.25*c4, 0.62);
+    p.emissiveGain = b == 4 ? 0.70 : b == 2 ? 0.16 : 0.0;
+    if (b == 0) { p.speedScale *= 0.72; p.specGain = 0.75; }
+    if (b == 5) p.speedScale *= 0.85;
+    return p;
+}
+
+#define getSingleBiome getLandscape
+#endif
 FBiomePhysics getSingleBiome(int b)
 {
     FBiomePhysics p;
@@ -204,6 +257,9 @@ FBiomePhysics getSingleBiome(int b)
     return p;
 }
 
+#if WATER_MEMORY == 2
+#undef getSingleBiome
+#endif
 void getBiomeCycle(float t, out int b0, out int b1, out float blend)
 {
     if (BiomeMode >= 0)
@@ -264,6 +320,9 @@ float3 sampleBiomePalette(int biome, float s, float grainVar)
 {
     s = saturate(s);
     float3 c0, c1, c2, c3, c4, c5;
+#if WATER_MEMORY == 2
+    lifeStops(biome, c0, c1, c2, c3, c4, c5);
+#else
     if (biome == 1)
     {
         // Icelandic: obsidian basalt -> wet slate -> glacial ice blue -> geothermal teal -> volcanic moss -> snow crest
@@ -324,6 +383,7 @@ float3 sampleBiomePalette(int biome, float s, float grainVar)
         c4 = float3(0.095, 0.720, 0.690);
         c5 = float3(0.880, 0.970, 0.990);
     }
+#endif
 
     float t = s * 5.0;
     float3 col;
@@ -644,6 +704,10 @@ void spawnParticle(uint key, float t, out float3 uv, out float packedBiomeStratu
 #endif
     float frontWave = u + 0.18 * sin(6.0 * v + 0.4 * t) + 0.08 * (Rand(key + 19u) - 0.5);
     int chosenBiome = (blend > 0.001 && frontWave < blend * 1.15) ? b1 : b0;
+#if WATER_MEMORY == 2
+    int chapter = chosenBiome;
+    chosenBiome = habitOf(chapter);
+#endif
 
     // Aurora biases ribbons more vertically; Desert biases more horizontally.
     float tilt = 0.62 * sin(0.093 * t + Phase) + 0.31 * cos(0.151 * t + 1.2);
@@ -733,6 +797,9 @@ void spawnParticle(uint key, float t, out float3 uv, out float packedBiomeStratu
     // Mark narrow bands for prolonged survival without changing the particle layout.
     bool relic = EarthPass >= 3 && abs(v - 0.48 - 0.13*sin(a*9 + sheet)) < 0.0035;
     packedBiomeStratum = float(chosenBiome) + (relic ? 6.72 : stratum);
+#if WATER_MEMORY == 2
+    packedBiomeStratum += float(chapter - chosenBiome);
+#endif
 #else
     packedBiomeStratum = float(chosenBiome) + stratum;
 #endif
@@ -2057,6 +2124,10 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
 #endif
     float stratum = frac(va.w);
     FBiomePhysics bp = getSingleBiome(pBiome);
+#if WATER_MEMORY == 2
+    int chapter = pBiome;
+    pBiome = habitOf(chapter);
+#endif
 
 #if EARTH_ENABLED != 3
     float3 uv = saturate(pa.xyz + Fraction * dt * va.xyz);
@@ -2142,7 +2213,11 @@ FPigmentV2P PigmentVS(uint vertex : SV_VertexID, uint id : SV_InstanceID)
     o.LocalUV = corner;
 
     float speedBoost = smoothstep(0.04, 0.15, length(va.xyz)) * (pBiome == 3 ? 0.18 : 0.09);
+#if WATER_MEMORY == 2
+    float3 albedo = sampleBiomePalette(chapter, min(stratum + speedBoost, 0.90), rTone);
+#else
     float3 albedo = sampleBiomePalette(pBiome, min(stratum + speedBoost, 0.90), rTone);
+#endif
     #if EARTH_ENABLED == 2
     if (dust) albedo = lerp(albedo, bp.crestColor, 0.24) * (0.21+0.23*rTone);
     o.ColorZ = float4(albedo, uv.z + 0.01);

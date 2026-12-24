@@ -6,6 +6,10 @@ UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.
 
 `-Logic=host[:port]` with 023 or 024 replaces the built-in sound with `FLiveKeys`, a thread that speaks Apple's network MIDI session protocol over two UDP sockets. It invites the Mac on the control port and the data port above it, keeps the clocks in step, and sends RTP MIDI without a recovery journal, so each release and pedal lift is sent twice, 100 ms apart. It looks the name up again and rejoins after a goodbye or 35 s without an answer. `FNocturne::Advance` runs the solo composer without synthesis and follows the same note and pedal rules as `WriteMidi`. The piece starts at the first connection. `Tests/logic_link.py` is a separate small client for trying the link. `Tests/check.py logic` compares what an independent receiver hears with the MIDI file. A key struck again is released 20 ms early in the file and at the new strike live.
 
+## Prototype 025
+
+`om.Focus 23` (Pass 30) compiles `DeepMemory.usf` with `WATER_MEMORY` set to 2, so 018 to 024 keep their own code. A grain's landscape number now means its chapter. `habitOf` says which old landscape each chapter moves like, and `lifeStops` mixes its color ramp and light from the five colors in `LifeColors`. `GeologyScore` sets `Life`: this palette, the last, the chapter and the next. `om.Life` pins a palette from 1 to 6. The preset's `om.BiomePeriod 90` becomes 52.5 seconds a chapter.
+
 ## Prototype 024
 
 `om.Focus 22` (Pass 29) adds `FScoreInput::bLonger`, which uses `FNocturne::ComposeLonger`. `TurnLong` is 8 bars, or 4 when less than 11 bars remain before the dark. `Second()` is the second tune. `om.ReturnPeriod` is multiplied by 4/3 for this version only, so its default is 88 simulated seconds. The first return stays at 40. At `om.ReturnPeriod 49.5` the picture is 020's pixel for pixel. `Tests/check.py music024` shares its checks with `music023` and allows more notes and longer stretches.
