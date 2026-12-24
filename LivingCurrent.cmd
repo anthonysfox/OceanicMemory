@@ -20,7 +20,7 @@ for %%P in (earthprofile geologyprofile geostress) do if /i "%~1"=="%%P" set "RE
 if /i "%OM_4K%"=="1" set "RES=-windowed -ResX=3840 -ResY=2160"
 set "HIDPI="
 for %%P in (geologynative geologynative60 geologynative120 geologynativereview geologynativeprofile geologynativestress focus focus60 focus120 focusa focusb focusc focusd focus4k focus4kspot focusprofile focusstress focuscadence 007 008 009 010 011 012 013 014 015 016 017 018 019 020 021 022 023 024 025 007-120 008-120 009-120 010-120 011-120 012-120 013-120 014-120 015-120 016-120 017-120 018-120 019-120 020-120 021-120 022-120 023-120 024-120 025-120 evolve evolve120 evolveprofile remember remember120 rememberprofile logic logic120 logic023) do if /i "%~1"=="%%P" set "HIDPI=-ini:Engine:[/Script/Engine.UserInterfaceSettings]:bAllowHighDPIInGameMode=True"
-rem Only 019 to 025 have sound. They keep playing when another window has focus.
+rem In v1 only 019 to 025 have sound. They keep playing when another window has focus.
 set "SOUND=-NoSound"
 for %%P in (019 019-120 020 020-120 021 021-120 022 022-120 023 023-120 024 024-120 025 025-120 remember remember120 remember1080) do if /i "%~1"=="%%P" set "SOUND=-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0"
 set "VIEW=-game %RES% -ForceRes -NoSplash %SOUND% -NoScreenMessages -NoLiveCoding %HIDPI%"
@@ -44,7 +44,11 @@ if defined V2EXTRA set "V2CVARS=%V2CVARS%,%V2EXTRA%"
 set "RES=-fullscreen -ResX=3840 -ResY=2160"
 if /i "%~1"=="v2-1080" set "RES=-windowed -ResX=1920 -ResY=1080"
 if /i "%~1"=="v2review" set "RES=-windowed -ResX=3840 -ResY=2160"
-set "VIEW=-game %RES% -ForceRes -NoSplash -NoSound -NoScreenMessages -NoLiveCoding -ini:Engine:[/Script/Engine.UserInterfaceSettings]:bAllowHighDPIInGameMode=True"
+rem v2 has sound, and keeps playing when another window has focus. Reviews and timings are silent.
+set "SOUND=-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0"
+if /i "%~1"=="v2review" set "SOUND=-NoSound"
+if /i "%~1"=="v2profile" set "SOUND=-NoSound"
+set "VIEW=-game %RES% -ForceRes -NoSplash %SOUND% -NoScreenMessages -NoLiveCoding -ini:Engine:[/Script/Engine.UserInterfaceSettings]:bAllowHighDPIInGameMode=True"
 if /i "%~1"=="v2review" (
     "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" %VIEW% -CurrentReview -Every=900 -Until=900 -CaptureTag=v2-%EPOCH% -RenderOffscreen -unattended -NoCrashDialog -NoAnalytics "-dpcvars=%V2CVARS%" -AbsLog="%~dp0Saved\Logs\V2Review%EPOCH%.log"
     exit /b

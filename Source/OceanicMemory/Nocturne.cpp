@@ -1417,6 +1417,135 @@ struct FNocturne::FImpl
 		++Bar; PhraseBar += Now == 5 ? 2 : 1; ++SectionBar;
 	}
 
+	// ---- v2: the tide ----
+
+	struct FBand { float Low[2] = {}, Mid[2] = {}; };
+	FBand Hum[6], Sand[3];
+	float HumGain[6] = {}, Drift = 0, Shear = 0, Stone = -1, Rustle[2] = {}, Rustle2[2] = {};
+	uint32 TideNoise = 90210;
+	int32 Phrases = 0, Asked = 0;
+	int32 Said[2] = { -1, -1 };   // the last two phrases, by their notes
+	float Warm[2] = {}, Warm2[2] = {};
+	bool bWaiting = false;        // a question has been asked and will be answered
+
+	float Grit() { TideNoise = TideNoise * 1664525u + 1013904223u; return float(int32(TideNoise)) * 4.6566e-10f; }
+	// A band around one frequency. Its loudest point passes at full level.
+	static float Pass(FBand& B, int32 C, float F, float Damping, float X)
+	{
+		const float A1 = 1.f / (1.f + F * (F + Damping)), V3 = X - B.Low[C], V1 = A1 * B.Mid[C] + F * A1 * V3, V2 = B.Low[C] + F * V1;
+		B.Mid[C] = 2 * V1 - B.Mid[C]; B.Low[C] = 2 * V2 - B.Low[C];
+		return Damping * V1;
+	}
+
+	// One phrase of two to six notes, then 36 to 88 seconds of nothing. Four questions in ten are never answered.
+	void ComposeTide(const FScoreInput& In)
+	{
+		auto R = Draws(In.Seed, 240000u + uint32(Phrases));
+		const double At = NextBar;
+		// Stone: D minor, low and slow. Water: G dorian, opened wide and rolled upward. Both keep D and A.
+		static const TArray<int32> StoneAsks[] = { { 50, 57, 53 }, { 45, 52, 55, 53 }, { 38, 57, 60 }, { 50, 52, 57 }, { 41, 48, 57, 55 } };
+		static const TArray<int32> StoneReplies[] = { { 53, 52, 50 }, { 57, 55, 50, 38 }, { 48, 45, 50 }, { 38, 53, 50 } };
+		static const TArray<int32> WaterAsks[] = { { 43, 50, 58, 65, 69, 67 }, { 48, 55, 64, 69, 74 }, { 46, 53, 62, 69 }, { 50, 57, 65, 72, 69 } };
+		static const TArray<int32> WaterReplies[] = { { 43, 50, 62, 67 }, { 48, 55, 64, 62, 67 }, { 43, 53, 58, 62 } };
+		static const TArray<int32> Between[] = { { 50, 57 }, { 57, 62 }, { 45, 50 } };
+		const bool bAnswers = bWaiting, bStone = In.Weight > .7f, bWater = In.Weight < .3f;
+		auto Name = [](const TArray<int32>& L) { int32 H = 0; for (int32 V : L) H = H * 31 + V; return H; };
+		// Not one of the last two.
+		auto Choose = [&](const auto& From) -> const TArray<int32>&
+		{
+			constexpr int32 Many = int32(UE_ARRAY_COUNT(From));
+			int32 I = R.RandRange(0, Many - 1);
+			while (Name(From[I]) == Said[0] || Name(From[I]) == Said[1]) I = (I + 1) % Many;
+			return From[I];
+		};
+		const TArray<int32>& Line = bStone ? (bAnswers ? Choose(StoneReplies) : Choose(StoneAsks)) : bWater ? (bAnswers ? Choose(WaterReplies) : Choose(WaterAsks)) : Choose(Between);
+		Said[1] = Said[0]; Said[0] = Name(Line);
+		const float Soft = (bStone ? .25f : .21f) * (bAnswers ? .86f : 1.f) * (.92f + .16f * R.FRand());
+		double When = 0;
+		for (int32 I = 0; I < Line.Num(); ++I)
+		{
+			const bool bEnd = I == Line.Num() - 1;
+			const float Arc = .84f + .24f * FMath::Sin(PI * (I + .7f) / (Line.Num() + .4f)) - (bEnd ? .10f : 0.f);
+			// Higher keys speak more easily, so they are touched more lightly.
+			const float Touch = Soft * Arc * (1.f - .008f * FMath::Max(0, Line[I] - 57));
+			Play(At + When, 3, float(Line[I]), Touch, bEnd ? 7.f : bStone ? 5.5f : 6.5f, FMath::Clamp((Line[I] - 57) * .016f, -.35f, .35f), bAnswers ? TEXT("answer") : TEXT("question"));
+			if (bEnd) break;
+			if (bWater) When += I < Line.Num() - 2 ? .20 + .06 * I + .10 * R.FRand() : 1.1 + .7 * R.FRand();
+			else When += (I == Line.Num() - 2 ? 2.5 : 1.7) + 1.0 * R.FRand();
+		}
+		Play(At + .05, 4, 0, .45f, .3f, -.1f, TEXT(""));
+		// Golden steps spread the unanswered ones evenly, without a pattern to learn.
+		bWaiting = !bAnswers && FMath::Frac(Asked++ * .618034f + .37f * (In.Seed % 97)) >= .4f;
+		// Stone waits longer. An answer comes sooner than a new question.
+		const double Rest = bWaiting ? 37 + 14 * R.FRand() + 8 * In.Weight : 50 + 24 * R.FRand() + 13 * In.Weight;
+		if (Log) Log->Add(FString::Printf(TEXT("%.3f,rest,%d,%.2f,%.2f,%s"), At + When, Line.Num(), In.Weight, Rest, bWaiting ? TEXT("answer to come") : bAnswers ? TEXT("answered") : TEXT("unanswered")));
+		NextBar = At + When + Rest;
+		++Phrases;
+	}
+
+	// The floor under everything, and the silt.
+	void Bed(float* DL, float* DR, float* WL, float* WR, int32 N, const FScoreInput& In)
+	{
+		if (Stone < 0) Stone = In.Weight;
+		const float Step = float(N * Dt);
+		Stone += (In.Weight - Stone) * (1.f - FMath::Exp(-Step / 6.f));
+		// Heard as soon as the water tears, and let go slowly.
+		const float Goal = FMath::Clamp(In.Shear, 0.f, 6.f), Was = Shear;
+		Shear += (Goal - Shear) * (1.f - FMath::Exp(-Step / (Goal > Shear ? 1.5f : 4.f)));
+		Drift += Step; if (Drift > 10000.f * Tau) Drift -= 10000.f * Tau;
+
+		// Water noise held at the root and fifth: D and A under the stone, G and D under the sea. D never leaves.
+		static const float Notes6[6] = { 26, 38, 45, 31, 43, 50 };
+		const float Part[6] = { .46f, .80f, .58f * Stone, .55f * (1 - Stone), .62f * (1 - Stone), .24f };
+		float FL[256] = {}, FR[256] = {};
+		if (In.Layers & 1) for (int32 K = 0; K < 6; ++K)
+		{
+			const float F = Hz(Notes6[K]), Width = F / 9.f;
+			// White noise through a narrow band loses level with the width, so put it back.
+			const float Level = FMath::Sqrt(3.f * float(Rate) * .5f / (HALF_PI * Width));
+			const float Swell = 1.f + .13f * FMath::Sin(Drift * Tau / (37.f + 11.f * K) + K * 1.9f);
+			const float To = .0068f * Part[K] * Swell * Level, From = HumGain[K];
+			const float G = FMath::Tan(PI * F * float(Dt));
+			for (int32 I = 0; I < N; ++I)
+			{
+				const float Gain = FMath::Lerp(From, To, float(I) / N), X = Grit(), Y = Grit();
+				const float L = Pass(Hum[K], 0, G, 1 / 9.f, X) * Gain, Rt = Pass(Hum[K], 1, G, 1 / 9.f, .8f * X + .6f * Y) * Gain;
+				FL[I] += L; FR[I] += Rt;
+			}
+			HumGain[K] = To;
+		}
+		// Two gentle steps down above 420 Hz keep it warm, with no hiss.
+		const float Dull = 1.f - FMath::Exp(-Tau * 420.f * float(Dt));
+		for (int32 I = 0; I < N; ++I) for (int32 C = 0; C < 2; ++C)
+		{
+			Warm[C] += Dull * ((C ? FR : FL)[I] - Warm[C]); Warm2[C] += Dull * (Warm[C] - Warm2[C]);
+			(C ? DR : DL)[I] += Warm2[C]; (C ? WR : WL)[I] += .10f * Warm2[C];
+		}
+
+		// Silt: soft hiss broken up by a slow flutter, with single grains in it. Stone is lower and drier than sand.
+		if (In.Layers & 2)
+		{
+			auto Loud = [](float S) { return FMath::Pow(FMath::Clamp((S - .35f) / 1.6f, 0.f, 1.3f), 1.25f); };
+			const float A = Loud(Was), B = Loud(Shear);
+			const float Pan = .35f * FMath::Sin(Drift * Tau / 71.f), GL = FMath::Sqrt(.5f - .5f * Pan) * 1.414f, GR = FMath::Sqrt(.5f + .5f * Pan) * 1.414f;
+			const float F[3] = { FMath::Tan(PI * FMath::Lerp(520.f, 320.f, Stone) * float(Dt)), FMath::Tan(PI * FMath::Lerp(1150.f, 680.f, Stone) * float(Dt)), FMath::Tan(PI * FMath::Lerp(2400.f, 1500.f, Stone) * float(Dt)) };
+			const float Flutter = 1.f - FMath::Exp(-Tau * 9.f * float(Dt)), Often = float(Dt) * (150.f + 1400.f * B);
+			for (int32 I = 0; I < N; ++I)
+			{
+				const float Gain = .017f * FMath::Lerp(A, B, float(I) / N);
+				float O[2];
+				for (int32 C = 0; C < 2; ++C)
+				{
+					Rustle[C] += Flutter * (Grit() - Rustle[C]); Rustle2[C] += Flutter * (Rustle[C] - Rustle2[C]);
+					const float Open = FMath::Clamp(.62f + 22.f * Rustle2[C], .12f, 1.5f);
+					const float X = Grit(), Hit = .5f + .5f * Grit() < Often ? 4.f * Grit() : 0.f;
+					O[C] = (Pass(Sand[0], C, F[0], 1.3f, X) * 1.0f + Pass(Sand[1], C, F[1], 1.1f, X + Hit) * .8f + Pass(Sand[2], C, F[2], .9f, X + Hit) * .16f) * Open * Gain;
+				}
+				DL[I] += O[0] * GL; DR[I] += O[1] * GR; WL[I] += .22f * O[0]; WR[I] += .22f * O[1];
+			}
+		}
+	}
+
 	// ---- 023 on another instrument ----
 
 	double KeyOn[128] = {}, KeyOff[128] = {};
@@ -1492,7 +1621,14 @@ struct FNocturne::FImpl
 		float DL[Max] = {}, DR[Max] = {}, WL[Max] = {}, WR[Max] = {}, T[Max];
 		if (Clock >= NextBar)
 		{
-			if (In.bSolo) { if (In.bLonger) ComposeLonger(In); else ComposeSolo(In); NextBar += BarBeats * Beat; }
+			if (In.bTide)
+			{
+				bMuffled = true;
+				if (Phrases == 0 && NextBar == 0) NextBar = 11;
+				else if (In.Layers & 4) ComposeTide(In);
+				else NextBar = 1e12;
+			}
+			else if (In.bSolo) { if (In.bLonger) ComposeLonger(In); else ComposeSolo(In); NextBar += BarBeats * Beat; }
 			else if (In.bSpare) { ComposeSpare(In); NextBar += BarBeats * Beat; }
 			else if (In.bTheme) { ComposeTheme(In); NextBar += BarBeats * Beat * Broad * (1.0 + .04 * In.Night); }
 			else
@@ -1560,6 +1696,7 @@ struct FNocturne::FImpl
 			SL[I] *= G; SR[I] *= G;
 			DL[I] += SL[I] * .55f; DR[I] += SR[I] * .55f; WL[I] += SL[I] * .8f; WR[I] += SR[I] * .8f;
 		}
+		if (In.bTide) Bed(DL, DR, WL, WR, N, In);
 		float VL[Max] = {}, VR[Max] = {};
 		Voice.Pan = -.15f;
 		Bow(Thread, VL, VR, N, In.bSpare ? .010f : .022f, 420.f, float(Dt / 2.2), .0014f);
@@ -1611,7 +1748,7 @@ struct FNocturne::FImpl
 			// Remove any offset, keep a ceiling, and let it saturate before it could ever clip.
 			HighL = L - WasL + .9992f * HighL; WasL = L; HighR = R - WasR + .9992f * HighR; WasR = R;
 			Volume += (In.Volume - Volume) * float(Dt / .8);
-			const float G = (In.bSolo ? 7.5f : In.bSpare ? 5.4f : 2.9f) * Volume;
+			const float G = (In.bSolo || In.bTide ? 7.5f : In.bSpare ? 5.4f : 2.9f) * Volume;
 			Out[2 * I] = .89f * FMath::Tanh(HighL * G); Out[2 * I + 1] = .89f * FMath::Tanh(HighR * G);
 		}
 		Clock += N * Dt;

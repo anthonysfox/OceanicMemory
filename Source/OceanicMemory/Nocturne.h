@@ -22,6 +22,13 @@ struct FScoreInput
 	bool bSolo = false;       // 023: one piano, several ways of playing it, and rests
 	bool bLonger = false;     // 024: 023 with longer passages, a second tune and more than one voice
 	int32 Returning = 0;      // 020: the landscape at the next return
+	// v2: a low floor, the sound of moving silt and a piano that mostly rests. Follows numbers measured from the picture.
+	bool bTide = false;
+	float Weight = 1;         // 1 stone, 0 water
+	float Shear = 0;          // strongest shear in the water, 1/s
+	float Energy = 0;         // mean kinetic energy
+	float Crest = 0;          // share of the bed under a live crest
+	int32 Layers = 7;         // 1 floor, 2 silt, 4 piano. For listening to one alone
 };
 
 // One note for a music program to play. Tracks: 0 piano, 1 cello, 2 the held note, 3 pad.

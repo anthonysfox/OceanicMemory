@@ -577,8 +577,56 @@ void ACurrentHUD::DrawHUD()
 // v2. One second of simulation is one second of viewing. The water, the forms, the light and the color all read one clock.
 void ACurrentHUD::DrawTidal(int32 W, int32 H)
 {
-	if (Music) { Music->Stop(); Music->DestroyComponent(); Music = nullptr; MusicFor = FIntVector(0, 0, 0); }
+	const uint32 TidalSeed = uint32(CVarCurrentSeed.GetValueOnGameThread());
+	const FIntVector TidalMusic(-8, int32(TidalSeed), 0);
+	if (Music && MusicFor != TidalMusic) { Music->Stop(); Music->DestroyComponent(); Music = nullptr; MusicFor = FIntVector(0, 0, 0); }
 	Keys.Reset();
+	auto Heard = [&](const FTidalReading& R)
+	{
+		FScoreInput S;
+		S.bTide = true; S.Seed = TidalSeed; S.Time = R.Clock; S.Speed = 1;
+		S.Weight = R.Weight; S.Shear = R.PeakShear; S.Energy = R.MeanKineticEnergy; S.Crest = R.CrestCoverage;
+		S.Volume = FMath::Clamp(CVarSound.GetValueOnGameThread(), 0.f, 1.f);
+		return S;
+	};
+	// -TidalScore=file -TidalFrom=log writes the sound for readings recorded earlier with -TidalLog, then closes. -Stems adds each layer alone.
+	FString ScoreTo, ScoreFrom;
+	if (FParse::Value(FCommandLine::Get(), TEXT("TidalScore="), ScoreTo) && FParse::Value(FCommandLine::Get(), TEXT("TidalFrom="), ScoreFrom))
+	{
+		TArray<FString> Lines;
+		TArray<FTidalReading> Told;
+		FFileHelper::LoadFileToStringArray(Lines, *(FPaths::ProjectSavedDir() / ScoreFrom));
+		for (int32 I = 1; I < Lines.Num(); ++I)
+		{
+			TArray<FString> V;
+			if (Lines[I].ParseIntoArray(V, TEXT(",")) < 9) continue;
+			FTidalReading R;
+			R.Clock = FCString::Atod(*V[0]); R.Weight = FCString::Atof(*V[1]); R.MeanKineticEnergy = FCString::Atof(*V[5]); R.PeakShear = FCString::Atof(*V[6]); R.CrestCoverage = FCString::Atof(*V[8]);
+			Told.Add(R);
+		}
+		if (Told.Num())
+		{
+			const double Began = Told[0].Clock;
+			for (int32 Only : { 7, 1, 2, 4 })
+			{
+				if (Only != 7 && !FParse::Param(FCommandLine::Get(), TEXT("Stems"))) break;
+				int32 At = 0;
+				const FString Path = FPaths::ProjectSavedDir() / (Only == 7 ? ScoreTo : FPaths::GetPath(ScoreTo) / FString::Printf(TEXT("%s_%d.wav"), *FPaths::GetBaseFilename(ScoreTo), Only));
+				const double Length = FMath::FloorToDouble(Told.Last().Clock - Began + .5);
+				const bool bWrote = WriteScore(Path, Length, 0, [&](double T)
+				{
+					while (At + 1 < Told.Num() && Told[At + 1].Clock - Began <= T) ++At;
+					FScoreInput S = Heard(Told[At]);
+					S.Layers = Only;
+					if (T > Length - 5) S.Volume = 0; // the file ends with a fade
+					return S;
+				});
+				UE_LOG(LogTemp, Display, TEXT("Tidal score %s %s"), bWrote ? TEXT("written to") : TEXT("could not be written to"), *Path);
+			}
+		}
+		FPlatformMisc::RequestExit(false);
+		return;
+	}
 	static IConsoleVariable* Epoch = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Oceanic.Epoch"));
 	auto Pressed = [&](const FKey& Key) { return !bReview && PlayerOwner && PlayerOwner->WasInputKeyJustPressed(Key); };
 	if (Pressed(EKeys::One)) Epoch->Set(1, ECVF_SetByConsole);
@@ -628,7 +676,7 @@ void ACurrentHUD::DrawTidal(int32 W, int32 H)
 	F.Clock = TidalClock;
 	F.CameraDistance = CameraDistance;
 	F.FocalRatio = FocalRatio;
-	F.Seed = uint32(CVarCurrentSeed.GetValueOnGameThread());
+	F.Seed = TidalSeed;
 	const float Since = float(TidalClock - PulseAt);
 	F.Impulse = FMath::SmoothStep(0.f, 7.f, Since) * (1.f - FMath::SmoothStep(16.f, 48.f, Since));
 	F.Fade = bReview ? 1.f : FMath::SmoothStep(0.f, 5.f, float(TidalShown));
@@ -661,6 +709,22 @@ void ACurrentHUD::DrawTidal(int32 W, int32 H)
 			FFileHelper::SaveStringToFile(FString::Join(TidalLines, TEXT("\n")) + TEXT("\n"), *LogTo, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
 			TidalLines.Reset();
 		}
+	}
+
+	if (!bReview && !bProfile)
+	{
+		// The sound hears the water a few frames late. Before the first reading it hears still water.
+		FTidalReading Now;
+		if (!State->Telemetry.Latest(Now)) Now.Weight = F.Weight;
+		if (!Music)
+		{
+			MusicFor = TidalMusic;
+			Music = NewObject<UNocturneComponent>(this);
+			Music->RegisterComponent();
+			Music->Tell(Heard(Now));
+			Music->Start();
+		}
+		Music->Tell(Heard(Now));
 	}
 
 	FTextureRenderTargetResource* Resource = Image->GameThread_GetRenderTargetResource();

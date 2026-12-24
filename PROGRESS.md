@@ -1,3 +1,10 @@
+# v2.1, Phase 5 — Sound
+
+- **Built:** a low floor on D and A under the stone, moving to G and D under the water. Silt that hisses when the water shears. A felt piano that plays two to six notes and then rests. Nothing is sampled. `v2` now has sound, and `om.Sound 0` silences it.
+- **Five-minute preview**, driven by recorded readings through the monolith dissolving: peak -11.2 dBFS, floor -28.1 dBFS, no clicks or broken samples. Silt follows peak shear with a correlation of 0.91. Piano rests of 47 to 79 s.
+- **Ninety simulated minutes:** 83 phrases, 21 of 52 questions unanswered, rests of 37 to 86 s. They average 66 s over stone and 55 s over water.
+- **Open:** judged by measurement and spectrogram only. Nobody has listened yet.
+
 # v2.1, Phase 4 — Long Time
 
 - **Built:** one double-precision clock for five slow cycles (211, 1151, 1877, 2837 and 3613 s). The new one changes the water, from thick with small eddies to thin with large ones. The graphics card now measures shear, energy and crest cover, and hands them over without waiting.
