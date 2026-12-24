@@ -752,7 +752,7 @@ void ACurrentHUD::DrawTidal(int32 W, int32 H)
 	{
 		const float Fps = 1.f / FMath::Max(1e-4f, FApp::GetDeltaTime());
 		const float Gpu = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
-		const FTidalGesture G = FTidalGesture::At(TidalClock, F.Seed);
+		const FTidalGesture G = FTidalGesture::At(TidalClock, F.Seed, F.Weight < .5f);
 		const FString Pace = G.Resting() ? FString::Printf(TEXT("Resting, %.0f of %.0f s"), G.Age - G.Active, G.Rest) : FString::Printf(TEXT("Moving, %.0f of %.0f s"), G.Age, G.Active);
 		const FString Text = FString::Printf(TEXT("%.1f fps   GPU %.2f ms   %dx%d\n%s   monolith %.2f   t %.0f s%s\n%s   rift %.2f\ngrain %.2f   bed %.4f   pulse %.2f"), Fps, Gpu, W, H,
 			F.WeightOverride >= 0 ? TEXT("Weight override") : F.Epoch == 1 ? TEXT("Abyssal Monolith") : F.Epoch == 2 ? TEXT("Tidal Relief") : TEXT("Breathing cycle"),

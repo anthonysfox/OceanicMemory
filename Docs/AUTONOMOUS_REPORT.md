@@ -1,94 +1,80 @@
-# Oceanic Memory v2.1: autonomous report
+# Oceanic Memory v2.1: final art pass
 
-24 December 2026. The piece runs, stays inside every technical limit and has a finished review pack. It has not had a clean pass from the art reviewer, and nobody has watched or listened to it at length.
+24 December 2026. The rock, smoke, relief, change between forms and sound were all reworked. Every technical limit is met. All judgements of the picture come from stills and short bursts of frames, and of the sound from measurements. Nobody has watched or listened to this version live.
 
-## 1. Phases
+## 1. What changed
 
-| Phase | Commit | Result |
+| Area | Before | Now |
 |---|---|---|
-| 2 Form and motion | `9c79d66` | Built, all four rounds used. Not a clean pass: gaps went into Phase 3 |
-| 3 Mineral color | `6f36795` | Built, all four rounds used. Review was mixed, with one fail for the halfway state. The last two rounds were not reviewed again |
-| 4 Long time | `7925e47` | Soak passed. Reviewer called the stills borderline. Fixes made since |
-| 5 Sound | `b27751e` | Every measured target met. Not yet heard by anyone |
-| 6 Finish | the commit that adds this report, `v2-phase6-complete` | Every technical check passed. Art review not clean, see below |
+| Monolith | Smooth draped folds, wide glowing canyon | Dark, bedded, craggy stone. Amber and teal bands only inside a jagged tear. Small grains fall from strained lips |
+| Outline over hours | Nearly the same | Tilt, roll and folds follow the 1877 s and 3613 s cycles. 1 h and 4 h are clearly different bodies |
+| Plumes | Thin looping ribbons | Dark billowing smoke lit by the light volume, with crisp amber and teal grit torn from the walls |
+| Flat line on closing | A level bar of silt at about 208 to 224 s | Gone, see below |
+| Relief | Wave stayed on the left, movement every 211 s | Its own 149 s clock (1.4 times faster), 20 to 35 s lulls, crossing the middle of the frame |
+| Relief material | Satin throughout | Rough charcoal rock at rest. Satin, bronze and teal only while it moves, draining as it settles |
+| Halfway | Dark cutout over a swirl | The rock's rim breaks into grains and smoke, and the bed gathers out of them |
 
-The independent reviewer's last verdict was "strong material and palette; not yet finished as a continuous hour-long piece". It failed the halfway still, which looked like lips or an eye. The canyon now closes and loses its color before the stone comes apart. I no longer see the eye, but the reviewer has not seen the new version.
+**The flat line.** A force that pushed silt down above one height balanced the lift that raised it, so everything collected at that height. Both are gone. Silt is now drawn home equally in all directions, keeps curling, and fades as it ages or touches the closing stone. The longest level streak in the picture was 1,098 px of 1,920 in the old build, at 208 s. It is now at most 458 px between 160 and 260 s, and what remains is rock. The water is clear by 220 s.
 
-## 2. Picture and speed
+## 2. Speed
 
-GPU time on the RTX 3080 at 3840 × 2160, 60 fps cap, 599 frames each, in ms.
+GPU time on the RTX 3080 at 3840 × 2160, 60 fps cap, in ms. About 600 frames each, first 60 left out. "Active" starts when the canyon is open or the wave is moving.
 
 | State | Offscreen mean | Offscreen worst (limit 13.0) | Fullscreen mean | Fullscreen worst (limit 14.5) |
 |---|---|---|---|---|
-| Monolith | 6.4 | 8.8 | 6.1 | 8.1 |
-| Relief | 7.5 | 9.7 | 7.6 | 9.6 |
-| Halfway | 7.3 | 9.7 | 7.5 | 9.3 |
+| Monolith, start | 6.6 | 8.0 | 6.6 | 7.8 |
+| Monolith, active | 7.2 | 9.8 | 7.3 | 9.9 |
+| Relief, start | 8.0 | 9.8 | 8.1 | 11.9 |
+| Relief, active | 7.9 | 9.9 | 8.0 | 9.8 |
+| Halfway, start | 9.4 | 12.2 | 9.4 | 11.6 |
+| Halfway, active | 9.2 | 11.8 | 9.2 | 11.1 |
 
-Mean time per pass, offscreen, in ms. These come from Unreal's GPU timings in a CSV capture, not a `ProfileGPU` table.
+Three of the six fullscreen runs contained at least one long frame (up to 209, 97 and 40 ms) while the GPU stayed under 12 ms. I did not trace the cause, but it was not GPU time. The other three runs and every offscreen run held 60 fps. Worth watching for.
 
-| Pass | Monolith | Relief | Halfway |
-|---|---|---|---|
-| Drawing grains | 1.74 | 1.88 | 1.86 |
-| Shading | 0.86 | 1.90 | 1.79 |
-| Light volume | 0.99 | 0.88 | 0.84 |
-| Forms and seabed | 0.82 | 0.85 | 0.86 |
-| Silt and finish | 0.38 | 0.35 | 0.35 |
-| Density | 0.30 | 0.33 | 0.30 |
-| Smoothing over time | 0.30 | 0.31 | 0.31 |
-| Surface normals | 0.24 | 0.24 | 0.24 |
-| Moving grains | 0.23 | 0.21 | 0.22 |
-| Water | 0.23 | 0.21 | 0.21 |
-| Readings for the sound | 0.14 | 0.14 | 0.14 |
+## 3. Soak
 
-- **Brightness over the soak:** the monolith averages 89% dark (up to 64/255), the relief 96%. The brief asked for about 70% dark and 25% middle, so both are darker than that. The two reference pictures are 89% and 86% dark.
-- **Readings for the sound:** one frame late at 60 fps. Collecting them took at most 0.005 ms, and nothing waits for them.
-
-## 3. Soak and sound
-
-**Four simulated hours at native 4K, every frame drawn**
+A condensed soak, not four continuous hours. Four stretches at 1920 × 1080 with every frame drawn, about 13 simulated minutes and 586 full readings: a whole tear, close and reopening from 1 min, the relief from 1 min, the monolith from 1 h, and the monolith from 4 h changing into the relief. The 1 h and 4 h stretches start there; they were not run up to.
 
 | | Result |
 |---|---|
-| Full readings, 10 s apart | 1,440 |
 | Broken grains, silt, water, seabed or pixels | 0 |
-| Pixels at 255 | 0 |
-| Farthest body grain | 1.02 × half the box |
-| Peak of the seabed's memory | 0.112, level from the first hour |
-| Mean brightness, monolith | 24 to 31 of 255 |
-| Mean brightness, relief | 32 to 38 of 255 |
+| Pixels at 255, in the soak and in the 4K stills | 0 |
+| Mean brightness | 19 to 32 of 255 (monolith), 29 to 35 (relief), up to 48 between them |
+| Silt grains outside the box | Some smoke drifts out of the picture. It is already transparent there and is reused |
+| Blinking pixels over nine frames at 60 fps, 1080p | under 900 of 2.07 million in every state |
 
-The simulation ran in larger frames (8 per simulated second), with its usual 1/30 s step. This is the third full run. The first two also passed, before later visual changes.
+## 4. Sound
 
-**`audio_preview.wav`, current version**
+`audio_preview.wav`: 300 s, stereo, 48 kHz, starting at 24 min. Measured in 0.4 s windows against the previous build.
 
-| | Result | Target |
+| | Before | Now |
 |---|---|---|
-| Length | 300 s, stereo, 48 kHz | 5 minutes |
-| Peak | -11.6 dBFS | below -1.0 |
-| Floor | -28.1 dBFS | -30 to -26 |
-| Silt against peak shear | correlation 0.91 | follows it |
-| Piano rests | 47 to 79 s | 30 to 90 |
-| Clicks or broken samples | none found | none |
+| Peak | -11.1 dBFS | -12.3 dBFS |
+| Floor, average (target -30 to -26) | -28.2 | -29.6, swelling between about -33 and -27 |
+| Floor energy under 50 Hz | 21% | 15% |
+| Silt, loudest window | -39.1 dBFS | -51.9 dBFS (12.8 dB lower) |
+| Silt, center of its spectrum | 2,350 Hz | 540 Hz |
+| Quietest piano swell | -33.5 dBFS | -33.8 dBFS, so 18 dB above the loudest silt |
+| Clipped or broken samples | 0 | 0 |
 
-Over 90 simulated minutes, rendered from the first soak's readings, 21 of 52 piano questions went unanswered (40%) and rests ran 37 to 86 s.
+The piano keeps its phrasing, with rests of 46 to 76 s. The water readings that drive the preview were interpolated: fast offscreen runs drop some, with gaps of up to 1.3 s.
 
-## 4. Repository
+## 5. Repository
 
-- **v1:** all sixteen checks passed. The protected v1 files have not changed during v2.1.
-- **Git:** everything is local on `v2-monolith`. Nothing was pushed, and no generated media is committed.
-- **Cleaned:** `Saved/TempAudit/` and everything in `Saved/OceanicCaptures/` are deleted. `Saved/OceanicReview/` holds only the review pack.
-- **Left alone:** `Docs/WaterStudies.html` and `GEMINI_006.md` are your untracked files, so `git status` will still list them. `Saved/Screenshots/WindowsEditor` holds 258 older v2 stills (939 MB) beside the v1 ones. The brief did not name that folder.
+- **v1:** all sixteen checks passed. The protected v1 files are unchanged. The checks rewrote their own 006, 017 and 018 test images, as they do each time.
+- **Git:** committed locally on `v2-monolith`. Nothing was pushed.
+- **Cleaned:** `Saved/TempAudit/`, and the five old-build captures in `Saved/OceanicCaptures/`. The 258 old v2 stills in `Saved/Screenshots/WindowsEditor/` were already gone before this pass.
+- **Left alone:** `Docs/WaterStudies.html` and `GEMINI_006.md`.
 
-## 5. What needs your eyes and ears
+## 6. What needs your eyes and ears
 
-Run `.\LivingCurrent.cmd v2`. It opens fullscreen at 4K with sound. A test launch showed no text and no cursor, and sound was playing.
+Run `.\LivingCurrent.cmd v2`. `1` is the monolith, `2` the relief.
 
-1. **Motion.** Judged only from stills and short bursts of frames. Look for shimmer on the relief's crests.
-2. **The change between forms.** Press `2`, then `1`; each takes about 90 s. The edge looks tattered as the stone starts to dissolve.
-3. **Dark tones on the OLED.** Look for banding or crushed blacks in the water.
-4. **Faces.** Does any canyon or fold still read as an eye or a mouth?
-5. **Dust ribbons.** They sometimes loop and can look decorative.
-6. **The relief's material.** The reviewer saw suede or draped cloth in it.
-7. **The sound.** Is the floor right on your speakers, does the silt sound like sand, and are the piano's rests too long? `om.Sound` sets the loudness.
+1. **Against the monolith reference.** Color and darkness are close. The reference still has sharper ledges, a longer canyon and finer smoke. At 1080p the smoke can look soft.
+2. **Smoke in motion.** Does it billow, or do some columns still look like searchlights?
+3. **The change between forms.** Press `2`, then `1`; each takes about 90 s.
+4. **The relief's pace.** Is 149 s right, and are the lulls long enough?
+5. **The start of the relief.** Its first wave sits left of the middle for about 40 s.
+6. **The sound.** Can you still hear the silt at your usual volume? `om.Sound` sets the overall loudness.
 
-**Review pack**, in `Saved/OceanicReview/`: `final_monolith.png`, `final_relief.png`, `final_morph_w050.png`, `soak_1h.png`, `soak_4h.png` and `audio_preview.wav`. All are from the final version.
+**Review pack**, in `Saved/OceanicReview/`: `final_monolith.png` (125 s), `final_relief_active.png` (240 s), `final_relief_settled.png` (275 s, same wave), `final_morph_w050.png`, `soak_4h.png` (4 h 2 min) and `audio_preview.wav`. All are from the final version.

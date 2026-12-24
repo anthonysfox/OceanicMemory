@@ -13,20 +13,25 @@ struct FTidalGesture
 	float Stir = 1;                           // 1 moving, 0.2 at rest
 	float Rift = 0, RiftSpeed = 0;            // how far the canyon is open, and how fast that changes
 	float Front = 0, Crest = 1, Imprint = 0;  // the tidal front, its height, and how fast it presses into the bed
+	float Heading = 0;                        // the way the front travels, radians
+	float Flow = 0;                           // how fast the front moves, 0-1. Satin and color follow it
+	float Heal = 0;                           // 1 once the canyon is closing and suspended silt goes home
 
-	static FTidalGesture At(double Seconds, uint32 Seed);
+	static FTidalGesture At(double Seconds, uint32 Seed, bool bTide = false);
 	bool Resting() const { return Age > Active; }
 };
 
-// Every slow cycle of the piece, read from one double-precision clock. The five periods share no common multiple
+// Every slow cycle of the piece, read from one double-precision clock. The six periods share no common multiple
 // within a lifetime, so no combination returns. Each is a pure function of the time, so nothing accumulates.
 struct FOceanicChronometer
 {
-	static constexpr double GestureSeconds = 211, KeySeconds = 1151, RegimeSeconds = 1877, PaletteSeconds = 2837, EpochSeconds = 3613;
+	static constexpr double GestureSeconds = 211, TideSeconds = 149, KeySeconds = 1151, RegimeSeconds = 1877, PaletteSeconds = 2837, EpochSeconds = 3613;
 	double Seconds = 0;
 
 	void Advance(double Delta) { Seconds += Delta; }
 	FTidalGesture Gesture(uint32 Seed) const { return FTidalGesture::At(Seconds, Seed); }
+	FTidalGesture Tide(uint32 Seed) const { return FTidalGesture::At(Seconds, Seed, true); }
+	FVector4f Shape(uint32 Seed) const;                                                           // lean of the stone, a slow roll, and two phases for its lobes
 	double Key() const { return Turn(KeySeconds) * 2.0 * UE_DOUBLE_PI; }                          // azimuth of the light, radians
 	float Regime() const { return float(.5 + .5 * FMath::Sin(Turn(RegimeSeconds) * 2.0 * UE_DOUBLE_PI)); } // 0 thick water with small eddies, 1 thin water with large ones
 	float Palette() const { return float(Turn(PaletteSeconds) * 4.0); }
@@ -77,7 +82,7 @@ struct FTidalFrame
 	float GrainSize = 1, MacroNormalBlend = .5f, ShadowDensity = 1, ContactShadow = .6f;
 	float Exposure = 1, Sheen = .15f, NewFrame = .12f;
 	float Grayscale = 0, Palette = -1;
-	int32 Epoch = 3, Count = 1400000, SiltCount = 200000;
+	int32 Epoch = 3, Count = 1400000, SiltCount = 300000;
 	uint32 Seed = 71;
 	float HalfLife = 1200;   // seconds for a buried ridge to lose half its height
 	double Clock = 0, Delta = 0;
@@ -98,7 +103,8 @@ struct FTidalState
 {
 	TRefCountPtr<FRDGPooledBuffer> Grains[2], Homes[2];   // body, silt
 	TRefCountPtr<IPooledRenderTarget> Water, Pressure, Carried, Form, Bathymetry, Seabed, History;
-	uint32 Seed = 0, Frames = 0, Drawn = 0;
+	uint32 Seed = 0, Frames = 0, Drawn = 0, Slab = 0;
+	bool bSlabOwed = false;
 	int32 Count[2] = { 0, 0 };
 	int32 Canyon = -1;   // the gesture whose canyon is showing. It may not move while it is open
 	double Clock = 0, Remainder = 0;

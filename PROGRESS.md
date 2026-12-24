@@ -1,3 +1,15 @@
+# v2.1 — Final Art Pass
+
+Run `.\LivingCurrent.cmd v2`. Full account in [Docs/AUTONOMOUS_REPORT.md](Docs/AUTONOMOUS_REPORT.md).
+
+- **Changed:** bedded, craggy stone whose outline drifts over hours. Dark smoke with colored grit in place of ribbons. The relief on its own 149 s clock, rock at rest and satin in motion. Grains and smoke carry the change between the forms. A quieter, darker silt and a softer piano.
+- **Fixed:** the level bar of silt as the canyon closed. A force that depended only on height held it there.
+- **Measured** on the RTX 3080, 3840 × 2160, 60 fps cap, about 600 frames each: worst GPU frame 9.9 ms (monolith), 11.9 (relief) and 12.2 (held halfway), offscreen and fullscreen together. Limits are 13.0 and 14.5.
+- **Condensed soak:** about 13 simulated minutes from the start, 1 h and 4 h. Nothing broken, no pixel at 255.
+- **Checks:** all sixteen v1 checks pass.
+- **Inspected** in stills at 1080p and 4K, both references side by side, and nine consecutive frames per state. Not watched or heard live.
+- **Open:** the monolith reference has sharper ledges and finer smoke.
+
 # v2.1, Phase 6 — Finished Piece
 
 Run `.\LivingCurrent.cmd v2` for native 4K60 with sound. Full account in [Docs/AUTONOMOUS_REPORT.md](Docs/AUTONOMOUS_REPORT.md).

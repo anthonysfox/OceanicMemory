@@ -276,14 +276,14 @@ struct FNocturne::FImpl
 			const float Phase = Tau * R.FRand(), W = Tau * F * float(Dt);
 			S.Parts.Add({ Amp * FMath::Cos(Phase), Amp * FMath::Sin(Phase), FMath::Cos(W), FMath::Sin(W), FMath::Exp(-6.908f * float(Dt) / T60) });
 		};
-		if (VoiceKind == 0 || VoiceKind == 3)
+		if (VoiceKind == 0 || VoiceKind == 3 || VoiceKind == 5)
 		{
 			// 021 sits closer to the instrument: uneven strings, more felt and key, less room.
-			const bool bClose = VoiceKind == 3;
+			const bool bClose = VoiceKind != 0, bSoft = VoiceKind == 5;
 			auto Wood = Draws(uint32(Note), 977u);
 			// Felt piano. Softer strikes lose their upper partials first.
 			const float B = .00022f * FMath::Pow(2.f, (Note - 48.f) / 14.f);
-			const float Hard = FMath::Lerp(760.f, 2700.f, Velocity) * FMath::Pow(F0 / 262.f, .33f);
+			const float Hard = FMath::Lerp(760.f, bSoft ? 2000.f : 2700.f, Velocity) * FMath::Pow(F0 / 262.f, .33f);
 			const float T0 = FMath::Clamp(15.f * FMath::Pow(2.f, -(Note - 45.f) / 15.f), 1.6f, 19.f);
 			const float Level = .30f * FMath::Pow(Velocity, 1.35f) * FMath::Pow(262.f / F0, .14f);
 			for (int32 N = 1; N <= 22; ++N)
@@ -294,6 +294,8 @@ struct FNocturne::FImpl
 				if (N == 1) Amp *= 1.15f * FMath::GetMappedRangeValueClamped(FVector2f(40.f, 110.f), FVector2f(.35f, 1.f), F0);
 				if (bClose) Amp *= .72f + .56f * Wood.FRand();
 				if (bMuffled) Amp *= 1.12f * FMath::Exp(-F / 2100.f);
+				// v2: the upper middle is held back a little further, as thicker felt would.
+				if (bSoft) Amp *= 1.f - .38f * FMath::SmoothStep(700.f, 1800.f, F);
 				const float T = T0 / (1.f + .16f * (N - 1) + F * F * 6e-8f);
 				const float Split = F * (.00016f + .00022f * R.FRand());
 				Ring(F - Split, Amp * .62f, T * .42f);
@@ -306,6 +308,12 @@ struct FNocturne::FImpl
 			S.DampRate = FMath::Exp(-6.9f * float(Dt) / FMath::GetMappedRangeValueClamped(FVector2f(36.f, 84.f), FVector2f(1.5f, .7f), Note));
 			S.Send = .34f;
 			if (bClose) { S.Send = .22f; S.Knock = .010f + .034f * Velocity; S.KnockDecay = FMath::Exp(-6.9f * float(Dt) / .045f); S.Rise = int32(FMath::Lerp(.009f, .003f, Velocity) * Rate); }
+			if (bSoft)
+			{
+				// The hammer's felt and the wood behind it: a short low thump with two dull modes.
+				S.Knock = .030f + .050f * Velocity; S.KnockDecay = FMath::Exp(-6.9f * float(Dt) / .065f); S.Rise = int32(FMath::Lerp(.012f, .006f, Velocity) * Rate);
+				Ring(96.f + 18.f * Wood.FRand(), .020f * (.4f + Velocity), .11f); Ring(188.f + 40.f * Wood.FRand(), .011f * (.4f + Velocity), .07f);
+			}
 		}
 		else if (VoiceKind == 4)
 		{
@@ -373,7 +381,7 @@ struct FNocturne::FImpl
 		Queue.Add({ At, VoiceKind, Note, FMath::Clamp(Velocity, .02f, 1.f), Length, Pan });
 		if (VoiceKind == 4) return;
 		if (Notes && VoiceKind != 1) Notes->Add({ At, VoiceKind == 2 ? 1 : 0, int32(Note), Velocity, Length });
-		if (Log) Log->Add(FString::Printf(TEXT("%.3f,%s,%d,%.3f,%.2f,%s"), At, VoiceKind == 0 || VoiceKind == 3 ? TEXT("piano") : VoiceKind == 1 ? TEXT("glass") : TEXT("low voice"), int32(Note), Velocity, Length, Why));
+		if (Log) Log->Add(FString::Printf(TEXT("%.3f,%s,%d,%.3f,%.2f,%s"), At, VoiceKind == 0 || VoiceKind == 3 || VoiceKind == 5 ? TEXT("piano") : VoiceKind == 1 ? TEXT("glass") : TEXT("low voice"), int32(Note), Velocity, Length, Why));
 	}
 
 	// Lay a phrase over the chords beneath it. Long notes and downbeats take chord tones; the rest stay in the key.
@@ -1420,7 +1428,9 @@ struct FNocturne::FImpl
 	// ---- v2: the tide ----
 
 	struct FBand { float Low[2] = {}, Mid[2] = {}; };
-	FBand Hum[6], Sand[3];
+	FBand Hum[6], Sand[2];
+	struct FScrape { float Age = 1e9f, Long = 1, Level = 0, Pan = 0; } Scrapes[14];   // single small movements of stone and sand
+	float NextScrape = 0, Dark[2] = {};
 	float HumGain[6] = {}, Drift = 0, Shear = 0, Stone = -1, Rustle[2] = {}, Rustle2[2] = {};
 	uint32 TideNoise = 90210;
 	int32 Phrases = 0, Asked = 0;
@@ -1468,7 +1478,7 @@ struct FNocturne::FImpl
 			const float Arc = .84f + .24f * FMath::Sin(PI * (I + .7f) / (Line.Num() + .4f)) - (bEnd ? .10f : 0.f);
 			// Higher keys speak more easily, so they are touched more lightly.
 			const float Touch = Soft * Arc * (1.f - .008f * FMath::Max(0, Line[I] - 57));
-			Play(At + When, 3, float(Line[I]), Touch, bEnd ? 7.f : bStone ? 5.5f : 6.5f, FMath::Clamp((Line[I] - 57) * .016f, -.35f, .35f), bAnswers ? TEXT("answer") : TEXT("question"));
+			Play(At + When, 5, float(Line[I]), Touch, bEnd ? 7.f : bStone ? 5.5f : 6.5f, FMath::Clamp((Line[I] - 57) * .016f, -.35f, .35f), bAnswers ? TEXT("answer") : TEXT("question"));
 			if (bEnd) break;
 			if (bWater) When += I < Line.Num() - 2 ? .20 + .06 * I + .10 * R.FRand() : 1.1 + .7 * R.FRand();
 			else When += (I == Line.Num() - 2 ? 2.5 : 1.7) + 1.0 * R.FRand();
@@ -1496,14 +1506,16 @@ struct FNocturne::FImpl
 
 		// Water noise held at the root and fifth: D and A under the stone, G and D under the sea. D never leaves.
 		static const float Notes6[6] = { 26, 38, 45, 31, 43, 50 };
-		const float Part[6] = { .46f, .80f, .58f * Stone, .55f * (1 - Stone), .62f * (1 - Stone), .24f };
+		const float Part[6] = { .27f, .80f, .58f * Stone, .55f * (1 - Stone), .62f * (1 - Stone), .24f };
 		float FL[256] = {}, FR[256] = {};
 		if (In.Layers & 1) for (int32 K = 0; K < 6; ++K)
 		{
 			const float F = Hz(Notes6[K]), Width = F / 9.f;
 			// White noise through a narrow band loses level with the width, so put it back.
 			const float Level = FMath::Sqrt(3.f * float(Rate) * .5f / (HALF_PI * Width));
-			const float Swell = 1.f + .13f * FMath::Sin(Drift * Tau / (37.f + 11.f * K) + K * 1.9f);
+			// Each tone breathes at its own pace, between 15 and 35 s, so the whole never repeats.
+			static const float Breath[6] = { 33.f, 23.f, 17.f, 29.f, 21.f, 15.f };
+			const float Swell = 1.f + .30f * FMath::Sin(Drift * Tau / Breath[K] + K * 1.9f);
 			const float To = .0068f * Part[K] * Swell * Level, From = HumGain[K];
 			const float G = FMath::Tan(PI * F * float(Dt));
 			for (int32 I = 0; I < N; ++I)
@@ -1514,34 +1526,51 @@ struct FNocturne::FImpl
 			}
 			HumGain[K] = To;
 		}
-		// Two gentle steps down above 420 Hz keep it warm, with no hiss.
-		const float Dull = 1.f - FMath::Exp(-Tau * 420.f * float(Dt));
+		// Two gentle steps down keep it warm. They open and close every 27 s, like pressure passing overhead.
+		const float Dull = 1.f - FMath::Exp(-Tau * (250.f + 150.f * FMath::Sin(Drift * Tau / 27.f + .8f)) * float(Dt));
 		for (int32 I = 0; I < N; ++I) for (int32 C = 0; C < 2; ++C)
 		{
 			Warm[C] += Dull * ((C ? FR : FL)[I] - Warm[C]); Warm2[C] += Dull * (Warm[C] - Warm2[C]);
 			(C ? DR : DL)[I] += Warm2[C]; (C ? WR : WL)[I] += .10f * Warm2[C];
 		}
 
-		// Silt: soft hiss broken up by a slow flutter, with single grains in it. Stone is lower and drier than sand.
+		// Silt: stone and sand shifting under water. A dark murmur, and over it single soft scrapes that each swell and fade.
 		if (In.Layers & 2)
 		{
-			auto Loud = [](float S) { return FMath::Pow(FMath::Clamp((S - .35f) / 1.6f, 0.f, 1.3f), 1.25f); };
+			// It levels off early, so hard shear never climbs over the piano.
+			auto Loud = [](float S) { const float X = FMath::Max(0.f, (S - .35f) / 1.6f); return X / (.55f + X); };
 			const float A = Loud(Was), B = Loud(Shear);
-			const float Pan = .35f * FMath::Sin(Drift * Tau / 71.f), GL = FMath::Sqrt(.5f - .5f * Pan) * 1.414f, GR = FMath::Sqrt(.5f + .5f * Pan) * 1.414f;
-			const float F[3] = { FMath::Tan(PI * FMath::Lerp(520.f, 320.f, Stone) * float(Dt)), FMath::Tan(PI * FMath::Lerp(1150.f, 680.f, Stone) * float(Dt)), FMath::Tan(PI * FMath::Lerp(2400.f, 1500.f, Stone) * float(Dt)) };
-			const float Flutter = 1.f - FMath::Exp(-Tau * 9.f * float(Dt)), Often = float(Dt) * (150.f + 1400.f * B);
+			const float F[2] = { FMath::Tan(PI * FMath::Lerp(260.f, 190.f, Stone) * float(Dt)), FMath::Tan(PI * FMath::Lerp(560.f, 400.f, Stone) * float(Dt)) };
+			const float Flutter = 1.f - FMath::Exp(-Tau * 2.5f * float(Dt)), Shade = 1.f - FMath::Exp(-Tau * 800.f * float(Dt));
 			for (int32 I = 0; I < N; ++I)
 			{
-				const float Gain = .017f * FMath::Lerp(A, B, float(I) / N);
+				const float Level = FMath::Lerp(A, B, float(I) / N), Gain = .0187f * Level;
+				NextScrape -= float(Dt);
+				if (NextScrape <= 0)
+				{
+					NextScrape = (.05f + .10f * (.5f + .5f * Grit())) / (.25f + Level);
+					FScrape* Free = nullptr;
+					for (FScrape& G : Scrapes) if (G.Age >= G.Long) { Free = &G; break; }
+					if (Free) { Free->Age = 0; Free->Long = .07f + .22f * FMath::Square(.5f + .5f * Grit()); Free->Level = .35f + .65f * (.5f + .5f * Grit()); Free->Pan = .7f * Grit(); }
+				}
+				float Env[2] = {};
+				for (FScrape& G : Scrapes) if (G.Age < G.Long)
+				{
+					// Quick to start and slower to go, with no edge at either end.
+					const float X = G.Age / G.Long, E = 6.75f * X * FMath::Square(1.f - X) * G.Level;
+					Env[0] += E * (1.f - G.Pan); Env[1] += E * (1.f + G.Pan);
+					G.Age += float(Dt);
+				}
 				float O[2];
 				for (int32 C = 0; C < 2; ++C)
 				{
 					Rustle[C] += Flutter * (Grit() - Rustle[C]); Rustle2[C] += Flutter * (Rustle[C] - Rustle2[C]);
-					const float Open = FMath::Clamp(.62f + 22.f * Rustle2[C], .12f, 1.5f);
-					const float X = Grit(), Hit = .5f + .5f * Grit() < Often ? 4.f * Grit() : 0.f;
-					O[C] = (Pass(Sand[0], C, F[0], 1.3f, X) * 1.0f + Pass(Sand[1], C, F[1], 1.1f, X + Hit) * .8f + Pass(Sand[2], C, F[2], .9f, X + Hit) * .16f) * Open * Gain;
+					const float Open = FMath::Clamp(.55f + 30.f * Rustle2[C], .25f, 1.f), X = Grit();
+					const float Sound = Pass(Sand[0], C, F[0], .9f, X) * .55f * Open + Pass(Sand[1], C, F[1], .8f, X) * .62f * Env[C];
+					Dark[C] += Shade * (Sound - Dark[C]);
+					O[C] = Dark[C] * Gain;
 				}
-				DL[I] += O[0] * GL; DR[I] += O[1] * GR; WL[I] += .22f * O[0]; WR[I] += .22f * O[1];
+				DL[I] += O[0]; DR[I] += O[1]; WL[I] += .20f * O[0]; WR[I] += .20f * O[1];
 			}
 		}
 	}
