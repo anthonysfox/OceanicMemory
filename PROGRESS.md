@@ -1,6 +1,18 @@
+# v2.1, Phase 2 — Matter That Moves
+
+Branch `v2-monolith`. Run `.\LivingCurrent.cmd v2`. Ran without Anthony present, after the review stop was lifted. Four rounds of changes, the agreed limit. Not a clean pass: the gaps below went into Phase 3.
+
+- **Rebuilt in the audit:** the first version failed its own review (pale stone in two lumps, a blurred relief, a ragged sheet halfway). The monolith is now one long charcoal body with beds draped at four scales. The relief is overlapping terraced sheets curled by two travelling eddies. Sharp shadows and hollows are read from the forms themselves. The seabed now opens from the middle, so the frame never shows its edge.
+- **Measured offscreen** on the RTX 3080, 3840 × 2160, 60 fps cap, 599 frames each: GPU mean 6.3 ms and worst 9.4 (monolith), 7.2 and 9.2 (relief), 6.6 and 9.0 (held halfway).
+- **Steadiness:** across eight consecutive 4K frames at a 60 fps step, about 5,600 pixels of 8.3 million blink by more than 20 levels in the monolith, 51,000 in the relief and under 70 halfway.
+- **The change between forms:** sampled every 5 s for 110 s in both directions. The largest one-frame difference rises and falls smoothly, with no spike.
+- **Quiet ground:** 75% of the relief was at or below 40/255 in the seed 71 still at 213 s, one round before the last.
+- **Inspected in stills:** both modes and the halfway state at 4K, seeds 20 and 42 at 1080p, both directions of the change at 720p. Not watched live.
+- **Open:** no grains cover the canyon floor, so the water behind shows through it. Seed 20 at 160 s then looks like a mouth. Late arrivals form sprouts around the body that can look like legs.
+
 # v2.1, Phase 1 — Real Grains in Space
 
-Branch `v2-monolith`. Run `.\LivingCurrent.cmd v2`. Waiting for Anthony's verdict on the 4K captures. Phase 2 has not started.
+Passed Anthony's review. Saved in `36d4cdb`.
 
 - **Built:** 1.4M opaque lit beads and 200,000 silt grains in a real volume, replacing the height surface. A 128³ density volume is rebuilt every displayed frame for shadow and occlusion. Grayscale is locked. The old renderer is saved in `f785caa`.
 - **Measured offscreen** on the RTX 3080, 3840 × 2160, 60 fps cap, 599 frames each: GPU mean 6.2 ms and worst 7.6 (monolith), 6.2 and 7.5 (relief), 6.0 and 8.0 (held halfway between). Drawing the grains is the largest part, 2.6 to 3.1 ms. Native fullscreen has not been timed.

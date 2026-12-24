@@ -572,7 +572,7 @@ void ACurrentHUD::DrawHUD()
 	}
 }
 
-// v2. One second of simulation is one second of viewing. Phase 1: grains hold still forms that drift, with no sound and no color.
+// v2. One second of simulation is one second of viewing. Phase 2: water moves both forms. No sound and no color yet.
 void ACurrentHUD::DrawTidal(int32 W, int32 H)
 {
 	if (Music) { Music->Stop(); Music->DestroyComponent(); Music = nullptr; MusicFor = FIntVector(0, 0, 0); }
@@ -596,14 +596,19 @@ void ACurrentHUD::DrawTidal(int32 W, int32 H)
 
 	FTidalFrame F = FTidalFrame::Read();
 	int32 Every = 300, Until = 900, Pulse = -1, ReviewFps = 30;
+	if (Frame == 0 && (bReview || bProfile)) FParse::Value(FCommandLine::Get(), TEXT("StartAt="), TidalClock);
 	if (bReview)
 	{
 		FParse::Value(FCommandLine::Get(), TEXT("Every="), Every);
 		FParse::Value(FCommandLine::Get(), TEXT("Until="), Until);
 		FParse::Value(FCommandLine::Get(), TEXT("PulseFrame="), Pulse);
 		FParse::Value(FCommandLine::Get(), TEXT("ReviewFps="), ReviewFps);
-		if (Frame == 0) FParse::Value(FCommandLine::Get(), TEXT("StartAt="), TidalClock);
 		if (++Frame == Pulse) PulseAt = TidalClock;
+		// -MorphAt=frame -MorphTo=1|2 presses a key during a review.
+		int32 MorphAt = -1, MorphTo = 2;
+		FParse::Value(FCommandLine::Get(), TEXT("MorphAt="), MorphAt);
+		FParse::Value(FCommandLine::Get(), TEXT("MorphTo="), MorphTo);
+		if (Frame == MorphAt) { Epoch->Set(MorphTo, ECVF_SetByConsole); F.Epoch = MorphTo; }
 	}
 	const double Wall = bReview ? 1.0 / FMath::Max(1, ReviewFps) : FMath::Min(.1, double(GetWorld()->GetDeltaSeconds()));
 	const double Delta = bPaused ? 0.0 : Wall * F.TimeScale;
@@ -612,7 +617,7 @@ void ACurrentHUD::DrawTidal(int32 W, int32 H)
 
 	const float Goal = F.WeightOverride >= 0 ? F.WeightOverride : F.Epoch == 1 ? 1.f : F.Epoch == 2 ? 0.f : FTidalFrame::Breath(TidalClock);
 	// A forced epoch still arrives as a slow change, never a cut.
-	MonolithWeight = MonolithWeight < 0 ? Goal : FMath::FInterpConstantTo(MonolithWeight, Goal, float(Delta), 1.f / 14.f);
+	MonolithWeight = MonolithWeight < 0 ? Goal : FMath::FInterpConstantTo(MonolithWeight, Goal, float(Delta), 1.f / FTidalFrame::MorphSeconds());
 	F.Weight = FMath::SmoothStep(0.f, 1.f, MonolithWeight);
 	F.Delta = Delta;
 	F.Clock = TidalClock;
@@ -655,9 +660,11 @@ void ACurrentHUD::DrawTidal(int32 W, int32 H)
 	{
 		const float Fps = 1.f / FMath::Max(1e-4f, FApp::GetDeltaTime());
 		const float Gpu = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
-		const FString Text = FString::Printf(TEXT("%.1f fps   GPU %.2f ms   %dx%d\n%s   monolith %.2f   t %.0f s%s\ngrain %.2f   bed %.4f   pulse %.2f"), Fps, Gpu, W, H,
+		const FTidalGesture G = FTidalGesture::At(TidalClock, F.Seed);
+		const FString Pace = G.Resting() ? FString::Printf(TEXT("Resting, %.0f of %.0f s"), G.Age - G.Active, G.Rest) : FString::Printf(TEXT("Moving, %.0f of %.0f s"), G.Age, G.Active);
+		const FString Text = FString::Printf(TEXT("%.1f fps   GPU %.2f ms   %dx%d\n%s   monolith %.2f   t %.0f s%s\n%s   rift %.2f\ngrain %.2f   bed %.4f   pulse %.2f"), Fps, Gpu, W, H,
 			F.WeightOverride >= 0 ? TEXT("Weight override") : F.Epoch == 1 ? TEXT("Abyssal Monolith") : F.Epoch == 2 ? TEXT("Tidal Relief") : TEXT("Breathing cycle"),
-			F.Weight, TidalClock, bPaused ? TEXT("   paused") : TEXT(""), F.GrainSize, F.BedLuminance, F.Impulse);
+			F.Weight, TidalClock, bPaused ? TEXT("   paused") : TEXT(""), *Pace, G.Rift, F.GrainSize, F.BedLuminance, F.Impulse);
 		DrawText(Text, FLinearColor(.35f, .38f, .38f), W * .02f, H * .03f, GEngine->GetMediumFont(), H / 1080.f);
 	}
 	if (bProfile && !bReview && ++Frame == 800) FPlatformMisc::RequestExit(false);

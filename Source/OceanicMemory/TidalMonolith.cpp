@@ -11,8 +11,10 @@
 namespace
 {
 TAutoConsoleVariable<int32> EpochVar(TEXT("r.Oceanic.Epoch"), 3, TEXT("1 Abyssal Monolith, 2 Tidal Relief, 3 the breathing cycle."));
-TAutoConsoleVariable<float> WeightVar(TEXT("r.Oceanic.MonolithWeightOverride"), -1.f, TEXT("0-1 holds the blend between epochs. -1 leaves it to r.Oceanic.Epoch."));
-TAutoConsoleVariable<float> TimeVar(TEXT("r.Oceanic.TimeScale"), 1.f, TEXT("Speed of everything. The simulation step stays 1/30 s."));
+TAutoConsoleVariable<float> WeightVar(TEXT("r.Oceanic.MonolithWeightOverride"), -1.f, TEXT("0-1 moves to that blend between the epochs and holds it. -1 leaves it to r.Oceanic.Epoch."));
+TAutoConsoleVariable<float> MorphVar(TEXT("r.Oceanic.MorphSeconds"), 90.f, TEXT("Seconds a full change between the epochs takes when asked for by key or setting, 10-600."));
+TAutoConsoleVariable<float> HalfVar(TEXT("r.Oceanic.HalfLifeSeconds"), 1200.f, TEXT("Seconds for a buried ridge to lose half its height, 30-7200."));
+TAutoConsoleVariable<float> TimeVar(TEXT("r.Oceanic.TimeScale"), 1.f, TEXT("Speed of everything, 0-8. The simulation step stays 1/30 s."));
 TAutoConsoleVariable<int32> GrainsVar(TEXT("r.Oceanic.Grains"), 1400000, TEXT("Body grains, 100000-2000000. Changing it starts again."));
 TAutoConsoleVariable<int32> SiltVar(TEXT("r.Oceanic.Silt"), 200000, TEXT("Trailing silt grains, 0-400000. Changing it starts again."));
 TAutoConsoleVariable<float> GrainSizeVar(TEXT("r.Oceanic.GrainSize"), 1.f, TEXT("Grain radius multiplier, 0.4-3."));
@@ -33,15 +35,21 @@ DECLARE_GPU_STAT(OMTidalShade);
 DECLARE_GPU_STAT(OMTidalResolve);
 DECLARE_GPU_STAT(OMTidalSilt);
 
-enum ETidalStage { TShape, TPlace, TStep, TDeposit, TFilterX, TFilterY, TFilterZ, THalve, TLight, TShade, TResolve, TFinish, TStageCount };
+DECLARE_GPU_STAT(OMTidalWater);
+DECLARE_GPU_STAT(OMTidalForms);
+DECLARE_GPU_STAT(OMTidalSkin);
+
+enum ETidalStage { TWater, TDivergence, TPressure, TProject, TCarry, TBathymetry, TSeabed, TForm, TPlace, TStep, TSilt, TDeposit, TFilterX, TFilterY, TFilterZ, THalve, TLight, TSkin, TSmooth, TShade, TResolve, TFinish, TStageCount };
 
 struct FMonolithGrain { FVector3f Pos; float Mass; FVector3f Vel; float StrataDepth, Strain, PigmentId, Size, Seed; };
-struct FGrainHome { FVector3f Mono; uint32 MonoN; FVector3f Relief; uint32 ReliefN; };
+struct FGrainHome { FVector3f Mono; uint32 MonoN; FVector2f Cell; float Share, Back; };
 static_assert(sizeof(FMonolithGrain) == 48 && sizeof(FGrainHome) == 32, "Must match TidalMonolith.usf");
 
 // Loose parameters shared by every pass.
 BEGIN_SHADER_PARAMETER_STRUCT(FTidalCommon, )
 	SHADER_PARAMETER(int32, D)
+	SHADER_PARAMETER(int32, N)
+	SHADER_PARAMETER(int32, Stride)
 	SHADER_PARAMETER(uint32, Population)
 	SHADER_PARAMETER(uint32, Bodies)
 	SHADER_PARAMETER(uint32, Silt)
@@ -54,6 +62,12 @@ BEGIN_SHADER_PARAMETER_STRUCT(FTidalCommon, )
 	SHADER_PARAMETER(float, DisplayDelta)
 	SHADER_PARAMETER(float, Weight)
 	SHADER_PARAMETER(float, Impulse)
+	SHADER_PARAMETER(float, Stir)
+	SHADER_PARAMETER(float, HalfLife)
+	SHADER_PARAMETER(FVector4f, Rift)
+	SHADER_PARAMETER(FVector4f, RiftB)
+	SHADER_PARAMETER(FVector4f, Wave)
+	SHADER_PARAMETER(FVector4f, WaveB)
 	SHADER_PARAMETER(FVector4f, Key)
 	SHADER_PARAMETER(FVector4f, View)
 	SHADER_PARAMETER(FIntPoint, OutSize)
@@ -68,6 +82,7 @@ BEGIN_SHADER_PARAMETER_STRUCT(FTidalCommon, )
 	SHADER_PARAMETER(float, HasHistory)
 	SHADER_PARAMETER(float, Fade)
 	SHADER_PARAMETER_SAMPLER(SamplerState, LinearSampler)
+	SHADER_PARAMETER_SAMPLER(SamplerState, WaterSampler)
 END_SHADER_PARAMETER_STRUCT()
 
 class FTidalCS : public FGlobalShader
@@ -84,17 +99,27 @@ class FTidalCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<FGrainHome>, HomesOut)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, MassIn)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, MassOut)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Shape)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Water)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Pressure)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Divergence)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Carried)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Form)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, Bathymetry)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, Seabed)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Density)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Density2)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, Density4)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, LightVolume)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture3D<float4>, Out3x4)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture3D<float2>, Out3)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float2>, Out2)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float>, Out1)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture3D<float>, Scalar)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GBufferA)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GBufferB)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GBufferC)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneZ)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SkinZ)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, Lit)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, History)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, Out4)
@@ -134,7 +159,7 @@ FTidalFrame FTidalFrame::Read()
 	FTidalFrame F;
 	F.Epoch = FMath::Clamp(EpochVar.GetValueOnGameThread(), 1, 3);
 	F.WeightOverride = FMath::Min(1.f, WeightVar.GetValueOnGameThread());
-	F.TimeScale = FMath::Clamp(TimeVar.GetValueOnGameThread(), 0.f, 60.f);
+	F.TimeScale = FMath::Clamp(TimeVar.GetValueOnGameThread(), 0.f, 8.f);
 	F.Count = FMath::Clamp(GrainsVar.GetValueOnGameThread(), 100000, 2000000);
 	F.SiltCount = FMath::Clamp(SiltVar.GetValueOnGameThread(), 0, 400000);
 	F.GrainSize = FMath::Clamp(GrainSizeVar.GetValueOnGameThread(), .4f, 3.f);
@@ -144,8 +169,48 @@ FTidalFrame FTidalFrame::Read()
 	F.BedLuminance = FMath::Clamp(BedVar.GetValueOnGameThread(), 0.f, .1f);
 	F.Exposure = FMath::Clamp(ExposureVar.GetValueOnGameThread(), .1f, 4.f);
 	F.Sheen = FMath::Clamp(SheenVar.GetValueOnGameThread(), 0.f, 2.f);
+	F.HalfLife = FMath::Clamp(HalfVar.GetValueOnGameThread(), 30.f, 7200.f);
 	F.NewFrame = FMath::Clamp(NewFrameVar.GetValueOnGameThread(), .05f, 1.f);
 	return F;
+}
+
+float FTidalFrame::MorphSeconds() { return FMath::Clamp(MorphVar.GetValueOnGameThread(), 10.f, 600.f); }
+
+namespace
+{
+// A steady number in 0-1 for one gesture.
+float Dice(uint32 Seed, int32 Index, int32 Which)
+{
+	return FRandomStream(int32(HashCombineFast(HashCombineFast(GetTypeHash(Seed), GetTypeHash(Index)), GetTypeHash(Which)))).GetFraction();
+}
+}
+
+FTidalGesture FTidalGesture::At(double Seconds, uint32 Seed)
+{
+	FTidalGesture G;
+	// The piece opens a little way into its first gesture.
+	double T = FMath::Max(0.0, Seconds) + 16.0;
+	for (;; ++G.Index)
+	{
+		const double Length = 211.0 * (1.0 + .25 * FMath::Sin(G.Index * 2.399 + Seed * .37));
+		G.Rest = 60.f + 30.f * Dice(Seed, G.Index, 1);
+		G.Active = float(Length) - G.Rest;
+		if (T < Length) break;
+		T -= Length;
+	}
+	G.Age = float(T);
+	auto Ease = [](float A, float B, float X) { return FMath::SmoothStep(A, B, X); };
+	auto Open = [&](float Age) { return Ease(.02f, .42f, Age / G.Active) * (1.f - Ease(.12f, .82f, (Age - G.Active) / G.Rest)); };
+	const float R = (G.Age - G.Active) / G.Rest;
+	G.Stir = .2f + .8f * Ease(0, 14, G.Age) * (1.f - Ease(G.Active - 20.f, G.Active, G.Age));
+	G.Rift = Open(G.Age);
+	G.RiftSpeed = (Open(G.Age + .5f) - Open(G.Age - .5f)) * G.Active * .25f;
+	// The front slows as it comes in and stops before the rest begins.
+	const float A = FMath::Min(1.f, G.Age / G.Active);
+	G.Front = FMath::Lerp(-1.75f, .10f + .45f * Dice(Seed, G.Index, 2), 1.f - FMath::Pow(1.f - A, 1.7f));
+	G.Crest = Ease(0, 22, G.Age) * (1.f - Ease(.30f, 1.f, R));
+	G.Imprint = .004f + .05f * Ease(.70f, 1.f, A);
+	return G;
 }
 
 float FTidalFrame::Breath(double Seconds)
@@ -178,8 +243,30 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 	const float Azimuth = float(FMath::Fmod(F.Clock / 1151.0, 1.0) * 2.0 * UE_DOUBLE_PI) + 2.45f;
 	const float Elevation = FMath::DegreesToRadians(FMath::Lerp(18.f, 32.f, F.Weight));
 
+	constexpr int32 Cube = 96;
+	const FIntPoint BedSize(2048, 1152);
+	const FIntVector FormSize(224, 144, 128);
+	FTidalGesture G;
+	float Open = 0;
+	auto Tell = [&]()
+	{
+		G = FTidalGesture::At(Clock, Seed);
+		// On the way to the seabed the canyon keeps widening and does not heal.
+		Open = FMath::Max(G.Rift, FMath::SmoothStep(0.f, .5f, 1.f - F.Weight) * 1.15f);
+		if (Canyon < 0 || Open < .01f) Canyon = G.Index;
+	};
+	Tell();
+
 	auto Common = [&](FTidalCommon& A, int32 Set)
 	{
+		A.N = Cube; A.Stride = 1; A.Stir = G.Stir; A.HalfLife = F.HalfLife;
+		// Each canyon runs down across the face from one shoulder, never level.
+		const float From = Dice(Seed, Canyon, 11) < .62f ? -1.f : 1.f, Fall = FMath::DegreesToRadians(FMath::Lerp(20.f, 40.f, Dice(Seed, Canyon, 4)));
+		A.Rift = FVector4f(From * FMath::Lerp(.66f, .92f, Dice(Seed, Canyon, 3)), From < 0 ? .34f : .20f, From < 0 ? -Fall : UE_PI + Fall * .8f, Open);
+		A.RiftB = FVector4f(10.f * Dice(Seed, Canyon, 5), G.RiftSpeed, G.RiftSpeed, FMath::Lerp(-.55f, .55f, Dice(Seed, Canyon, 6)));
+		// Fronts come from very different sides from one gesture to the next.
+		A.Wave = FVector4f(G.Front, G.Crest, float(FMath::Fmod(-.75 + G.Index * 2.399 + .5 * Dice(Seed, G.Index, 7), 2.0 * UE_DOUBLE_PI)), 3.f + 37.f * Dice(Seed, G.Index, 8));
+		A.WaveB = FVector4f(FMath::Lerp(-.45f, .45f, Dice(Seed, G.Index, 9)), FMath::Lerp(1.05f, 1.45f, Dice(Seed, G.Index, 10)), G.Imprint, .006f * G.Stir);
 		A.D = Side; A.Population = Count[Set]; A.Bodies = Count[0]; A.Silt = Set; A.Initial = 0; A.RandomSeed = Seed; A.FrameIndex = Frames;
 		A.Time = float(Clock); A.Dt = float(Tick); A.Fraction = float(Remainder * Tick); A.DisplayDelta = float(F.Delta);
 		A.Weight = F.Weight; A.Impulse = F.Impulse;
@@ -191,6 +278,7 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 		A.ContactShadow = F.ContactShadow; A.BedLuminance = F.BedLuminance; A.Exposure = F.Exposure; A.Sheen = F.Sheen;
 		A.NewFrame = F.NewFrame; A.HasHistory = 0; A.Fade = F.Fade;
 		A.LinearSampler = TStaticSamplerState<SF_Trilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+		A.WaterSampler = TStaticSamplerState<SF_Trilinear, AM_Wrap, AM_Wrap, AM_Clamp>::GetRHI();
 	};
 	auto Make = [&](int32 Set = 0)
 	{
@@ -202,7 +290,7 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 	{
 		FTidalCS::FPermutationDomain P;
 		P.Set<FTidalCS::FStage>(Stage);
-		static const TCHAR* Names[] = { TEXT("Shape"), TEXT("Place"), TEXT("Step"), TEXT("Deposit"), TEXT("FilterX"), TEXT("FilterY"), TEXT("FilterZ"), TEXT("Halve"), TEXT("Light"), TEXT("Shade"), TEXT("Resolve"), TEXT("Finish") };
+		static const TCHAR* Names[] = { TEXT("Water"), TEXT("Divergence"), TEXT("Pressure"), TEXT("Project"), TEXT("Carry"), TEXT("Bathymetry"), TEXT("Seabed"), TEXT("Form"), TEXT("Place"), TEXT("Step"), TEXT("Silt"), TEXT("Deposit"), TEXT("FilterX"), TEXT("FilterY"), TEXT("FilterZ"), TEXT("Halve"), TEXT("Light"), TEXT("Skin"), TEXT("Smooth"), TEXT("Shade"), TEXT("Resolve"), TEXT("Finish") };
 		FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Tidal.%s", Names[Stage]), TShaderMapRef<FTidalCS>(Shaders, P), A, Groups);
 	};
 	auto Cells = [](int32 S) { return FIntVector(S / 4); };
@@ -217,18 +305,48 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 		return Graph.CreateTexture(FRDGTextureDesc::Create2D(Out, Format, FClearValueBinding::Transparent, TexCreate_ShaderResource | Extra), Name);
 	};
 
-	FRDGTextureRef ShapeTex;
+	auto Plane = [&](FIntPoint Size, EPixelFormat Format, const TCHAR* Name)
+	{
+		return Graph.CreateTexture(FRDGTextureDesc::Create2D(Size, Format, FClearValueBinding::None, TexCreate_ShaderResource | TexCreate_UAV), Name);
+	};
+	auto Solid = [&](const TCHAR* Name)
+	{
+		return Graph.CreateTexture(FRDGTextureDesc::Create3D(FormSize, PF_FloatRGBA, FClearValueBinding::None, TexCreate_ShaderResource | TexCreate_UAV), Name);
+	};
+	const FIntVector FormGroups = FormSize / 4;
+	const FIntVector BedGroups = FComputeShaderUtils::GetGroupCount(BedSize, FIntPoint(8, 8));
+
+	FRDGTextureRef WaterTex, PressTex, CarryTex, FormTex, BathyTex, BedTex;
 	FRDGBufferRef Grain[2] = {}, Home[2] = {};
 	const int32 Sets = Count[1] > 0 ? 2 : 1;
+	auto MakeForms = [&]()
+	{
+		// The seabed also steers the water, so it is kept up to date in both epochs.
+		auto* P = Make();
+		P->Bathymetry = BathyTex; P->Carried = CarryTex; P->Out4 = Graph.CreateUAV(BedTex = Plane(BedSize, PF_A32B32G32R32F, TEXT("Tidal.Seabed")));
+		Run(TSeabed, P, BedGroups);
+		P = Make();
+		P->Carried = CarryTex; P->Out3x4 = Graph.CreateUAV(FormTex = Solid(TEXT("Tidal.Form")));
+		Run(TForm, P, FormGroups);
+	};
 	if (bReset)
 	{
-		ShapeTex = Volume(Side, PF_G32R32F, TEXT("Tidal.Shape"));
+		AddClearUAVPass(Graph, Graph.CreateUAV(WaterTex = Volume(Cube, PF_FloatRGBA, TEXT("Tidal.Water"))), FVector4f(0, 0, 0, 0));
+		AddClearUAVPass(Graph, Graph.CreateUAV(PressTex = Volume(Cube, PF_R32_FLOAT, TEXT("Tidal.Pressure"))), 0.f);
+		AddClearUAVPass(Graph, Graph.CreateUAV(CarryTex = Volume(Cube, PF_FloatRGBA, TEXT("Tidal.Carried"))), FVector4f(0, 0, 0, 0));
+		auto* Blank = Plane(BedSize, PF_G32R32F, TEXT("Tidal.Bathymetry"));
+		AddClearUAVPass(Graph, Graph.CreateUAV(Blank), 0.f);
 		auto* P = Make();
-		P->Out3 = Graph.CreateUAV(ShapeTex);
-		Run(TShape, P, Cells(Side));
-		Graph.QueueTextureExtraction(ShapeTex, &Shape);
+		P->Common.Initial = 1; P->Bathymetry = Blank; P->Carried = CarryTex;
+		P->Out2 = Graph.CreateUAV(BathyTex = Plane(BedSize, PF_G32R32F, TEXT("Tidal.Bathymetry")));
+		Run(TBathymetry, P, BedGroups);
+		MakeForms();
 	}
-	else ShapeTex = Graph.RegisterExternalTexture(Shape);
+	else
+	{
+		WaterTex = Graph.RegisterExternalTexture(Water); PressTex = Graph.RegisterExternalTexture(Pressure); CarryTex = Graph.RegisterExternalTexture(Carried);
+		FormTex = Graph.RegisterExternalTexture(Form); BathyTex = Graph.RegisterExternalTexture(Bathymetry); BedTex = Graph.RegisterExternalTexture(Seabed);
+	}
 	for (int32 Set = 0; Set < Sets; ++Set)
 	{
 		if (!bReset)
@@ -242,32 +360,67 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 		Grains[Set] = Graph.ConvertToExternalBuffer(Grain[Set]);
 		Homes[Set] = Graph.ConvertToExternalBuffer(Home[Set]);
 		auto* P = Make(Set);
-		P->Shape = ShapeTex; P->GrainsOut = Graph.CreateUAV(Grain[Set]); P->HomesOut = Graph.CreateUAV(Home[Set]);
+		P->Form = FormTex; P->GrainsOut = Graph.CreateUAV(Grain[Set]); P->HomesOut = Graph.CreateUAV(Home[Set]);
 		Run(TPlace, P, PerGrain(Set));
 	}
+	auto MoveGrains = [&](bool bInitial)
+	{
+		RDG_EVENT_SCOPE_STAT(Graph, OMTidalGrains, "Tidal.Grains");
+		for (int32 Set = 0; Set < Sets; ++Set)
+		{
+			auto* P = Make(Set);
+			P->Common.Initial = bInitial;
+			P->Water = WaterTex; P->Carried = CarryTex; P->Form = FormTex; P->Seabed = BedTex;
+			P->GrainsOut = Graph.CreateUAV(Grain[Set]);
+			if (!Set) P->HomesOut = Graph.CreateUAV(Home[Set]);
+			Run(Set ? TSilt : TStep, P, PerGrain(Set));
+		}
+	};
+	if (bReset) MoveGrains(true);
 
 	Remainder += F.Delta / Tick;
 	const int32 Steps = FMath::Min(4, int32(Remainder));
-	// Nothing accumulates in Phase 1, so a fast clock may skip ahead.
-	if (Remainder - Steps > 1.0) Clock += FMath::FloorToDouble(Remainder - Steps) * Tick;
+	// A stall is dropped, not caught up: the water has to live through every step.
 	Remainder = FMath::Fmod(Remainder - Steps, 1.0);
+	for (int32 I = 0; I < Steps; ++I)
 	{
-		RDG_EVENT_SCOPE_STAT(Graph, OMTidalGrains, "Tidal.Grains");
-		bool bInitial = bReset;
-		for (int32 I = 0; I < Steps || bInitial; ++I)
+		Clock += Tick;
+		Tell();
 		{
-			Clock += Tick;
-			for (int32 Set = 0; Set < Sets; ++Set)
+			RDG_EVENT_SCOPE_STAT(Graph, OMTidalWater, "Tidal.Water");
+			auto* P = Make();
+			auto* Pushed = Volume(Cube, PF_FloatRGBA, TEXT("Tidal.Water"));
+			P->Water = WaterTex; P->Bathymetry = BathyTex; P->Out3x4 = Graph.CreateUAV(Pushed);
+			Run(TWater, P, Cells(Cube));
+			auto* Div = Volume(Cube, PF_R32_FLOAT, TEXT("Tidal.Divergence"));
+			P = Make(); P->Water = Pushed; P->Scalar = Graph.CreateUAV(Div);
+			Run(TDivergence, P, Cells(Cube));
+			for (int32 K = 0; K < 14; ++K)
 			{
-				auto* P = Make(Set);
-				P->Common.Initial = bInitial;
-				P->Homes = Graph.CreateSRV(Home[Set]); P->GrainsOut = Graph.CreateUAV(Grain[Set]);
-				Run(TStep, P, PerGrain(Set));
+				P = Make(); P->Pressure = PressTex; P->Divergence = Div;
+				P->Scalar = Graph.CreateUAV(PressTex = Volume(Cube, PF_R32_FLOAT, TEXT("Tidal.Pressure")));
+				Run(TPressure, P, Cells(Cube));
 			}
-			bInitial = false;
+			P = Make(); P->Water = Pushed; P->Pressure = PressTex;
+			P->Out3x4 = Graph.CreateUAV(WaterTex = Volume(Cube, PF_FloatRGBA, TEXT("Tidal.Water")));
+			Run(TProject, P, Cells(Cube));
+			P = Make(); P->Water = WaterTex; P->Carried = CarryTex;
+			P->Out3x4 = Graph.CreateUAV(CarryTex = Volume(Cube, PF_FloatRGBA, TEXT("Tidal.Carried")));
+			Run(TCarry, P, Cells(Cube));
 		}
+		{
+			RDG_EVENT_SCOPE_STAT(Graph, OMTidalForms, "Tidal.Forms");
+			auto* P = Make();
+			P->Bathymetry = BathyTex; P->Carried = CarryTex;
+			P->Out2 = Graph.CreateUAV(BathyTex = Plane(BedSize, PF_G32R32F, TEXT("Tidal.Bathymetry")));
+			Run(TBathymetry, P, BedGroups);
+			MakeForms();
+		}
+		MoveGrains(false);
+		++Frames;
 	}
-	++Frames;
+	Graph.QueueTextureExtraction(WaterTex, &Water); Graph.QueueTextureExtraction(PressTex, &Pressure); Graph.QueueTextureExtraction(CarryTex, &Carried);
+	Graph.QueueTextureExtraction(FormTex, &Form); Graph.QueueTextureExtraction(BathyTex, &Bathymetry); Graph.QueueTextureExtraction(BedTex, &Seabed);
 	if (F.bSkipImage)
 	{
 		History.SafeRelease();
@@ -292,7 +445,7 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 		{
 			auto* P = Make();
 			if (Axis == 0) P->MassIn = Graph.CreateSRV(Mass); else P->Density = Dense;
-			if (Axis == 2) P->Shape = ShapeTex;
+			if (Axis == 2) { P->Form = FormTex; P->Seabed = BedTex; }
 			Dense = Volume(Side, PF_R16F, TEXT("Tidal.Density"));
 			P->Scalar = Graph.CreateUAV(Dense);
 			Run(ETidalStage(TFilterX + Axis), P, Cells(Side));
@@ -358,12 +511,27 @@ void FTidalState::Render(FRDGBuilder& Graph, FRDGTextureRef Target, const FTidal
 		P->RenderTargets.DepthStencil = FDepthStencilBinding(Depth, ERenderTargetLoadAction::EClear, ERenderTargetLoadAction::ENoAction, FExclusiveDepthStencil::DepthWrite_StencilNop);
 		Draw(0, P, TStaticBlendState<>::GetRHI(), TStaticDepthStencilState<true, CF_LessEqual>::GetRHI());
 	}
+	FRDGTextureRef Skin;
+	{
+		RDG_EVENT_SCOPE_STAT(Graph, OMTidalSkin, "Tidal.Skin");
+		const FIntPoint Half = FIntPoint::DivideAndRoundUp(Out, 2);
+		const FIntVector HalfGroups = FComputeShaderUtils::GetGroupCount(Half, FIntPoint(8, 8));
+		auto* P = Make();
+		P->SceneZ = Depth; P->Out1 = Graph.CreateUAV(Skin = Plane(Half, PF_R32_FLOAT, TEXT("Tidal.Skin")));
+		Run(TSkin, P, HalfGroups);
+		for (int32 Stride : { 1, 2, 3 })
+		{
+			P = Make(); P->Common.Stride = Stride; P->SkinZ = Skin;
+			P->Out1 = Graph.CreateUAV(Skin = Plane(Half, PF_R32_FLOAT, TEXT("Tidal.Skin")));
+			Run(TSmooth, P, HalfGroups);
+		}
+	}
 	auto* Lit = Picture(PF_FloatRGBA, TexCreate_UAV, TEXT("Tidal.Lit"));
 	{
 		RDG_EVENT_SCOPE_STAT(Graph, OMTidalShade, "Tidal.Shade");
 		auto* P = Make();
-		P->GBufferA = A; P->GBufferB = B; P->GBufferC = C; P->SceneZ = Depth;
-		P->Density = Dense; P->Density4 = Dense4; P->LightVolume = LightTex; P->Out4 = Graph.CreateUAV(Lit);
+		P->GBufferA = A; P->GBufferB = B; P->GBufferC = C; P->SceneZ = Depth; P->SkinZ = Skin;
+		P->Density = Dense; P->Density4 = Dense4; P->LightVolume = LightTex; P->Form = FormTex; P->Seabed = BedTex; P->Out4 = Graph.CreateUAV(Lit);
 		Run(TShade, P, Screen);
 	}
 	auto* Kept = Picture(PF_FloatRGBA, TexCreate_UAV, TEXT("Tidal.History"));

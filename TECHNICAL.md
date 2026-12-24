@@ -2,18 +2,19 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
-## v2.1 (Phase 1)
+## v2.1 (Phase 2)
 
 `om.Mode 8` runs `TidalMonolith.usf` through `FTidalState::Render`. Old modes are untouched, and world rendering is off only in this mode.
 
-- **Once per seed:** Shape writes a hidden core that blocks light. Place settles every grain on the monolith's and the relief's surface and stores both homes with their normals.
-- **Each 1/30 s:** Step moves the grains toward home plus a slow swell. Drawing carries them forward between ticks.
-- **Each frame:** Deposit into 128³, three blurs, two halvings, Light (shadow and openness), opaque beads into a G-buffer, Shade, Resolve, silt, then Finish with dithering. Silt is drawn after Resolve and never enters its history.
+- **Each 1/30 s:** the 96³ fluid (Water, Divergence, 14 Pressure steps, Project), Carry (how far the fluid has displaced matter), Bathymetry (2048 × 1152 `RG32F` memory of old waves), Seabed (the relief's height and overhang), Form (224 × 144 × 128 signed distance of the monolith and its rift), then Step for body grains and Silt. Place sets the grains on the surface at the start.
+- **Each frame:** Deposit into 128³, three blurs, two halvings, Light (shadow and openness), opaque beads into a G-buffer, Skin and Smooth (large-scale normals from the filtered half-size depth), Shade, Resolve, silt, then Finish with dithering. Silt never enters the history.
+- **Movements:** `FTidalGesture` gives each one about 211 s, varied by 25%, and ends it with 60 to 90 s of rest. The rift stays where it opened until it has closed. At most four ticks run per frame, so time lost in a stall is dropped.
+- **Bathymetry decay:** `exp(-ln(2) * dt / HalfLife)`.
 - **G-buffer:** each pixel's own bead normal, radius and grain seed, then motion with the surface normal. `MacroNormalBlend` mixes the two normals.
 - **Launch:** `v2 [1|2|3] ["name=value,name=value"]` is native 4K60. `v2-1080` is a window, `v2review` saves one 4K still offscreen at 30 s, `v2profile` records 720 frames to CSV in `%LOCALAPPDATA%\UnrealEngine\5.9\Saved\Profiling\CSV` and exits.
-- **Keys:** `1` monolith, `2` relief, `3` breathing cycle, `Space` pause, `R` pulse, `S` PNG to Saved/OceanicCaptures, `H` overlay, `P` toggles `stat unit` and writes one `ProfileGPU` table to Saved/Logs/V2.log. `G` only reports that grayscale is locked.
-- **Settings:** `r.Oceanic.` Epoch, MonolithWeightOverride, TimeScale, Grains, Silt, GrainSize, MacroNormalBlend, ShadowDensity, ContactShadow, BedLuminance, Exposure, Sheen, NewFrame, Grayscale. Changing Grains or Silt starts the piece again.
-- **Review arguments:** `-CurrentReview -StartAt= -Every= -Until= -Burst= -PulseFrame= -ReviewFps= -CaptureTag=`. Set the mode with `-dpcvars=om.Mode=8,...`, since `-ExecCmds` arrives after the first frame.
+- **Keys:** `1` monolith, `2` relief, `3` breathing cycle, `Space` pause, `R` pulse, `S` PNG to Saved/OceanicCaptures, `H` overlay with the time, moving or resting, and how far the rift is open, `P` toggles `stat unit` and writes one `ProfileGPU` table to Saved/Logs/V2.log. `G` only reports that grayscale is locked.
+- **Settings:** `r.Oceanic.` Epoch, MonolithWeightOverride, MorphSeconds (90), HalfLifeSeconds (1200), TimeScale (0 to 8), Grains, Silt, GrainSize, MacroNormalBlend, ShadowDensity, ContactShadow, BedLuminance, Exposure, Sheen, NewFrame, Grayscale. Changing Grains or Silt starts the piece again.
+- **Review arguments:** `-CurrentReview -StartAt= -Every= -Until= -Burst= -PulseFrame= -ReviewFps= -CaptureTag= -MorphAt=frame -MorphTo=1|2`. Set the mode with `-dpcvars=om.Mode=8,...`, since `-ExecCmds` arrives after the first frame.
 
 ## Live keys
 

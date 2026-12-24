@@ -28,3 +28,6 @@ Desktop.ini
 Study/
 *.mp4
 *.zip
+
+# Visual targets, kept locally
+Docs/References/
