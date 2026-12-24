@@ -28,6 +28,34 @@ if /i "%~1"=="build" (
     call "%UE_ROOT%\Engine\Build\BatchFiles\Build.bat" OceanicMemoryEditor Win64 Development "-Project=%PROJECT%" -WaitMutex -NoHotReloadFromIDE -NoUBA
     exit /b
 )
+rem v2. Usage: v2 [1 monolith, 2 relief, 3 cycle] [extra cvars as "name=value,name=value"]
+set "V2="
+for %%P in (v2 v2-1080 v2review v2profile) do if /i "%~1"=="%%P" set "V2=1"
+if not defined V2 goto :notv2
+set "EPOCH=3"
+for %%E in (1 2 3) do if "%~2"=="%%E" set "EPOCH=%%E"
+set "V2CVARS=om.Mode=8,r.Oceanic.Epoch=%EPOCH%,r.VSync=0,r.AntiAliasingMethod=0,gc.TimeBetweenPurgingPendingKillObjects=1800"
+rem cmd splits plain arguments at "=" and ",", so the settings are read from the whole line.
+set "V2LINE=%*"
+set "V2LINE=%V2LINE:"=%"
+set "V2EXTRA="
+for /f "tokens=1,2*" %%A in ("%V2LINE%") do set "V2EXTRA=%%C"
+if defined V2EXTRA set "V2CVARS=%V2CVARS%,%V2EXTRA%"
+set "RES=-fullscreen -ResX=3840 -ResY=2160"
+if /i "%~1"=="v2-1080" set "RES=-windowed -ResX=1920 -ResY=1080"
+if /i "%~1"=="v2review" set "RES=-windowed -ResX=3840 -ResY=2160"
+set "VIEW=-game %RES% -ForceRes -NoSplash -NoSound -NoScreenMessages -NoLiveCoding -ini:Engine:[/Script/Engine.UserInterfaceSettings]:bAllowHighDPIInGameMode=True"
+if /i "%~1"=="v2review" (
+    "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" %VIEW% -CurrentReview -Every=900 -Until=900 -CaptureTag=v2-%EPOCH% -RenderOffscreen -unattended -NoCrashDialog -NoAnalytics "-dpcvars=%V2CVARS%" -AbsLog="%~dp0Saved\Logs\V2Review%EPOCH%.log"
+    exit /b
+)
+if /i "%~1"=="v2profile" (
+    "%UE_BIN%\UnrealEditor.exe" "%PROJECT%" %VIEW% -CurrentProfile -csvCaptureFrames=720 -csvCompression=0 -NoAnalytics "-dpcvars=%V2CVARS%" -ExecCmds="t.MaxFPS 60,r.GPUCsvStatsEnabled 1" -AbsLog="%~dp0Saved\Logs\V2Profile%EPOCH%.log"
+    exit /b
+)
+"%UE_BIN%\UnrealEditor.exe" "%PROJECT%" %VIEW% "-dpcvars=%V2CVARS%" -ExecCmds="t.MaxFPS 60" -AbsLog="%~dp0Saved\Logs\V2.log"
+exit /b
+:notv2
 set "MODE=0"
 set "EARTH="
 for %%P in (earth earth60 earth120 earth1080 earthprofile earthreview earthlong) do if /i "%~1"=="%%P" set "EARTH=1"

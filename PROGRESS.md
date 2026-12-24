@@ -1,3 +1,45 @@
+# v2, Phase 1 — Matter Before Color
+
+Branch `v2-monolith`. Run `.\LivingCurrent.cmd v2`. The first three 4K reviews failed. The fourth pass below is waiting for review. Phase 2 has not started.
+
+**Fourth pass** (`Shaders/TidalMonolith.usf` and two defaults in `TidalMonolith.cpp`)
+
+- **Changed:** coarse grain over the whole monolith, a lighter relief, thin stepped ledges in bundles along the folds, and one wide rift with faint cracks. `SplatScale` is now 0.667 and `BedLuminance` 0.012.
+- **Loop and scar:** both were small cracks from the same noise term, not a grid fault. Cracks may now only run one way, so neither can form there.
+- **Measured** on the RTX 3080, native 3840 × 2160 fullscreen, 60 fps cap, 599 frames each, `SplatScale 0.667`: GPU mean 10.6 ms and worst 11.9 (monolith), 9.1 and 10.3 (relief), 11.0 and 12.5 (halfway between). Halfway peaked at 14.8 ms until the splat stopped writing zeros.
+- **Values at 4K:** at 213 s, 52% of the relief is at or below 40/255 (was 90%). Monolith fine contrast at 63 s is 0.128 (was 0.036, by our own measure).
+- **Inspected:** both 4K stills, three later moments of each mode and three moments of the change to monolith at 1080p. The bed shows no banding.
+- **Checks:** `bookmark`, `bookmark017` and `repeatable` pass. The other thirteen were last run on the first pass.
+- **Still weak:** late in the change to monolith, grains leave a bare patch near the middle. The forms look overlaid halfway. The rift can split into several pieces or curve back on itself. At some later moments the monolith touches the bottom of the frame, and faint rings show in the relief's quiet ground. Not watched live.
+
+**Third pass** (`Shaders/TidalMonolith.usf` only)
+
+- **Changed:** the relief gathers into one main S-fold with quiet ground around it. Grain and sheen follow height, so low ground is calmer. The monolith sits lower and smaller, and its far flank fades into haze. Bright dots at the shadow edges are gone from the two reported spots.
+- **Measured**, same conditions as below: GPU mean 10.8 ms and worst 12.6 (monolith), 11.0 and 12.1 (relief), 11.3 and 12.9 (halfway between).
+- **Values at 4K:** relief at 146 s has 70% of pixels at or below 25/255, 69% in one connected area. On four sampled rows the monolith's right flank at 45 s averages 13 to 38/255 until it fades into the 9 to 10/255 bed. Fracture cores are about 3/255.
+- **Inspected:** both 4K stills at full frame, three later moments of each mode and three moments of the change to monolith at 1080p. The bed shows no banding.
+- **Checks:** `bookmark`, `bookmark017` and `repeatable` pass. The other thirteen were last run on the first pass.
+- **Still weak:** at some later moments the monolith touches or crosses the bottom of the frame. During the change to monolith the old relief leaves a ragged faint outline, and halfway through the forms look overlaid. Faint rings still appear in the relief's quiet ground. Not watched live.
+
+**Second pass**
+
+- **Changed:** charcoal monolith with one rounded volume, a grainy soft outline and faint haze behind it. Fewer, larger relief folds with dark hollows. Sheen default 0.25. Grain now holds through bright crests, shadows continue past the frame, and the contour lines and pits are gone.
+- **Measured**, same conditions as below: GPU mean 10.9 ms and worst 12.1 in both modes, 11.3 and 12.6 halfway between.
+- **Values at 4K:** relief at 122 s has 38% of pixels at or below 25/255. The monolith's 99th percentile fell from 151 to 99 and its peak from 195 to 169.
+- **Bed:** no flat steps. A 384 × 960 strip stays within 0.2 display steps of a smooth gradient.
+- **Checks:** `bookmark`, `bookmark017` and `repeatable` pass. The other thirteen were last run before this pass.
+- **Still weak:** a small ring in the relief at 6 minutes, a small flat patch late in the change to monolith, and overlaid forms halfway through a change. Not watched live.
+
+**First pass**
+
+- **Built:** 1.4M grains splatted into a height surface, filtered, lit from the side with shadows and occlusion, and steadied over time at native 4K. Grayscale is locked. The forms and their motion are provisional.
+- **Measured** on the RTX 3080, native 3840 × 2160 fullscreen, 60 fps cap, 599 frames each: GPU mean 10.6 ms and worst 11.7 (monolith), 10.6 and 11.8 (relief), 11.0 and 12.5 (halfway between). With `SplatScale 0.667`, 12.8 and 13.9 on the monolith. The splat pass alone takes about 7.7 ms.
+- **Inspected in stills:** both epochs at 4K after 40 s, the monolith and relief at several later times at 1080p, the pulse, and both directions of the change between them. After aligning for movement, neighboring 4K frames differ by about 1 to 2 display steps.
+- **Live:** every key but `1` in a 1080p window, then `1` and `S` at native 4K. These were scripted key presses. Nobody has sat and watched it.
+- **Corrected along the way:** slits at the monolith's edge, pits while matter thins, relief folds that closed into eye shapes, and straight shear lines near the frame's sides.
+- **Still weak:** halfway through a change the two forms look overlaid. A fracture can still close into a small loop.
+- **Renderer settings:** virtual shadows, ray tracing, distance fields, Lumen, Substrate and skin cache shaders are off for the whole project. All sixteen checks pass on this build, and 006 and 017 still match their bookmarks.
+
 # Prototype 025 — One Life, First Pass
 
 Run `.\LivingCurrent.cmd 025`. Anthony asked for something more cohesive than six landscapes, that tells a story, with a new palette for each life. References: Refik Anadol and Maxim Zhestkov.

@@ -2,6 +2,7 @@
 #include "LivingMatter.h"
 #include "LiquidMemory.h"
 #include "PigmentMemory.h"
+#include "TidalMonolith.h"
 #include "LiveKeys.h"
 #include "Nocturne.h"
 #include "Camera/CameraActor.h"
@@ -22,6 +23,9 @@
 #include "RHIStaticStates.h"
 #include "ShaderParameterStruct.h"
 #include "UnrealClient.h"
+#include "DynamicRHI.h"
+#include "HAL/FileManager.h"
+#include "Misc/Paths.h"
 
 namespace
 {
@@ -130,9 +134,11 @@ struct FCurrentState
 	bool bMatterHistory = false;
 	FLiquidState Fluid;
 	FPigmentState Pigment;
+	FTidalState Tidal;
 
 	void Render(FRHICommandListImmediate& Cmd, FRHITexture* Target, const FCurrentFrame& Frame)
 	{
+		Tidal = FTidalState{};
 		FRDGBuilder Graph(Cmd);
 		auto* Destination = RegisterExternalTexture(Graph, Target, TEXT("Current.Output"));
 		if (Frame.Matter.Mode == 7)
@@ -322,6 +328,9 @@ void ACurrentHUD::DrawHUD()
 		Image->UpdateResourceImmediate(true);
 	}
 	UGameViewportClient* GVC = GEngine ? GEngine->GameViewport : nullptr;
+	// v2 draws no world, so the engine need not render its empty one.
+	const bool bTidal = FLivingMatter::ReadControls().Mode == 8;
+	if (GVC) GVC->bDisableWorldRendering = bTidal;
 	FViewport* VP = GVC ? GVC->Viewport : nullptr;
 	const FIntPoint CanvasSize(W, H);
 	const FIntPoint TargetSize(Image->SizeX, Image->SizeY);
@@ -361,6 +370,11 @@ void ACurrentHUD::DrawHUD()
 		LastTargetSize = TargetSize;
 		LastViewportSize = ViewportSize;
 		LastLoggedPass = PigmentNow.Pass;
+	}
+	if (bTidal)
+	{
+		DrawTidal(W, H);
+		return;
 	}
 	// Fixed steps make seed comparisons independent of presentation rate.
 	// In cadence capture, use live display delta during warm-up and exact display cadence during the PNG burst so disk I/O stalls do not inflate Delta.
@@ -556,4 +570,100 @@ void ACurrentHUD::DrawHUD()
 		FParse::Value(FCommandLine::Get(), TEXT("Until="), Until);
 		if (Frame == (Until > 0 ? Until + 10 : bProbe ? 375 : bSpot ? 370 : bClip ? 550 : bCycle ? 16810 : bLong ? 9010 : 1810)) FPlatformMisc::RequestExit(false);
 	}
+}
+
+// v2. One second of simulation is one second of viewing. Phase 1: provisional forms, no sound, no color.
+void ACurrentHUD::DrawTidal(int32 W, int32 H)
+{
+	if (Music) { Music->Stop(); Music->DestroyComponent(); Music = nullptr; MusicFor = FIntVector(0, 0, 0); }
+	Keys.Reset();
+	static IConsoleVariable* Epoch = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Oceanic.Epoch"));
+	auto Pressed = [&](const FKey& Key) { return !bReview && PlayerOwner && PlayerOwner->WasInputKeyJustPressed(Key); };
+	if (Pressed(EKeys::One)) Epoch->Set(1, ECVF_SetByConsole);
+	if (Pressed(EKeys::Two)) Epoch->Set(2, ECVF_SetByConsole);
+	if (Pressed(EKeys::Three)) Epoch->Set(3, ECVF_SetByConsole);
+	if (Pressed(EKeys::G)) UE_LOG(LogTemp, Display, TEXT("Grayscale is locked until Phase 3"));
+	if (Pressed(EKeys::SpaceBar)) bPaused = !bPaused;
+	if (Pressed(EKeys::R)) PulseAt = TidalClock;
+	if (Pressed(EKeys::H)) bOverlay = !bOverlay;
+	// Same as typing both in the console: timings on screen, and one GPU breakdown in the log.
+	if (Pressed(EKeys::P) && GEngine)
+	{
+		GEngine->Exec(GetWorld(), TEXT("stat unit"));
+		GEngine->Exec(GetWorld(), TEXT("ProfileGPU"));
+	}
+	const bool bSave = Pressed(EKeys::S);
+
+	FTidalFrame F = FTidalFrame::Read();
+	int32 Every = 300, Until = 900, Pulse = -1, ReviewFps = 30;
+	if (bReview)
+	{
+		FParse::Value(FCommandLine::Get(), TEXT("Every="), Every);
+		FParse::Value(FCommandLine::Get(), TEXT("Until="), Until);
+		FParse::Value(FCommandLine::Get(), TEXT("PulseFrame="), Pulse);
+		FParse::Value(FCommandLine::Get(), TEXT("ReviewFps="), ReviewFps);
+		if (Frame == 0) FParse::Value(FCommandLine::Get(), TEXT("StartAt="), TidalClock);
+		if (++Frame == Pulse) PulseAt = TidalClock;
+	}
+	const double Wall = bReview ? 1.0 / FMath::Max(1, ReviewFps) : FMath::Min(.1, double(GetWorld()->GetDeltaSeconds()));
+	const double Delta = bPaused ? 0.0 : Wall * F.TimeScale;
+	TidalClock += Delta;
+	TidalShown += Wall;
+
+	const float Goal = F.WeightOverride >= 0 ? F.WeightOverride : F.Epoch == 1 ? 1.f : F.Epoch == 2 ? 0.f : FTidalFrame::Breath(TidalClock);
+	// A forced epoch still arrives as a slow change, never a cut.
+	MonolithWeight = MonolithWeight < 0 ? Goal : FMath::FInterpConstantTo(MonolithWeight, Goal, float(Delta), 1.f / 14.f);
+	F.Weight = FMath::SmoothStep(0.f, 1.f, MonolithWeight);
+	F.Delta = Delta;
+	F.Clock = TidalClock;
+	F.Seed = uint32(CVarCurrentSeed.GetValueOnGameThread());
+	const float Since = float(TidalClock - PulseAt);
+	F.Impulse = FMath::SmoothStep(0.f, 7.f, Since) * (1.f - FMath::SmoothStep(16.f, 48.f, Since));
+	F.Fade = bReview ? 1.f : FMath::SmoothStep(0.f, 5.f, float(TidalShown));
+	// -Burst=n saves that many consecutive frames ending at each capture.
+	int32 Burst = 1;
+	FParse::Value(FCommandLine::Get(), TEXT("Burst="), Burst);
+	const int32 ToGo = bReview ? (Every - Frame % Every) % Every : 0;
+	const bool bCapture = bReview && ToGo < Burst && Frame <= Until;
+	// The temporal pass needs the frames before a still, as live playback has.
+	F.bSkipImage = bReview && ToGo > Burst + 45;
+
+	FTextureRenderTargetResource* Resource = Image->GameThread_GetRenderTargetResource();
+	ENQUEUE_RENDER_COMMAND(DrawTidalFrame)([Keep = State, Resource, F](FRHICommandListImmediate& Cmd)
+	{
+		if (Keep->Pigment.Velocity) Keep->Pigment = FPigmentState{};
+		FRDGBuilder Graph(Cmd);
+		auto* Destination = RegisterExternalTexture(Graph, Resource->GetRenderTargetTexture(), TEXT("Tidal.Output"));
+		Keep->Tidal.Render(Graph, Destination, F);
+		Graph.SetTextureAccessFinal(Destination, ERHIAccess::SRVMask);
+		Graph.Execute();
+	});
+	DrawTexture(Image, 0, 0, W, H, 0, 0, 1, 1, FLinearColor::White, BLEND_Opaque);
+
+	if (bSave)
+	{
+		// The overlay is left out of the frame being saved.
+		const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("OceanicCaptures"));
+		IFileManager::Get().MakeDirectory(*Folder, true);
+		const FString Name = Folder / FString::Printf(TEXT("Tidal_%s_w%03d_%dx%d_t%05d.png"), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")), FMath::RoundToInt(F.Weight * 100), W, H, int32(TidalClock));
+		FScreenshotRequest::RequestScreenshot(Name, false, false);
+		UE_LOG(LogTemp, Display, TEXT("Saving %s"), *Name);
+	}
+	else if (bOverlay)
+	{
+		const float Fps = 1.f / FMath::Max(1e-4f, FApp::GetDeltaTime());
+		const float Gpu = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+		const FString Text = FString::Printf(TEXT("%.1f fps   GPU %.2f ms   %dx%d\n%s   monolith %.2f   t %.0f s%s\nsurface %.3f   bed %.4f   pulse %.2f"), Fps, Gpu, W, H,
+			F.WeightOverride >= 0 ? TEXT("Weight override") : F.Epoch == 1 ? TEXT("Abyssal Monolith") : F.Epoch == 2 ? TEXT("Tidal Relief") : TEXT("Breathing cycle"),
+			F.Weight, TidalClock, bPaused ? TEXT("   paused") : TEXT(""), F.SplatScale, F.BedLuminance, F.Impulse);
+		DrawText(Text, FLinearColor(.35f, .38f, .38f), W * .02f, H * .03f, GEngine->GetMediumFont(), H / 1080.f);
+	}
+	if (bProfile && !bReview && ++Frame == 800) FPlatformMisc::RequestExit(false);
+	if (bCapture)
+	{
+		FString Tag = TEXT("v2");
+		FParse::Value(FCommandLine::Get(), TEXT("CaptureTag="), Tag);
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Tidal_%s_%dx%d_%05d.png"), *Tag, W, H, Frame), false, false);
+	}
+	if (bReview && Frame == Until + 10) FPlatformMisc::RequestExit(false);
 }

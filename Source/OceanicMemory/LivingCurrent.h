@@ -23,6 +23,8 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+	void DrawTidal(int32 W, int32 H);
+
 	UPROPERTY(Transient)
 	TObjectPtr<class UTextureRenderTarget2D> Image;
 
@@ -35,6 +37,12 @@ private:
 
 	TSharedPtr<struct FCurrentState, ESPMode::ThreadSafe> State;
 	double Elapsed = 0;
+
+	// v2
+	double TidalClock = 0, PulseAt = -1000, TidalShown = 0;
+	float MonolithWeight = -1;
+	bool bPaused = false, bOverlay = false;
+
 	double Accumulator = 0;
 	double ReviewStart = 0;
 	float FocalRatio = 0;

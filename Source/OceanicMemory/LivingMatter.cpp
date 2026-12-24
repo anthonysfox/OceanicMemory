@@ -8,7 +8,7 @@
 
 namespace
 {
-TAutoConsoleVariable<int32> ModeVar(TEXT("om.Mode"), 0, TEXT("0 Current, 1 Living Matter, 2 Indigo, 3 Nacre, 4 Liquid Memory, 5 Turbulence, 6 Cinematic, 7 Granular Pigment."));
+TAutoConsoleVariable<int32> ModeVar(TEXT("om.Mode"), 0, TEXT("0 Current, 1 Living Matter, 2 Indigo, 3 Nacre, 4 Liquid Memory, 5 Turbulence, 6 Cinematic, 7 Granular Pigment, 8 Abyssal Monolith and Tidal Relief (v2)."));
 TAutoConsoleVariable<int32> GridVar(TEXT("om.VolumeResolution"), 192, TEXT("Voxels per axis, 64-192."));
 TAutoConsoleVariable<int32> SamplesVar(TEXT("om.RaySteps"), 156, TEXT("Samples through the depth of the field, 32-256."));
 TAutoConsoleVariable<float> DensityVar(TEXT("om.Density"), 1.f, TEXT("Mass per tracer."));
@@ -99,7 +99,7 @@ IMPLEMENT_GLOBAL_SHADER(FMarchMatterCS, "/Project/LivingMatter.usf", "MarchMatte
 FLivingMatter FLivingMatter::ReadControls()
 {
 	FLivingMatter M;
-	M.Mode = FMath::Clamp(ModeVar.GetValueOnGameThread(), 0, 7);
+	M.Mode = FMath::Clamp(ModeVar.GetValueOnGameThread(), 0, 8);
 	M.Resolution = FMath::Clamp(GridVar.GetValueOnGameThread(), 64, 192);
 	M.Samples = FMath::Clamp(SamplesVar.GetValueOnGameThread(), 32, 256);
 	M.Radius = FMath::Clamp(RadiusVar.GetValueOnGameThread(), .25f, 1.6f);

@@ -2,6 +2,17 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
+## v2 (Phase 1)
+
+`om.Mode 8` runs `TidalMonolith.usf` through `FTidalState::Render`. Old modes are untouched, and world rendering is off only in this mode.
+
+- **Each 1/30 s:** Field (960 × 540 height, current and outline), a 320 × 180 count of grains with a near and a broad blur, then Step.
+- **Each frame:** Splat (atomic sums), Normalize, two blurs, a quarter-size height, ShadowAO, Composite at full size, Stabilize with dithering. The surface is `r.Oceanic.SplatScale` times the output, 0.667 by default.
+- **Launch:** `v2 [1|2|3] ["name=value,name=value"]` is native 4K60. `v2-1080` is a window, `v2review` saves one 4K still offscreen at 30 s, `v2profile` records 720 frames to CSV and exits.
+- **Keys:** `1` monolith, `2` relief, `3` breathing cycle, `Space` pause, `R` pulse, `S` PNG to Saved/OceanicCaptures, `H` overlay, `P` toggles `stat unit` and writes one `ProfileGPU` table to Saved/Logs/V2.log. `G` only reports that grayscale is locked.
+- **Settings:** `r.Oceanic.` Epoch, MonolithWeightOverride, TimeScale, Grains, SplatScale, BedLuminance, Exposure, Grain, Sheen, NewFrame, Grayscale.
+- **Review arguments:** `-CurrentReview -StartAt= -Every= -Until= -Burst= -PulseFrame= -ReviewFps= -CaptureTag=`. Set the mode with `-dpcvars=om.Mode=8,...`, since `-ExecCmds` arrives after the first frame.
+
 ## Live keys
 
 `-Logic=host[:port]` with 023 or 024 replaces the built-in sound with `FLiveKeys`, a thread that speaks Apple's network MIDI session protocol over two UDP sockets. It invites the Mac on the control port and the data port above it, keeps the clocks in step, and sends RTP MIDI without a recovery journal, so each release and pedal lift is sent twice, 100 ms apart. It looks the name up again and rejoins after a goodbye or 35 s without an answer. `FNocturne::Advance` runs the solo composer without synthesis and follows the same note and pedal rules as `WriteMidi`. The piece starts at the first connection. `Tests/logic_link.py` is a separate small client for trying the link. `Tests/check.py logic` compares what an independent receiver hears with the MIDI file. A key struck again is released 20 ms early in the file and at the new strike live.
