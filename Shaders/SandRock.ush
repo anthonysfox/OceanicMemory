@@ -39,7 +39,7 @@ float SandGone(float4 V, float3 P, Texture2D M, SamplerState MS, float4 Front)
 	float G = max(Front.x - V.y, Front.y - V.z), Grow = saturate(max(Front.x, Front.y) / 20);
 	// Near the wall it matters how it broke: lumps the size of a fist, in steps.
 	[branch] if (abs(G) < 26) { float C = M.SampleLevel(MS, P.zx / 61 + P.y * .0047 + .7, 3).r + M.SampleLevel(MS, P.xy / 44 + P.z * .0061 + .2, 3).b - 1; Crumb += .75 * C; }
-	return G + (13 * Crumb + 7 * (V.w - .5)) * Grow - .5;
+	return G + (12 * Crumb + 11 * (V.w - .5)) * Grow - .5;
 }
 // Goes on along Dir from a place on the crust. x: how far. y: 0 on the crust, 1 on an inner wall, 2 through to the water.
 float2 SandMarch(float3 P, float3 Dir, Texture3D V, SamplerState VS, Texture2D M, SamplerState MS, float4 Front)
@@ -129,11 +129,11 @@ float3 SandBody(float3 Local, float3 LocalN, float3 Paint, float Edge, float3 Vi
 		float3 Warm = lerp(Amber.rgb, Copper.rgb, saturate(.18 + 1.5 * (S2.r - .42)));
 		// Every chip has a shade of its own, from almost black to bright, or the beds would look painted on.
 		float Shade = saturate(.46 + 3.0 * (S.r - .5) + 2.0 * (S2.r - .5)), Pale = smoothstep(.55, .85, S2.b);
-		float3 Mineral = Cool * lerp(Teal.rgb * float3(.35, .55, .75), Teal.rgb * float3(.42, .36, .40) + .012, Shade) + Gold * lerp(Copper.rgb * .22, lerp(Warm * .52, Amber.rgb * .50 + float3(.10, .085, .045), Pale * .7), Shade) + Rust * Copper.rgb * lerp(.10, .62, Shade) + Vein * lerp(Copper.rgb, Amber.rgb, S.r) * .4;
+		float3 Mineral = Cool * lerp(Teal.rgb * float3(.35, .55, .75), Teal.rgb * float3(.42, .34, .38) + float3(.024, .016, .016), Shade) + Gold * lerp(Copper.rgb * .22, lerp(Warm * .52, Amber.rgb * .50 + float3(.10, .085, .045), Pale * .7), Shade) + Rust * lerp(Copper.rgb * float3(.10, .13, .2), Copper.rgb * float3(.42, .52, .6), Shade) + Vein * lerp(Copper.rgb, Amber.rgb, S.r) * .4;
 		float Body = saturate(Cool + Gold + Rust * .8 + Vein * .7);
 		// Dark seams and sand lying on the ledges break every bed.
 		float Break = SandTri(SandM, SandMS, P.zxy / 210 + .33, W.zxy, 2).r + .35 * (S2.r - .5);
-		float Seam = smoothstep(.24, .46, S.r + .30 * (S2.r - .5) + .25 * (Low + .1)) * smoothstep(.16, .40, S.b) * lerp(1, .35, smoothstep(.55, .85, S2.a) * .7) * smoothstep(.36, .47, Break);
+		float Seam = smoothstep(.24, .46, S.r + .30 * (S2.r - .5) + .25 * (Low + .1)) * smoothstep(.16, .40, S.b) * lerp(1, .35, smoothstep(.55, .85, S2.a) * .7) * smoothstep(.40, .50, Break);
 		float Lying = smoothstep(.55, .95, N.z) * smoothstep(.42, .60, M3.r + .5 * (S.r - .5));
 		float Rich = Body * Seam * (1 - .75 * Lying) * Which * (1 - .35 * Heart);
 		float3 Shale = lerp(Color * .75, Copper.rgb * .07 + Color * .3, smoothstep(30, 90, Deep) * .8);
@@ -146,7 +146,12 @@ float3 SandBody(float3 Local, float3 LocalN, float3 Paint, float Edge, float3 Vi
 	}
 	OutNormal = normalize(N + (Bump - N * dot(Bump, N) * .5) * Rock.y);
 	OutGlow = Color * Fill.rgb * lerp(.45, 1.2, .5 + .5 * N.z) * Open * Open * Reach;
-	if (Inner) { OutGlow = min(OutGlow + Color * float3(1.2, 1.0, .85) * .80 * Open * Open * lerp(1.15, .40, Heart) * (.45 + .35 * N.z - .2 * N.x), .2); Color *= Lit; }
+	if (Inner)
+	{
+		// Light thrown in from the opening. It falls on every chip separately, so the wall reads as broken rock even in shade.
+		float Face = saturate(dot(OutNormal, normalize(normalize(View) + float3(-.1, .25, .75))));
+		OutGlow = min(OutGlow * (.3 + Face) + Color * float3(1.2, 1.0, .85) * 2.1 * Face * Face * Open * Open * lerp(1.1, .32, Heart), .22); Color *= Lit;
+	}
 	return Color;
 #endif
 }

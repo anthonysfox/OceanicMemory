@@ -266,12 +266,14 @@ void ASandstoneStage::Ribbons(const FSandErosion& Now, const FTransform& At, flo
 				if (Data[E + 1].W < Now.Travel[1 - H]) continue;
 				const FVector P(Data[E].X, Data[E].Y, Data[E].Z), N(Data[E + 1].X, Data[E + 1].Y, Data[E + 1].Z);
 				const float Facing = float(At.TransformVectorNoScale(N) | Towards);
+				// Not from the narrow foot of the crack, where a thread of sand would look like lightning.
+				if (P.Z < -130) continue;
 				const float D = float(FVector::DistSquared(P, Anchor)) + 40000 * FMath::Square(1 - FMath::Max(Facing, -.2f));
 				if (D < Best) { Best = D; Pick = E; }
 			}
 		}
 		// They come and go, so that only some of them run at any time.
-		float Force = Pick < 0 ? 0.f : FMath::Clamp(.62f + .9f * float(FMath::Sin(Clock / (9.0 + 1.3 * (K % 5)) + K * 2.4)), 0.f, 1.f);
+		float Force = Pick < 0 ? 0.f : FMath::Clamp(.27f + 1.15f * float(FMath::Sin(Clock / (9.0 + 1.3 * (K % 5)) + K * 2.4)), 0.f, 1.f);
 		if (Pick >= 0)
 		{
 			const FVector4f P(Data[Pick].X, Data[Pick].Y, Data[Pick].Z, 1), N(Data[Pick + 1].X, Data[Pick + 1].Y, Data[Pick + 1].Z, 0);
@@ -466,15 +468,15 @@ void ASandstoneStage::Tick(float WorldDelta)
 	const float U = 1 - W, Gone = Ease(.60f, .74f, U), Break = Ease(0.f, .06f, U) * (1 - Gone);
 	const bool bBack = Goal > W + 1e-4f;
 	Homing = FMath::FInterpConstantTo(Homing, bBack && U > .02f ? 1.f : 0.f, float(Delta), .5f);
-	const float Going = FMath::Clamp(FMath::Max(FMath::Pow(FMath::Clamp(Speed / 2.6f, 0.f, 1.f), .55f) * Ease(4, 30, FMath::Max(Now.Travel[0] * Now.Fresh[0], Now.Travel[1] * Now.Fresh[1])) * (1 - Gone), Break), 0.f, 1.f);
+	const float Going = FMath::Clamp(FMath::Max(FMath::Pow(FMath::Clamp(Speed / 1.4f, 0.f, 1.f), .40f) * Ease(4, 30, FMath::Max(Now.Travel[0] * Now.Fresh[0], Now.Travel[1] * Now.Fresh[1])) * (1 - Gone), Break), 0.f, 1.f);
 	Ribbons(Now, At, Going, Homing * Ease(.10f, .30f, U) * (1 - Ease(.70f, .92f, U)), float(Delta), F);
 	const float Pulse = Ease(0, 4, float(Clock - PulseAt)) * (1 - Ease(9, 26, float(Clock - PulseAt)));
 	F.Eddies *= 1 + Pulse;
 	const float Return = Homing * Ease(.03f, .2f, U) * (1 - Ease(.70f, .92f, U));
 	const float Shed = Homing > 0 ? Return : Going;
-	F.Shed = FVector4f(Shed * (1 + .6f * Break), Shed * .42f, Homing > 0 ? 0.f : Shed, U * U * Ease(4, 16, Tide.Age) * (1 - F.Drain) * .5f);
+	F.Shed = FVector4f(Shed * (1 + .6f * Break), Shed * .27f, Homing > 0 ? 0.f : Shed, U * U * Ease(4, 16, Tide.Age) * (1 - F.Drain) * .5f);
 	F.Front = FVector4f(Now.Travel[0], Now.Travel[1], Homing, U);
-	const FVector Away = Right * (33 + 6 * FMath::Sin(Clock / 37.0)) + Up * (22 + 5 * FMath::Sin(Clock / 29.0)) - Ahead * 3, Down = Ahead * 95 + Right * 26 - Up * 6;
+	const FVector Away = Right * (28 + 5 * FMath::Sin(Clock / 37.0)) + Up * (22 + 5 * FMath::Sin(Clock / 29.0)) - Ahead * 3, Down = Ahead * 95 + Right * 26 - Up * 6;
 	F.Drift = FVector4f(FVector3f(FMath::Lerp(Away, Down, Ease(.05f, .45f, U))), 1 + 1.2f * Break);
 	Light(Clock, W, Now, At, F);
 	// The bed comes out of the dark as the body gives way.

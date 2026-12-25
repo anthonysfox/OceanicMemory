@@ -282,6 +282,7 @@ int32 USandstoneImportCommandlet::Main(const FString& Params)
 		bAll &= Texture(TEXT("T_Bands"), TC_VectorDisplacementmap, TA_Wrap) && Texture(TEXT("T_Wisps"), TC_Grayscale, TA_Clamp);
 		bAll &= Volume();
 	}
+	if (Only.Contains(TEXT("volume"))) bAll &= Volume();
 	if (Want(TEXT("materials"))) bAll &= Materials();
 	if (Want(TEXT("meshes")))
 	{

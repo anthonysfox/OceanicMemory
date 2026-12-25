@@ -20,6 +20,7 @@ from numba import njit, prange
 from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components
 from skimage.measure import marching_cubes
+from skimage.morphology import reconstruction
 
 OUT = Path(__file__).resolve().parent.parent / "Intermediate/OceanicV3"
 SEED = 71
@@ -238,12 +239,23 @@ def along(p, cols):
         out[i, 0] = c; out[i, 1] = own; out[i, 2] = a; out[i, 3] = b
     return out
 
+def moored(arrive, solid):
+    """Nothing may outlast the rock that holds it: a piece goes no later than its last bridge to the core that is still a hand wide."""
+    small = ndimage.binary_dilation(solid[::2, ::2, ::2], iterations=2); a = arrive[::2, ::2, ::2]; early = a.min() - 1
+    thin = np.where(small, ndimage.minimum_filter(np.where(small, a, 1e6), 7), early)
+    seed = np.full_like(thin, early); core = np.unravel_index(np.where(ndimage.binary_erosion(small, iterations=8), thin, early).argmax(), a.shape); seed[core] = thin[core]
+    held = np.minimum(a, ndimage.maximum_filter(reconstruction(seed, thin), 7)); lost = np.where(small, a - held, 0)
+    print(f"  {(lost > 6)[small].mean() * 100:.1f}% of the body would have been left hanging")
+    drop = ndimage.zoom(ndimage.maximum_filter(lost, 3), 2, order=1)[tuple(slice(0, n) for n in arrive.shape)]
+    return arrive - np.where(drop > 5, drop - 5, 0)
+
 def volume():
     t = time.time(); axes = [np.arange(a, b, VOX) + VOX / 2 for a, b in zip(LOW, HIGH)]
     v = field(*axes, columns())
     # Inside, the distance is measured again from the finished surface, so the beds follow the crust all the way down.
     deep = ndimage.distance_transform_edt(v[..., 0] < 0) * VOX
     v[..., 0] = np.where(v[..., 0] < -6, -np.maximum(deep - VOX * .5, 6), v[..., 0])
+    for k in (1, 2): v[..., k] = moored(v[..., k], v[..., 0] < 0)
     print(f"  volume {v.shape} in {time.time() - t:.0f} s, fronts end at {[float(v[..., k][v[..., 0] < 0].max()) for k in (1, 2)]}", flush=True)
     return v
 
@@ -260,6 +272,7 @@ def monolith():
     n = -n if np.einsum("ij,ij->i", n[:4000], p[:4000] - p.mean(0)).sum() < 0 else n
     p, f, n = clean(p, f, n); p = p * voxel + LOW
     occ, edge = openness(vol, LOW, voxel, p, n); extra = along(p, cols); f = wind(p, f, n)
+    for k in (1, 2): extra[:, 1 + k] = np.minimum(extra[:, 1 + k], ndimage.map_coordinates(v[..., k], ((p - LOW) / VOX - .5).T, order=1, mode="nearest"))
     color = np.stack([extra[:, 1] / 16., occ, extra[:, 0], edge], 1)
     save_mesh("Monolith", p, n, np.stack([p[:, 1], p[:, 2]], 1) / 240, color, f, np.zeros(len(f), np.uint8))
     print(f"  surface in {time.time() - t:.0f} s", flush=True)

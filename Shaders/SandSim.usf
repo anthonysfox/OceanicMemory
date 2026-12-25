@@ -176,14 +176,14 @@ float fold(float x) { float n = noise(float3(x, 0, WaveB.z * 3.7), 61); return 1
 	Out4[p] = float4(h, saturate(1 - sum / 3 * 1.9), lit, near / 2.2 + wide / 11);
 }
 #elif SAND_STAGE == AT_GRAINS
-static const uint Many = 146000;
-static const uint Ribbon = 100000;
-static const uint Grit = 140000;   // sand, then grit, then smoke
+static const uint Many = 166000;
+static const uint Ribbon = 120000;
+static const uint Grit = 160000;   // sand, then grit, then smoke
 float4 inside(float3 l) { return Body.SampleLevel(Smooth, saturate((l - BoxLow) / BoxSize), 0); }
 float3 toLocal(float3 w) { float3 d = w - float3(Rows[0].w, Rows[1].w, Rows[2].w); return Rows[0].xyz * d.x + Rows[1].xyz * d.y + Rows[2].xyz * d.z; }
 float3 turned(float3 l) { return float3(dot(Rows[0].xyz, l), dot(Rows[1].xyz, l), dot(Rows[2].xyz, l)); }
 float3 toWorld(float3 l) { return turned(l) + float3(Rows[0].w, Rows[1].w, Rows[2].w); }
-float3 flow(float3 p) { return Drift.xyz + curl(p / 260 + float3(0, 0, Time * .03)) * 13 * Drift.w + curl(p / 128 + float3(Time * .03, 3, 1)) * 15 * Drift.w + curl(p / 47 + float3(1, Time * .05, 3)) * 2.2 * Drift.w; }
+float3 flow(float3 p) { return Drift.xyz + curl(p / 260 + float3(0, 0, Time * .03)) * 11 * Drift.w + curl(p / 120 + float3(Time * .03, 3, 1)) * 19 * Drift.w + curl(p / 45 + float3(1, Time * .05, 3)) * 3 * Drift.w; }
 [numthreads(256, 1, 1)] void Main(uint id : SV_DispatchThreadID)
 {
 	if (id >= Many) return;
@@ -221,20 +221,21 @@ float3 flow(float3 p) { return Drift.xyz + curl(p / 260 + float3(0, 0, Time * .0
 	}
 	// A free grain waits its turn. The waiting time falls as more is shed.
 	float stone = kind == 0 ? Shed.x : kind == 1 ? Shed.y : Shed.z, water = kind == 1 ? 0 : Shed.w * (kind == 0 ? .10 : .8);
-	float pick = dice(key, 1), step = Dt / (kind == 2 ? .9 : kind == 1 ? 2.5 : 1.1);
+	float pick = dice(key, 1), step = Dt / (kind == 2 ? .9 : kind == 1 ? 2.5 : .55);
 	if (pick < stone * step)
 	{
 		float3 l, n; float bed = -1; float lives;
 		if (kind != 1)
 		{
-			uint k = uint(dice(key, 2) * 16); float4 s = Source[k];
-			if (dice(key, 3) > s.w) return;
+			// Only a few places run at a time. Sand that finds one closed tries the next, so those that run are thick with it.
+			uint k = uint(dice(key, 2) * 16), tries = 0; while (tries < 6 && dice(key + tries, 3) > Source[k].w) { k = (k + 5) & 15; ++tries; }
+			if (tries > 5) return; float4 s = Source[k];
 			// Let go along a short stretch of the edge, not at a point, so what leaves is a thin sheet. The water folds it into ribbons.
 			n = SourceN[k].xyz; float3 edge = normalize(cross(n, dice3(k, 70) - .5) + 1e-4), r = dice3(key, 4) - .5;
-			float wide = lerp(14, 46, dice(k, 71)) * (kind == 0 ? 1 : .6), spot = dice(key, 6) - .5; spot = sign(spot) * pow(abs(spot) * 2, kind == 0 ? 2.4 : 1.4) * .5;
+			float wide = lerp(9, 27, dice(k, 71)) * (kind == 0 ? 1 : .6), spot = dice(key, 6) - .5; spot = sign(spot) * pow(abs(spot) * 2, kind == 0 ? 2.4 : 1.4) * .5;
 			// Smoke leaves in three threads.
 			if (kind == 2) spot = (floor(dice(key, 6) * 3) - 1) * .45 + .05 * (dice(key, 10) - .5);
-			a.xyz = s.xyz + edge * spot * wide + r * lerp(1, 16, pow(dice(id, 5), 7)) + n * 2; b.xyz = n * 7 + Drift.xyz * .4;
+			a.xyz = s.xyz + edge * spot * wide + r * lerp(1, 13, pow(dice(id, 5), 8)) + n * 2; b.xyz = n * 7 + Drift.xyz * .4;
 			lives = kind == 0 ? lerp(3.5, 10.5, dice(key, 8)) : lerp(2.5, 5.5, dice(key, 8));
 		}
 		else
@@ -247,7 +248,7 @@ float3 flow(float3 p) { return Drift.xyz + curl(p / 260 + float3(0, 0, Time * .0
 			a.xyz = toWorld(at.xyz) + (dice3(key, 5) - .5) * 5; n = turned(to.xyz); b.xyz = n * lerp(6, 30, dice(key, 9)); bed = to.w; lives = lerp(4, 10, dice(key, 8));
 		}
 		float3 color = float3(.165, .142, .120) * lerp(.45, 1.4, dice(key, 11));
-		if (kind == 1) { float t = dice(key, 12); color = t < .22 ? float3(.10, .09, .085) : bed < 34 ? (t < .72 ? Teal.rgb : Amber.rgb) : bed < 95 ? (t < .74 ? Amber.rgb : t < .92 ? Copper.rgb * 1.4 : Teal.rgb) : (t < .55 ? Copper.rgb * 1.3 : Amber.rgb); }
+		if (kind == 1) { float t = dice(key, 12); color = t < .22 ? float3(.10, .09, .085) : bed < 34 ? (t < .72 ? Teal.rgb * .8 + .01 : Amber.rgb) : bed < 95 ? (t < .74 ? Amber.rgb : t < .92 ? Copper.rgb * 1.4 : Teal.rgb) : (t < .55 ? Copper.rgb * 1.3 : Amber.rgb); }
 		else if (kind == 0 && dice(key, 13) < .035) color = dice(key, 14) < .7 ? Amber.rgb * .8 : Teal.rgb;
 		if (kind == 2) color = float3(.066, .063, .061);
 		if (Front.z > 0 && kind != 2) { a.xyz += (dice3(key, 15) - .5) * 900 - float3(0, 0, 260) + Ahead.xyz * 420; lives *= .8; }

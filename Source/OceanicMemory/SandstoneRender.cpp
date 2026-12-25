@@ -26,7 +26,7 @@ DECLARE_GPU_STAT(OMSandDraw);
 DECLARE_GPU_STAT(OMSandFinish);
 
 const FIntPoint SeaSize(1536, 912);
-constexpr uint32 GrainCount = 146000, SmokeCount = 6000, MoteCount = 240;
+constexpr uint32 GrainCount = 166000, SmokeCount = 6000, MoteCount = 240;
 enum ESandStage { SPath, SVelocity, SDivergence, SPressure, SProject, SState, SPress, SOpen, SGrains, STally, SReadImage, SStageCount };
 
 BEGIN_SHADER_PARAMETER_STRUCT(FSandCommon, )
