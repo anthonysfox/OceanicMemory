@@ -186,7 +186,7 @@ void FSandShared::Simulate(FRDGBuilder& Graph)
 			auto* A = Make(); A->Course = C; A->Velocity = V; A->Out2 = Graph.CreateUAV(Pushed); Run(SVelocity, A, Groups);
 			auto* Div = Plane(PF_R32_FLOAT, TEXT("Sand.Divergence"));
 			A = Make(); A->Velocity = Pushed; A->Out1 = Graph.CreateUAV(Div); Run(SDivergence, A, Groups);
-			for (int32 I = 0; I < 14; ++I) { A = Make(); A->Pressure = P; A->Divergence = Div; A->Out1 = Graph.CreateUAV(P = Plane(PF_R32_FLOAT, TEXT("Sand.Pressure"))); Run(SPressure, A, Groups); }
+			for (int32 I = 0; I < (F.Weight > .02f ? 8 : 14); ++I) { A = Make(); A->Pressure = P; A->Divergence = Div; A->Out1 = Graph.CreateUAV(P = Plane(PF_R32_FLOAT, TEXT("Sand.Pressure"))); Run(SPressure, A, Groups); }
 			A = Make(); A->Velocity = Pushed; A->Pressure = P; A->Out2 = Graph.CreateUAV(V = Plane(PF_G16R16F, TEXT("Sand.Velocity"))); Run(SProject, A, Groups);
 			A = Make(); A->Course = C; A->Velocity = V; A->State = S; A->Out4 = Graph.CreateUAV(S = Plane(PF_A32B32G32R32F, TEXT("Sand.State"))); Run(SState, A, Groups);
 			A = Make(); A->Course = C; A->Velocity = V; A->State = S; A->Topo = H; A->Out4 = Graph.CreateUAV(H = Plane(PF_A32B32G32R32F, TEXT("Sand.Topo"))); Run(SPress, A, Groups);

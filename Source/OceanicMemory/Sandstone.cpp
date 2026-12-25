@@ -201,11 +201,13 @@ void ASandstoneStage::EndPlay(const EEndPlayReason::Type Reason)
 	Super::EndPlay(Reason);
 }
 
-// The body turns, leans and settles over 1877 s and 3613 s, and never stands the same way twice within a lifetime.
+// The body turns, leans and settles over 1877 s and 3613 s. Four hours hold almost exactly four of the longer one, which would
+// bring the opening pose back, so a third, unrelated period of 4451 s turns it away again.
 FTransform ASandstoneStage::Place(double T)
 {
 	const double A = (T - 60) / FOceanicChronometer::RegimeSeconds * UE_DOUBLE_TWO_PI, B = (T - 60) / FOceanicChronometer::EpochSeconds * UE_DOUBLE_TWO_PI;
-	const FRotator Turn(3.0 * FMath::Sin(B + A), 13 * FMath::Sin(A) + 19 * FMath::Sin(2 * A) + 7 * FMath::Sin(B), 4.0 + 5.0 * FMath::Sin(A - .4 * B));
+	const double C = FMath::Sin((T - 60) / 4451.0 * UE_DOUBLE_TWO_PI);
+	const FRotator Turn(3.0 * FMath::Sin(B + A), 13 * FMath::Sin(A) + 19 * FMath::Sin(2 * A) + 7 * FMath::Sin(B) + 16 * C, 4.0 + 5.0 * FMath::Sin(A - .4 * B) + 6 * C);
 	return FTransform(Turn, FVector(0, 0, -6 + 5 * FMath::Sin(T / 47.0)));
 }
 
@@ -229,7 +231,7 @@ FSandErosion ASandstoneStage::Erosion(double T, float W)
 		E.Fresh[K] = Ease(6, 40, Mine);
 	}
 	// Changing form: both fronts run through the whole body.
-	const float U = 1 - W, Run = FMath::Pow(Ease(-.06f, .66f, U), 1.25f) - FMath::Pow(Ease(-.06f, .66f, 0.f), 1.25f);
+	const float U = 1 - W, Run = FMath::Pow(Ease(0.f, .78f, U), 2.8f);
 	E.Travel[0] += 400 * Run; E.Travel[1] += 500 * Run;
 	for (float& X : E.Fresh) X = FMath::Max(X, Ease(0, .12f, U));
 	if (OpenVar.GetValueOnGameThread() >= 0) { E.Travel[0] = OpenVar.GetValueOnGameThread(); E.Travel[1] = 0; E.Fresh[0] = 1; }
@@ -273,7 +275,7 @@ void ASandstoneStage::Ribbons(const FSandErosion& Now, const FTransform& At, flo
 			}
 		}
 		// They come and go, so that only some of them run at any time.
-		float Force = Pick < 0 ? 0.f : FMath::Clamp(.27f + 1.15f * float(FMath::Sin(Clock / (9.0 + 1.3 * (K % 5)) + K * 2.4)), 0.f, 1.f);
+		float Force = Pick < 0 ? 0.f : FMath::Clamp(.52f + 1.15f * float(FMath::Sin(Clock / (9.0 + 1.3 * (K % 5)) + K * 2.4)), 0.f, 1.f);
 		if (Pick >= 0)
 		{
 			const FVector4f P(Data[Pick].X, Data[Pick].Y, Data[Pick].Z, 1), N(Data[Pick + 1].X, Data[Pick + 1].Y, Data[Pick + 1].Z, 0);
@@ -422,6 +424,11 @@ void ASandstoneStage::Tick(float WorldDelta)
 		if (Frame + 1 == MorphAt) { Epoch->Set(MorphTo, ECVF_SetByConsole); Set.Epoch = MorphTo; }
 	}
 	++Frame;
+	if (bProfile && Frame == 70)
+	{
+		FVector2D Real(0, 0); if (GEngine && GEngine->GameViewport) GEngine->GameViewport->GetViewportSize(Real);
+		UE_LOG(LogTemp, Display, TEXT("v3: timing at %d x %d"), int32(Real.X), int32(Real.Y));
+	}
 	const double Wall = bReview ? 1.0 / FMath::Max(1, ReviewFps) : FMath::Min(.1, double(FApp::GetDeltaTime()));
 	const double Delta = bPaused ? 0 : Wall * Set.TimeScale;
 	Clock += Delta; Shown += Wall;
@@ -431,7 +438,7 @@ void ASandstoneStage::Tick(float WorldDelta)
 	const float W = Monolith;
 
 	const FSandErosion Now = Erosion(Clock, W);
-	const bool bStone = W > .30f, bSea = W < .985f;
+	const bool bStone = W > .20f, bSea = W < .985f;
 	const FTransform At = Place(Clock);
 	Body->SetVisibility(bStone); if (bStone) Body->SetWorldTransform(At);
 	Sea->SetVisibility(bSea);
@@ -465,14 +472,14 @@ void ASandstoneStage::Tick(float WorldDelta)
 	// What is shed follows the speed of the front: hard while it bites, a trickle while it wears on, nothing once the sand settles home.
 	const FSandErosion Soon = Erosion(Clock + .5, W);
 	const float Speed = FMath::Max(0.f, FMath::Max((Soon.Travel[0] - Now.Travel[0]) * Now.Fresh[0], (Soon.Travel[1] - Now.Travel[1]) * Now.Fresh[1])) * 2;
-	const float U = 1 - W, Gone = Ease(.60f, .74f, U), Break = Ease(0.f, .06f, U) * (1 - Gone);
+	const float U = 1 - W, Gone = Ease(.66f, .80f, U), Break = Ease(0.f, .06f, U) * (1 - Gone);
 	const bool bBack = Goal > W + 1e-4f;
 	Homing = FMath::FInterpConstantTo(Homing, bBack && U > .02f ? 1.f : 0.f, float(Delta), .5f);
 	const float Going = FMath::Clamp(FMath::Max(FMath::Pow(FMath::Clamp(Speed / 1.4f, 0.f, 1.f), .40f) * Ease(4, 30, FMath::Max(Now.Travel[0] * Now.Fresh[0], Now.Travel[1] * Now.Fresh[1])) * (1 - Gone), Break), 0.f, 1.f);
-	Ribbons(Now, At, Going, Homing * Ease(.10f, .30f, U) * (1 - Ease(.70f, .92f, U)), float(Delta), F);
+	Ribbons(Now, At, Going, Homing * Ease(.10f, .30f, U) * (1 - Ease(.80f, .97f, U)), float(Delta), F);
 	const float Pulse = Ease(0, 4, float(Clock - PulseAt)) * (1 - Ease(9, 26, float(Clock - PulseAt)));
 	F.Eddies *= 1 + Pulse;
-	const float Return = Homing * Ease(.03f, .2f, U) * (1 - Ease(.70f, .92f, U));
+	const float Return = Homing * Ease(.03f, .2f, U) * (1 - Ease(.80f, .97f, U));
 	const float Shed = Homing > 0 ? Return : Going;
 	F.Shed = FVector4f(Shed * (1 + .6f * Break), Shed * .27f, Homing > 0 ? 0.f : Shed, U * U * Ease(4, 16, Tide.Age) * (1 - F.Drain) * .5f);
 	F.Front = FVector4f(Now.Travel[0], Now.Travel[1], Homing, U);

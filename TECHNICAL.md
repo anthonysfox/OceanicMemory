@@ -2,6 +2,19 @@
 
 UE 5.9.0, Win64 Development Editor, DX12 SM6. The launcher defaults to `D:\UE_5.9`. Set `UE_ROOT` to use another 5.9 installation.
 
+## v3
+
+`om.Mode 9` runs `ASandstoneStage` (`Sandstone.cpp`) as a native scene: two meshes, one movable directional light, and a view extension (`SandstoneRender.cpp`) that simulates before the scene and lays water, grains and smoke over it.
+
+- **Assets:** `v3assets` runs `Tools/sandstone_assets.py`, which writes to `Intermediate/OceanicV3`, then the `SandstoneImport` commandlet, which fills `Content/OceanicV3`. Both are ignored by git. `-Only=volume|meshes|materials` imports a part, and `-Mesh=Monolith|Sea` one mesh. After changing `SandRock.ush` or `SandSea.ush`, import the materials again.
+- **Body:** one Nanite mesh and the volume `T_Body`: distance to the crust, then how far each of two fronts must travel to reach that place. The material marches through what has gone and moves the pixel's depth to the wall it finds. In Nanite's shading pass the position it is given is already that wall. `moored_together` in the generator repeats the sum in `SandGone`, so change them together or stones may hang loose.
+- **Bed:** a 1536 × 912 simulation. `State` is the thread, tint, fluidity and speed. `Topo` is the height, openness, shadow and crest, and is what remembers. It casts no shadow map, because `SandSim.usf` traces its own. While both forms show, each tile of the bed updates every other frame.
+- **Grains:** 120,000 sand, 40,000 grit and 6,000 smoke, each living a few seconds.
+- **Slow cycles:** erosion 211 s, tide 149 s, pose 1877, 3613 and 4451 s.
+- **Speed:** `r.Nanite.ComputeRasterization 0`, set in `BeginPlay`, takes the open body from 14.3 to 6.5 ms.
+- **Launch:** `v3 [1|2|3]` as for v2 below, with the same suffixes and keys. `v21` is the older piece. For true 4K, fullscreen must be started without `-unattended`. Timing runs log their real size.
+- **Tests:** `r.Oceanic.MonolithWeightOverride` holds a blend, and `r.Sandstone.Travel` holds the front.
+
 ## v2.1
 
 `om.Mode 8` runs `TidalMonolith.usf` through `FTidalState::Render`. Old modes are untouched, and world rendering is off only in this mode.

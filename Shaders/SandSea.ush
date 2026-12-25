@@ -9,6 +9,16 @@ float4 SandSmooth(Texture2D T, SamplerState S, float2 UV, float2 Res)
 	float2 G0 = A + B, G1 = C + D, H0 = (I - .5 + B / G0) / Res, H1 = (I + 1.5 + D / G1) / Res;
 	return G0.y * (G0.x * T.SampleLevel(S, H0, 0) + G1.x * T.SampleLevel(S, float2(H1.x, H0.y), 0)) + G1.y * (G0.x * T.SampleLevel(S, float2(H0.x, H1.y), 0) + G1.x * T.SampleLevel(S, H1, 0));
 }
+// The slope of the same surface along x and y, per texel, from the derivative of those weights.
+float2 SandSlope(Texture2D T, SamplerState S, float2 UV, float2 Res)
+{
+	float2 P = UV * Res - .5, F = frac(P), I = floor(P);
+	float2 A = (1 - F) * (1 - F) * (1 - F) / 6, B = (4 - 6 * F * F + 3 * F * F * F) / 6, D = F * F * F / 6, C = 1 - A - B - D;
+	float2 G0 = A + B, G1 = C + D, H0 = (I - .5 + B / G0) / Res, H1 = (I + 1.5 + D / G1) / Res;
+	float2 DB = 1.5 * F * F - 2 * F, DD = .5 * F * F, K = .5 * (1 - F) * (1 - F) - DB, J0 = (I - .5 - DB / K) / Res, J1 = (I + 1.5 + DD / K) / Res;
+	return K * float2(G0.y * (T.SampleLevel(S, float2(J1.x, H0.y), 0).x - T.SampleLevel(S, float2(J0.x, H0.y), 0).x) + G1.y * (T.SampleLevel(S, float2(J1.x, H1.y), 0).x - T.SampleLevel(S, float2(J0.x, H1.y), 0).x),
+		G0.x * (T.SampleLevel(S, float2(H0.x, J1.y), 0).x - T.SampleLevel(S, float2(H0.x, J0.y), 0).x) + G1.x * (T.SampleLevel(S, float2(H1.x, J1.y), 0).x - T.SampleLevel(S, float2(H1.x, J0.y), 0).x));
+}
 static const float2 SeaRes = float2(1536, 912);
 static const float2 SeaSpan = float2(2880, 1710);
 
@@ -31,10 +41,9 @@ float3 SandSea(float2 UV, float3 View, Texture2D Topo, SamplerState TopoS, Textu
 	float4 Amber, float4 Copper, float4 Teal, float4 Fill, float4 Rock, float4 Sea, float4 Key, out float3 OutNormal, out float OutRough, out float3 OutGlow, out float OutSpecular, out float OutMask, out float OutDepth)
 {
 	OutMask = 1; OutDepth = 0;
-	float2 P = UV * SeaSpan, E = .5 / SeaRes; const float Cell = SeaSpan.x / SeaRes.x;
+	float2 P = UV * SeaSpan; const float Cell = SeaSpan.x / SeaRes.x;
 	float4 H = SandSmooth(Topo, TopoS, UV, SeaRes), S = SandSmooth(State, StateS, UV, SeaRes);
-	float2 Slope = float2(SandSmooth(Topo, TopoS, UV + float2(E.x, 0), SeaRes).x - SandSmooth(Topo, TopoS, UV - float2(E.x, 0), SeaRes).x,
-		SandSmooth(Topo, TopoS, UV + float2(0, E.y), SeaRes).x - SandSmooth(Topo, TopoS, UV - float2(0, E.y), SeaRes).x) / Cell;
+	float2 Slope = SandSlope(Topo, TopoS, UV, SeaRes) / Cell;
 	// Threads exist only where the sand is fluid. Everywhere else this costs nothing.
 	FSeaThread T = (FSeaThread)0; float2 Fine = 0; const float2 D = float2(.9, .9) / SeaSpan;
 	[branch] if (S.z > .01)
@@ -46,7 +55,10 @@ float3 SandSea(float2 UV, float3 View, Texture2D Topo, SamplerState TopoS, Textu
 	// Dry pressed sand.
 	float Pixel = Key.w; float2 P1 = P / 240, P2 = P.yx / 97 + .4;
 	float4 M = SandM.SampleLevel(SandMS, P1, SandLod(240, Pixel)), M2 = SandM.SampleLevel(SandMS, P / 880 + .2, 3);
-	float2 G = (SandN.SampleLevel(SandNS, P1, SandLod(240, Pixel)).xy * 2 - 1) + (SandN.SampleLevel(SandNS, P2, SandLod(97, Pixel)).yx * 2 - 1) * .8;
+	float2 G = SandN.SampleLevel(SandNS, P1, SandLod(240, Pixel)).xy * 2 - 1;
+	// The finest layers arrive with the camera. From farther off, through the water, they could not be seen.
+	float Close = saturate((Sea.x - .72) * 5);
+	[branch] if (Close > 0) G += (SandN.SampleLevel(SandNS, P2, SandLod(97, Pixel)).yx * 2 - 1) * .8 * Close;
 	float Wet = smoothstep(.10, .55, S.z + .20 * (M.r - .5) + .10 * (M2.r - .5)), Hot = smoothstep(.02, .60, S.z);
 	float3 Crust = Rock.x * max(.2, .82 + 1.1 * (M.r - .5) + .9 * (M2.r - .5)) * (1 - .4 * M.a) * float3(.94, .985, 1.05) * lerp(.30, 1.1, H.y);
 	// Crests are rubbed pale, hollows keep the dark dust.
@@ -65,10 +77,15 @@ float3 SandSea(float2 UV, float3 View, Texture2D Topo, SamplerState TopoS, Textu
 	float3 Ink = Gold * .74 * lerp(.45, 1, Dark) + Cool * .74 + lerp(Copper.rgb, Amber.rgb, T.Wide) * Thread * .42 * smoothstep(.55, .9, Ax) * smoothstep(1.42, 1.05, Ax) + Crust * .30;
 	float Edge = smoothstep(1.28, .82, Ax + .35 * (T.Hair - .5));
 	// It is still sand: every grain catches the light in its own way.
-	float Grain = SandM.SampleLevel(SandMS, P / 73, SandLod(73, Pixel) * .6).r + .6 * (SandM.SampleLevel(SandMS, P.yx / 29, SandLod(29, Pixel) * .6).r - .5);
+	float Grain = .5, Glint = 0;
+	[branch] if (Hot > 0 || Wet > 0)
+	{
+		Grain = SandM.SampleLevel(SandMS, P / 73, SandLod(73, Pixel) * .6).r;
+		[branch] if (Close > 0) Grain += .6 * Close * (SandM.SampleLevel(SandMS, P.yx / 29, SandLod(29, Pixel) * .6).r - .5);
+		Glint = smoothstep(.80, .93, SandM.SampleLevel(SandMS, P / 61, 1).r) * saturate(GoldIn);
+	}
 	Ink = lerp(Crust * .8 + Copper.rgb * .10 * Thread, Ink, Edge) * lerp(.55, 1.05, H.y) * clamp(1 + 1.9 * (Grain - .5), .35, 1.8);
 	// Grains of gold still ride on the silk.
-	float Glint = smoothstep(.80, .93, SandM.SampleLevel(SandMS, P / 61, 1).r) * saturate(GoldIn);
 	Ink += Amber.rgb * Glint * .25;
 	float2 Tilt = -Slope * lerp(1, 1.1, Hot) - Fine * .55 * Hot * Edge + G * Rock.y * lerp(1, .10, Wet);
 	OutNormal = normalize(float3(Tilt, 1));

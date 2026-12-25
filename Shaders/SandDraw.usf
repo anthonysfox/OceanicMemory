@@ -29,6 +29,14 @@ void WaterPS(float4 At : SV_POSITION, out float4 Out : SV_Target0)
 	float z = depthAt(pixel, OutSize);
 	float fog = z > 1e6 ? 1 : saturate(1 - (1 - Fog.x) * exp(-max(0, z - Fog.y) / 900));
 	if (z < 1e6) fog = max(fog * step(Fog.y, z), 0);
+	// From afar the bed must have no edge: it sinks into the dark before it ends.
+	if (z < 1e6 && z > dot(BedAt.xyz - Eye.xyz, Ahead.xyz) - 110)
+	{
+		float2 at = abs((uv - .5) * 2 * z * float2(Eye.w, Ahead.w) * float2(1, -1) + float2(dot(Eye.xyz - BedAt.xyz, Right.xyz), dot(Eye.xyz - BedAt.xyz, Up.xyz)));
+		float far = saturate((dot(BedAt.xyz - Eye.xyz, Ahead.xyz) - 2800) / 600); at /= float2(1410, 835);
+		float out4 = sqrt(sqrt(dot(at * at, at * at)));
+		fog = max(fog, smoothstep(lerp(.86, .28, sqrt(far)), .985, lerp(max(at.x, at.y), out4, far)));
+	}
 	Out = float4(water(uv) * fog * View.PreExposure, fog);
 }
 
@@ -105,7 +113,9 @@ FSprite SmokeVS(uint v : SV_VertexID, uint id : SV_InstanceID)
 	o.at = float4((s.xy + e / float2(Eye.w, Ahead.w)) / z, .5, 1);
 	uint tile = mix32(g * 31u + uint(go.w * 977)) & 15;
 	o.uv = float3((float2(tile & 3, tile >> 2) + .5 + q * .49) / 4, z);
-	o.color = float4(c.rgb, a * (sea ? .30 : .30) * Amount); o.more = float4(size, sea ? 1 : 0, 0, 0); o.q = q;
+	// Torn along its length: dense strands with clear water between them.
+	if (!sea) a *= .02 + 2.2 * pow(saturate(noise(at.xyz / 21 + float3(0, 0, Time * .05), 83) * .62 + .46), 3);
+	o.color = float4(c.rgb, a * (sea ? .30 : .24) * Amount); o.more = float4(size, sea ? 1 : 0, 0, 0); o.q = q;
 	return o;
 }
 void SmokePS(FSprite i, out float4 Out : SV_Target0)
@@ -125,7 +135,8 @@ void VeilPS(float4 At : SV_POSITION, out float4 Out : SV_Target0)
 	{
 		float4 a = Smoke.SampleLevel(Smooth, At.xy / OutSize, 0);
 		// However many wisps overlap, the rock behind stays plain to see.
-		float k = min(1, .26 / max(.26, a.a)); a *= k;
+		// The more there is the slower it thickens, so a dense place still has soft sides and never turns into a flat sheet.
+		float thick = -log(max(1e-4, 1 - a.a)); a *= .24 * (1 - exp(-thick / .24)) / max(a.a, 1e-4);
 		c = c * (1 - a.a) + a.rgb;
 	}
 	Out = float4(c, 1);

@@ -249,6 +249,46 @@ def moored(arrive, solid):
     drop = ndimage.zoom(ndimage.maximum_filter(lost, 3), 2, order=1)[tuple(slice(0, n) for n in arrive.shape)]
     return arrive - np.where(drop > 5, drop - 5, 0)
 
+def crumbs(v):
+    """How far the material moves the front at each cell of the half-size grid: the same sum as SandGone in SandRock.ush, seen at the size of a cell."""
+    m = cv2.imread(str(OUT / "T_SandMask.png"), cv2.IMREAD_UNCHANGED).astype(np.float32); m = m[..., ::-1] / (65535 if m.max() > 255 else 255)
+    x, y, z = np.meshgrid(*[np.arange(a + VOX, b + VOX, 2 * VOX, dtype=np.float32)[:n] for a, b, n in zip(LOW, HIGH, v[::2, ::2, ::2, 0].shape)], indexing="ij")
+    def read(a, b, tile, c):
+        k = int(2 ** np.round(np.log2(len(m) * 2 * VOX / tile))); t = m[..., c].reshape(len(m) // k, k, -1, k).mean((1, 3)); n = len(t)
+        return ndimage.map_coordinates(t, [(b.ravel() * n - .5) % n, (a.ravel() * n - .5) % n], order=1, mode="grid-wrap").reshape(a.shape)
+    c = read(y / 150 + x * .0021, z / 150 + x * .0021, 150, 0) + read(x / 87 + y * .0033 + .4, z / 87 + y * .0033 + .4, 87, 0) - 1
+    c += .75 * (read(z / 61 + y * .0047 + .7, x / 61 + y * .0047 + .7, 61, 0) + read(x / 44 + z * .0061 + .2, y / 44 + z * .0061 + .2, 44, 2) - 1)
+    return 12 * c + 11 * (v[::2, ::2, ::2, 3] - .5) - .5
+
+def moored_together(v, rounds=4, spare=4, step=20, last=341):
+    """The same for the two fronts at once. For every pair of places they can have reached, a piece that has come loose is worn away by then."""
+    solid = v[::2, ::2, ::2, 0] < 0; small = [v[::2, ::2, ::2, k].copy() for k in (1, 2)]; first = [s.copy() for s in small]; at = np.arange(0, last, step)
+    # Tested on the rock as it is drawn, crumbling and all, because that is what can cut a bridge.
+    worn = crumbs(v); small = [s - worn for s in small]; first = [s.copy() for s in small]
+    print(f"  crumbling moves the front by {worn[solid].std():.1f} cm, at most {np.abs(worn[solid]).max():.1f}")
+    for turn in range(rounds):
+        loose = 0
+        for a in at:
+            for b in at[(np.abs(at - a) <= 180) & (at + a > 0)]:
+                g = spare * min(1, max(a, b) / 80)
+                left = solid & (small[0] > a - g) & (small[1] > b - g)
+                part, n = ndimage.label(ndimage.binary_erosion(left))
+                if n == 0: continue
+                size = np.bincount(part.ravel()); size[0] = 0
+                held = ndimage.binary_dilation(part == size.argmax(), iterations=3)
+                part, n = ndimage.label(left & ~held)
+                if n == 0: continue
+                loose += (part > 0).sum()
+                for i, w in enumerate(ndimage.find_objects(part)):
+                    # It keeps its own order of going, only faster, and goes with the front that is nearer to taking it.
+                    m = part[w] == i + 1; share = [max(x - g - 1, .5) / max(s[w][m].max(), .5) for x, s in zip((a, b), small)]
+                    k = int(share[1] > share[0]); small[k][w][m] *= min(1, share[k])
+        print(f"  round {turn}: {loose} loose cells over all pairs", flush=True)
+    for k in (0, 1):
+        drop = ndimage.zoom(first[k] - small[k], 2, order=1)[tuple(slice(0, n) for n in v.shape[:3])]
+        v[..., k + 1] -= drop
+    return v
+
 def volume():
     t = time.time(); axes = [np.arange(a, b, VOX) + VOX / 2 for a, b in zip(LOW, HIGH)]
     v = field(*axes, columns())
@@ -256,6 +296,7 @@ def volume():
     deep = ndimage.distance_transform_edt(v[..., 0] < 0) * VOX
     v[..., 0] = np.where(v[..., 0] < -6, -np.maximum(deep - VOX * .5, 6), v[..., 0])
     for k in (1, 2): v[..., k] = moored(v[..., k], v[..., 0] < 0)
+    v = moored_together(v)
     print(f"  volume {v.shape} in {time.time() - t:.0f} s, fronts end at {[float(v[..., k][v[..., 0] < 0].max()) for k in (1, 2)]}", flush=True)
     return v
 

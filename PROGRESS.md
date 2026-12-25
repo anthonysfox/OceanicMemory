@@ -1,3 +1,14 @@
+# v3 — Pressed Sand
+
+Run `.\LivingCurrent.cmd v3assets` once, then `.\LivingCurrent.cmd v3`. Full account in [Docs/AUTONOMOUS_REPORT.md](Docs/AUTONOMOUS_REPORT.md).
+
+- **Built:** one solid body of pressed sand that a front carves open and that heals, a bed that every current reshapes, and one key light over both. Changing form, the body runs out as sand while the camera glides down.
+- **Measured** on the RTX 3080, 3840 × 2160, 60 fps cap, 500 frames each: worst GPU frame 7.6 ms (monolith), 9.4 (relief) and 12.4 (held halfway). Limits are 13.0 offscreen and 14.5 fullscreen.
+- **Soak:** 26 simulated minutes in nine runs between the start and 4 h. Nothing broken, no pixel at 255.
+- **Checks:** all sixteen v1 checks pass.
+- **Inspected** in 4K stills beside both references, and in bursts through one erosion, three waves and the change both ways. Not watched or heard live.
+- **Open:** thinner smoke and more angular rock than the reference, crisper threads in the current, and one unexplained 46 ms frame in an early fullscreen run.
+
 # v2.1 — Final Art Pass
 
 Run `.\LivingCurrent.cmd v2`. Full account in [Docs/AUTONOMOUS_REPORT.md](Docs/AUTONOMOUS_REPORT.md).
