@@ -42,7 +42,24 @@ float passing(float s, float2 uv)
 	float ragged = 90 * noise(float3(uv * 5, WaveB.z), 11);
 	return smoothstep(0, 230, Wave.x - s + ragged) * (1 - smoothstep(-260, 120, Wave.y - s + ragged));
 }
-float2 along(float4 c) { float a = abs(c.x) / (girth(c.y) * 1.12); return c.zw * exp(-a * a * a) * 34 * Wave.w; }
+// Swirls made of a few slow waves in all directions. Smooth everywhere and without sources, so threads bend but never kink.
+float2 stir2(float2 q, uint k, float t)
+{
+	float2 v = 0;
+	for (uint n = 0; n < 9; ++n)
+	{
+		float3 r = dice3(k * 37 + n, uint(WaveB.z) + 11); float a = (n + r.x) * .698, f = 2.4 * lerp(.6, 1.45, r.y); float2 d = float2(cos(a), sin(a));
+		v += float2(-d.y, d.x) * cos(dot(q, d) * f + r.z * 6.283 + t * (r.x - .5) * 2);
+	}
+	return v * .42;
+}
+// The current runs exactly along its threads. The course itself is a chain of straight pieces, and following those would fold a jog into every joint.
+float2 along(int2 p)
+{
+	#define THREAD(o) (Course[clamp(p + o, 0, Size - 1)].x / girth(Course[clamp(p + o, 0, Size - 1)].y))
+	float4 c = Course[p]; float2 g = float2(THREAD(int2(5, 0)) - THREAD(int2(-5, 0)), THREAD(int2(0, 5)) - THREAD(int2(0, -5))), d = float2(g.y, -g.x); d *= dot(d, c.zw) < 0 ? -1 : 1;
+	float a = abs(c.x) / (girth(c.y) * 1.12); return normalize(d + c.zw * 1e-4) * exp(-a * a * a) * 34 * Wave.w;
+}
 
 #if SAND_STAGE == AT_PATH
 [numthreads(8, 8, 1)] void Main(int2 p : SV_DispatchThreadID)
@@ -69,14 +86,12 @@ float2 along(float4 c) { float a = abs(c.x) / (girth(c.y) * 1.12); return c.zw *
 [numthreads(8, 8, 1)] void Main(int2 p : SV_DispatchThreadID)
 {
 	float2 uv = uvOf(p); float4 c = Course[p]; float here = passing(c.y, uv), a = abs(c.x) / girth(c.y);
-	float2 main = along(c) * here, v = Velocity[p].xy;
+	float2 main = along(p) * here, v = Velocity[p].xy;
 	float2 back = uv - (main + v) * Dt / Span;
 	v = Velocity.SampleLevel(Smooth, back, 0).xy;
 	// Eddies are born where the current runs, a hand's breadth to two meters across, and drift with it.
-	float2 q = uv * float2(1.684, 1); float e = .004, t = Time * .045 + WaveB.z * 7;
-	#define SWIRL(x) (noise(float3((x) * 5.2, t), 21) + .42 * noise(float3((x) * 11, t * 1.6), 22))
-	float2 w = float2(SWIRL(q + float2(0, e)) - SWIRL(q - float2(0, e)), SWIRL(q - float2(e, 0)) - SWIRL(q + float2(e, 0))) / (2 * e);
-	v += w * 1.9 * WaveB.x * here * exp(-a * a * .7) * Dt;
+	float2 q = uv * Span, w = stir2(q / 360, 51, Time * .10) * 7 + stir2(q / 190, 52, Time * .14) * 4.5;
+	v += w * 2.3 * WaveB.x * here * exp(-a * a * .7) * Dt;
 	v *= exp(-Dt * lerp(1.1, .16, here * exp(-a * a * .5)));
 	Out2[p] = clamp(v, -80, 80);
 }
@@ -102,12 +117,19 @@ float2 along(float4 c) { float a = abs(c.x) / (girth(c.y) * 1.12); return c.zw *
 {
 	float4 c = Course[p]; float2 uv = uvOf(p); float wide = girth(c.y), at = c.x / wide, here = passing(c.y, uv);
 	// What the current is about to pick up already lies folded.
-	if (Amount > .5) { float2 q = uv * Span; Out4[p] = float4(at + (.62 * noise(float3(q / 330, WaveB.z), 43) + .30 * noise(float3(q / 135, WaveB.z), 44)) * exp(-at * at * .25), noise(float3(q / 240, WaveB.z), 45) * 1.6, 0, 0); return; }
-	float2 v = along(c) * here + Velocity[p].xy, back = uv - v * Dt / Span;
+	if (Amount > .5)
+	{
+		// Stirred, as one marbles paper: every spot is followed back through slow swirls to where its thread came from.
+		float2 q = (uv - .5) * Span;
+		for (int n = 0; n < 26; ++n) q -= (stir2(q / 330, 43, 0) * 5.0 + stir2(q / 160, 44, 0) * 2.9) * exp(-at * at * .16);
+		float4 from = Course.SampleLevel(Smooth, q / Span + .5, 0);
+		Out4[p] = float4(from.x / girth(from.y), noise(float3(q / 240, WaveB.z), 45) * 1.6, 0, 0); return;
+	}
+	float2 v = along(p) * here + Velocity[p].xy, back = uv - v * Dt / Span;
 	float4 s = State.SampleLevel(Smooth, back, 0), from = Course.SampleLevel(Smooth, back, 0);
 	// A thread keeps its place across the current. Eddies fold it, and slowly it slips back into line.
 	float off = s.x - from.x / girth(from.y);
-	off *= exp(-Dt / 46);
+	off *= exp(-Dt / 75);
 	s.x = at + clamp(off, -2.2, 2.2);
 	s.y += (noise(float3(uv * float2(1.684, 1) * 7, Time * .03), 41) * 1.6 - s.y) * (1 - exp(-Dt / 11));
 	// Sand turns fluid as the current arrives, and stiffens from the edges inward once it has gone.
@@ -129,7 +151,7 @@ float fold(float x) { float n = noise(float3(x, 0, WaveB.z * 3.7), 61); return 1
 	bool past = Amount > 1.5;
 	float4 c = Course[p]; float wide = girth(c.y), at = c.x / wide, l = past ? at + .45 * noise(float3(q / 330, WaveB.z), 63) + .20 * noise(float3(q / 140, WaveB.z), 64) : State[p].x;
 	float here = past ? 1 : passing(c.y, uv);
-	float2 v = past ? 0 : (along(c) * .22 + Velocity[p].xy * .8) * here;
+	float2 v = past ? 0 : (along(p) * .22 + Velocity[p].xy * .8) * here;
 	float h = past ? Topo[p].x : Topo.SampleLevel(Smooth, uv - v * Dt / Span, 0).x;
 	if (past) l = lerp(l, at, .2);
 	// Beyond the current the threads calm down to the course itself, warped by the lie of the land.
@@ -261,11 +283,12 @@ float3 flow(float3 p) { return Drift.xyz + curl(p / 260 + float3(0, 0, Time * .0
 		{
 			float2 uv = float2(dice(key, 20 + t), dice(key, 30 + t)) * .86 + .07; float4 s = State.SampleLevel(Smooth, uv, 0);
 			// Only off the crest, where fluid sand meets the dry bank.
-			if (s.z < .25 || s.z > .92 || abs(s.x) < .75) continue;
+			if (s.z < .12 || abs(s.x) < .80 || abs(s.x) > 1.6) continue;
 			float patch = noise(float3(uv * 6, Time * .02), 91); if (patch < .05) continue;
-			float2 q = (uv - .5) * Span; a.xyz = BedAt.xyz + Right.xyz * q.x - Up.xyz * q.y - Ahead.xyz * (Topo.SampleLevel(Smooth, uv, 0).x + 3);
-			b.xyz = -Ahead.xyz * 6; a.w = 0; b.w = lerp(2.2, 5.0, dice(key, 8));
-			c = float4(kind == 2 ? float3(.075, .066, .056) : float3(.17, .13, .09) * lerp(.4, 1.2, dice(key, 11)), -(kind == 0 ? .5 : lerp(30, 70, dice(key, 16))));
+			float2 q = (uv - .5) * Span; a.xyz = BedAt.xyz + Right.xyz * q.x - Up.xyz * q.y - Ahead.xyz * (Topo.SampleLevel(Smooth, uv, 0).x + (kind == 2 ? 16 : 3));
+			b.xyz = -Ahead.xyz * 9; a.w = 0; b.w = lerp(2.2, 5.0, dice(key, 8));
+			float day = Topo.SampleLevel(Smooth, uv, 0).z; if (day < .3) continue;
+			c = float4(day * (kind == 2 ? float3(.085, .075, .063) : float3(.17, .13, .09) * lerp(.4, 1.2, dice(key, 11))), -(kind == 0 ? .5 : lerp(30, 70, dice(key, 16))));
 			break;
 		}
 	}

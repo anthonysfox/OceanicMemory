@@ -14,12 +14,16 @@ static const float2 SeaSpan = float2(2880, 1710);
 
 float3 SeaLift(float2 UV, Texture2D Topo, SamplerState TopoS) { return float3(0, 0, SandSmooth(Topo, TopoS, UV, SeaRes).x); }
 
-struct FSeaThread { float Height, Wide, Hair, Line; };
+struct FSeaThread { float Height, Wide, Hair, Line, Silk, Sheet; };
 FSeaThread SeaThread(float2 UV, Texture2D State, SamplerState StateS, Texture2D Bands, SamplerState BandsS)
 {
 	FSeaThread O; float4 S = SandSmooth(State, StateS, UV, SeaRes); O.Line = S.x;
 	float4 A = Bands.SampleLevel(BandsS, float2(S.x * .031 + S.y * .006 + .13, .5), 0), B = Bands.SampleLevel(BandsS, float2(S.x * .083 + S.y * .010 + .57, .5), 0);
-	O.Wide = A.g; O.Hair = B.b; O.Height = A.g * 5 + B.g * 1.6;
+	O.Wide = A.g; O.Hair = B.b;
+	// The current lies in sheets that overlap like silk: each has one sharp lip and falls away from it into the dark.
+	float F = S.x * 2.7 + (A.g - .5) * 1.1 + S.y * .10 + .3; O.Sheet = floor(F); F -= O.Sheet;
+	O.Silk = smoothstep(0, .10, F) * pow(1 - F, 1.25) * (1 - .55 * smoothstep(.10, .02, abs(F - .55))) ; O.Silk = max(O.Silk, .30 * smoothstep(.45, .62, F) * (1 - smoothstep(.75, 1, F)));
+	O.Height = O.Silk * 6 + A.g * 2 + B.g * .5;
 	return O;
 }
 
@@ -52,24 +56,28 @@ float3 SandSea(float2 UV, float3 View, Texture2D Topo, SamplerState TopoS, Textu
 	float X = T.Line, Ax = abs(X);
 	float Side = X + .55 * (T.Wide - .5) + .10 * S.y;
 	float Dark = smoothstep(.34, .58, T.Wide + .30 * (T.Hair - .5));
-	float GoldIn = exp(-pow((Side - .42) / .30, 2)) + .75 * exp(-pow((Side + .80) / .13, 2)) + .5 * exp(-pow((Side + .18) / .05, 2)), CoolIn = exp(-pow((Side + .30) / .30, 2)) + .45 * exp(-pow((Side - .98) / .10, 2));
-	float Thread = smoothstep(.60, .72, T.Hair) ;
-	float3 Gold = lerp(Copper.rgb * .55, Amber.rgb * .8, smoothstep(.46, .74, T.Wide + .45 * (T.Hair - .5) + .07 * S.y)) * GoldIn * lerp(.10, 1, Dark);
-	float3 Cool = Teal.rgb * CoolIn * lerp(.10, 1.0, smoothstep(.36, .66, T.Hair * .5 + T.Wide * .5));
-	float3 Ink = Gold * .62 + Cool * .66 + lerp(Copper.rgb, Amber.rgb, T.Wide) * Thread * .34 * smoothstep(1.35, .7, Ax) + Crust * .30;
+	#define SAND_SQ(x) ((x) * (x))
+	float CoolIn = exp(-SAND_SQ(SAND_SQ((Side + .36) / .30))) + .5 * exp(-SAND_SQ((Side - 1.02) / .10)), GoldIn = (exp(-SAND_SQ(SAND_SQ((Side - .42) / .38))) + .9 * exp(-SAND_SQ((Side + .88) / .16))) * (1 - .85 * saturate(CoolIn)) + .55 * exp(-SAND_SQ((Side + .30) / .035));
+	float Thread = smoothstep(.62, .74, T.Hair), Fibre = lerp(.55, 1.28, T.Hair), Silk = T.Silk;
+	// Deep red copper in the fold, gold on its back, almost white gold on the lip.
+	float3 Gold = lerp(lerp(Copper.rgb * .05, Copper.rgb * .72, smoothstep(.08, .46, Silk)), Amber.rgb * .92 + float3(.03, .035, .015), smoothstep(.36, .88, Silk + .14 * S.y + .35 * (T.Hair - .5))) * GoldIn * Fibre;
+	float3 Cool = lerp(Teal.rgb * .03, Teal.rgb * .62 + float3(.004, .008, .016), smoothstep(.10, 1.0, Silk + .2 * (T.Hair - .5))) * CoolIn * Fibre;
+	float3 Ink = Gold * .74 * lerp(.45, 1, Dark) + Cool * .74 + lerp(Copper.rgb, Amber.rgb, T.Wide) * Thread * .42 * smoothstep(.55, .9, Ax) * smoothstep(1.42, 1.05, Ax) + Crust * .30;
 	float Edge = smoothstep(1.28, .82, Ax + .35 * (T.Hair - .5));
-	Ink = lerp(Crust * .8 + Copper.rgb * .10 * Thread, Ink, Edge) * lerp(.55, 1.05, H.y);
+	// It is still sand: every grain catches the light in its own way.
+	float Grain = SandM.SampleLevel(SandMS, P / 73, SandLod(73, Pixel) * .6).r + .6 * (SandM.SampleLevel(SandMS, P.yx / 29, SandLod(29, Pixel) * .6).r - .5);
+	Ink = lerp(Crust * .8 + Copper.rgb * .10 * Thread, Ink, Edge) * lerp(.55, 1.05, H.y) * clamp(1 + 1.9 * (Grain - .5), .35, 1.8);
 	// Grains of gold still ride on the silk.
 	float Glint = smoothstep(.80, .93, SandM.SampleLevel(SandMS, P / 61, 1).r) * saturate(GoldIn);
 	Ink += Amber.rgb * Glint * .25;
 	float2 Tilt = -Slope * lerp(1, 1.1, Hot) - Fine * .55 * Hot * Edge + G * Rock.y * lerp(1, .10, Wet);
 	OutNormal = normalize(float3(Tilt, 1));
 	float Bright = saturate(dot(Ink, float3(.3, .59, .11)) * 6);
-	OutRough = lerp(clamp(M.g, .88, .95), lerp(.62, lerp(.38, .25, Bright), Edge), Wet); OutSpecular = lerp(.35 * H.y, .5, Wet);
+	OutRough = lerp(clamp(M.g, .88, .95), lerp(.62, lerp(.38, .28, Bright), Edge), Wet); OutSpecular = lerp(.35 * H.y, lerp(.10, .30, Bright), Wet);
 	// Velvet: a soft window of light that slides along the folds. It comes from their slope, so it moves as they do.
 	float3 V = float3(0, 0, 1), Ns = normalize(float3(-Slope * 1.15 - Fine * .8 * Edge, 1)), R = reflect(-V, Ns), L = normalize(Key.xyz + float3(0, 0, .55));
 	float Near = saturate(dot(R, L)); float Graze = pow(1 - saturate(Ns.z), 1.5);
-	float3 Sheen = ((Ink * 1.2 + .004) * pow(Near, 7) * 1.1 + (Ink * 2.2 + .012) * pow(Near, 34) * 1.3 + (Ink + .006) * Graze * .5) * lerp(.15, 1, H.z);
+	float3 Sheen = ((Ink * 1.2 + .004) * pow(Near, 7) * 1.7 + (Ink * 2.2 + .004) * pow(Near, 34) * 1.1 + (Ink + .003) * Graze * .5) * lerp(.15, 1, H.z);
 	OutGlow = lerp(Crust * Fill.rgb * H.y * H.y, (Ink * .11 + Sheen * Edge) * H.y, Wet) * Sea.x;
 	// The bed is a sheet of heights, so it finds its own shade in the simulation. The shadow map holds only what floats above it.
 	OutSpecular *= H.z; return lerp(Crust, Ink, Hot * lerp(.0, 1, Wet)) * lerp(.03, 1, H.z);

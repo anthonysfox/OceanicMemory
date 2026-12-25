@@ -105,14 +105,14 @@ FSprite SmokeVS(uint v : SV_VertexID, uint id : SV_InstanceID)
 	o.at = float4((s.xy + e / float2(Eye.w, Ahead.w)) / z, .5, 1);
 	uint tile = mix32(g * 31u + uint(go.w * 977)) & 15;
 	o.uv = float3((float2(tile & 3, tile >> 2) + .5 + q * .49) / 4, z);
-	o.color = float4(c.rgb, a * (sea ? .24 : .30) * Amount); o.more = float4(size, sea ? 1 : 0, 0, 0); o.q = q;
+	o.color = float4(c.rgb, a * (sea ? .30 : .30) * Amount); o.more = float4(size, sea ? 1 : 0, 0, 0); o.q = q;
 	return o;
 }
 void SmokePS(FSprite i, out float4 Out : SV_Target0)
 {
 	float gap = depthAt(i.at.xy, OutSize) - i.uv.z;
 	// Off the stone, thousands of small soft puffs in a row make one thread. Over the sea, a few torn wisps.
-	float soft = exp(-dot(i.q, i.q) * 3.2) - .04, a = max(0, i.more.y > .5 ? Wisps.SampleLevel(Smooth, i.uv.xy, 1).r * saturate(soft * 1.6) : soft) * i.color.a * saturate(gap / (i.more.y > .5 ? 40 : 14)) * step(0, gap);
+	float soft = exp(-dot(i.q, i.q) * 3.2) - .04, a = max(0, i.more.y > .5 ? Wisps.SampleLevel(Smooth, i.uv.xy, 3.4).r * saturate(soft * 1.6) : soft) * i.color.a * saturate(gap / 14) * step(0, gap);
 	Out = float4(i.color.rgb * a, a);
 }
 
