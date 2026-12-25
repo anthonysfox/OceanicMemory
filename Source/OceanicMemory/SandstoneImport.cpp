@@ -1,9 +1,10 @@
-#include "BasaltImport.h"
+#include "SandstoneImport.h"
 
 #if WITH_EDITOR
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
+#include "Engine/VolumeTexture.h"
 #include "HAL/FileManager.h"
 #include "ImageCore.h"
 #include "ImageUtils.h"
@@ -52,14 +53,14 @@ bool Keep(UObject* Asset)
 	FSavePackageArgs Args;
 	Args.TopLevelFlags = RF_Public | RF_Standalone;
 	const bool bSaved = UPackage::SavePackage(Package, Asset, *FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension()), Args);
-	UE_LOG(LogTemp, Display, TEXT("Basalt: %s %s"), bSaved ? TEXT("saved") : TEXT("COULD NOT SAVE"), *Package->GetName());
+	UE_LOG(LogTemp, Display, TEXT("Sandstone: %s %s"), bSaved ? TEXT("saved") : TEXT("COULD NOT SAVE"), *Package->GetName());
 	return bSaved;
 }
 
 bool Texture(const FString& Name, TextureCompressionSettings Compression, TextureAddress Address, bool bMips = true)
 {
 	FImage Image;
-	if (!FImageUtils::LoadImage(*(Raw() / Name + TEXT(".png")), Image)) { UE_LOG(LogTemp, Error, TEXT("Basalt: no picture %s"), *Name); return false; }
+	if (!FImageUtils::LoadImage(*(Raw() / Name + TEXT(".png")), Image)) { UE_LOG(LogTemp, Error, TEXT("Sandstone: no picture %s"), *Name); return false; }
 	Image.ChangeFormat(ERawImageFormat::RGBA16, EGammaSpace::Linear);
 	UTexture2D* T = Fresh<UTexture2D>(Name);
 	T->PreEditChange(nullptr);
@@ -72,16 +73,17 @@ bool Texture(const FString& Name, TextureCompressionSettings Compression, Textur
 	return Keep(T);
 }
 
-bool Flow()
+// The inside of the body: distance to the crust, when each front arrives, and how it breaks.
+bool Volume()
 {
 	TArray64<uint8> Bytes;
-	constexpr int32 W = 1440, H = 855;
-	if (!FFileHelper::LoadFileToArray(Bytes, *(Raw() / TEXT("Flow.bin"))) || Bytes.Num() != int64(W) * H * 16) return false;
-	UTexture2D* T = Fresh<UTexture2D>(TEXT("T_Flow"));
+	constexpr int32 X = 232, Y = 300, Z = 350;
+	if (!FFileHelper::LoadFileToArray(Bytes, *(Raw() / TEXT("Body.vol"))) || Bytes.Num() != int64(X) * Y * Z * 8) { UE_LOG(LogTemp, Error, TEXT("Sandstone: no volume")); return false; }
+	UVolumeTexture* T = Fresh<UVolumeTexture>(TEXT("T_Body"));
 	T->PreEditChange(nullptr);
-	T->Source.Init(W, H, 1, 1, TSF_RGBA32F, Bytes.GetData());
-	T->SRGB = false; T->CompressionSettings = TC_HDR_F32; T->NeverStream = true; T->Filter = TF_Bilinear; T->MipGenSettings = TMGS_NoMipmaps;
-	T->PowerOfTwoMode = ETexturePowerOfTwoSetting::None; T->AddressX = TA_Clamp; T->AddressY = TA_Clamp;
+	T->Source.Init(X, Y, Z, 1, TSF_RGBA16F, Bytes.GetData());
+	T->SRGB = false; T->CompressionSettings = TC_HDR; T->NeverStream = true; T->Filter = TF_Bilinear; T->MipGenSettings = TMGS_NoMipmaps;
+	T->PowerOfTwoMode = ETexturePowerOfTwoSetting::None; T->AddressMode = TA_Clamp;
 	T->PostEditChange();
 	return Keep(T);
 }
@@ -89,7 +91,7 @@ bool Flow()
 bool Mesh(const FString& Name, bool bNanite = true)
 {
 	TArray64<uint8> Bytes;
-	if (!FFileHelper::LoadFileToArray(Bytes, *(Raw() / Name + TEXT(".mesh")))) { UE_LOG(LogTemp, Error, TEXT("Basalt: no mesh %s"), *Name); return false; }
+	if (!FFileHelper::LoadFileToArray(Bytes, *(Raw() / Name + TEXT(".mesh")))) { UE_LOG(LogTemp, Error, TEXT("Sandstone: no mesh %s"), *Name); return false; }
 	const uint8* At = Bytes.GetData();
 	const int32 NV = reinterpret_cast<const int32*>(At)[0], NF = reinterpret_cast<const int32*>(At)[1];
 	At += 8;
@@ -97,19 +99,17 @@ bool Mesh(const FString& Name, bool bNanite = true)
 	const FVector3f* N = reinterpret_cast<const FVector3f*>(At); At += int64(NV) * 12;
 	const FVector2f* UV = reinterpret_cast<const FVector2f*>(At); At += int64(NV) * 8;
 	const uint8* C = At; At += int64(NV) * 4;
-	const uint32* I = reinterpret_cast<const uint32*>(At); At += int64(NF) * 12;
-	const uint8* M = At;
+	const uint32* I = reinterpret_cast<const uint32*>(At);
 
 	UStaticMesh* S = Fresh<UStaticMesh>(Name);
 	S->GetStaticMaterials().Reset();
-	S->GetStaticMaterials().Add(FStaticMaterial(Existing<UMaterialInterface>(TEXT("M_BasaltOuter")), TEXT("Outer"), TEXT("Outer")));
-	S->GetStaticMaterials().Add(FStaticMaterial(Existing<UMaterialInterface>(TEXT("M_StrataInner")), TEXT("Inner"), TEXT("Inner")));
+	S->GetStaticMaterials().Add(FStaticMaterial(Existing<UMaterialInterface>(bNanite ? TEXT("M_MonolithSandstone") : TEXT("M_ReliefSandOcean")), TEXT("Sand"), TEXT("Sand")));
 	FMeshDescription D;
 	FStaticMeshAttributes A(D);
 	A.Register();
 	D.ReserveNewVertices(NV); D.ReserveNewVertexInstances(NV); D.ReserveNewTriangles(NF); D.ReserveNewPolygons(NF);
-	const FPolygonGroupID Groups[2] = { D.CreatePolygonGroup(), D.CreatePolygonGroup() };
-	A.GetPolygonGroupMaterialSlotNames()[Groups[0]] = TEXT("Outer"); A.GetPolygonGroupMaterialSlotNames()[Groups[1]] = TEXT("Inner");
+	const FPolygonGroupID Group = D.CreatePolygonGroup();
+	A.GetPolygonGroupMaterialSlotNames()[Group] = TEXT("Sand");
 	auto Positions = A.GetVertexPositions(); auto Normals = A.GetVertexInstanceNormals(); auto Colors = A.GetVertexInstanceColors(); auto UVs = A.GetVertexInstanceUVs();
 	for (int32 V = 0; V < NV; ++V)
 	{
@@ -123,7 +123,7 @@ bool Mesh(const FString& Name, bool bNanite = true)
 	for (int32 T = 0; T < NF; ++T)
 	{
 		const FVertexInstanceID Corners[3] = { FVertexInstanceID(I[T * 3]), FVertexInstanceID(I[T * 3 + 1]), FVertexInstanceID(I[T * 3 + 2]) };
-		D.CreateTriangle(Groups[M[T] ? 1 : 0], Corners);
+		D.CreateTriangle(Group, Corners);
 	}
 	S->SetNumSourceModels(1);
 	FStaticMeshSourceModel& Model = S->GetSourceModel(0);
@@ -137,24 +137,21 @@ bool Mesh(const FString& Name, bool bNanite = true)
 	S->bAllowCPUAccess = false;
 	// Said outright: a mesh imported over an older one would otherwise keep that one's order of materials.
 	S->GetSectionInfoMap().Clear(); S->GetOriginalSectionInfoMap().Clear();
-	for (int32 K = 0; K < 2; ++K) { FMeshSectionInfo Info(K); S->GetSectionInfoMap().Set(0, K, Info); S->GetOriginalSectionInfoMap().Set(0, K, Info); }
+	{ FMeshSectionInfo Info(0); S->GetSectionInfoMap().Set(0, 0, Info); S->GetOriginalSectionInfoMap().Set(0, 0, Info); }
 	S->Build(true);
 	S->PostEditChange();
-	int32 Inner = 0; for (int32 T = 0; T < NF; ++T) Inner += M[T] ? 1 : 0;
-	if (S->GetRenderData()) for (const FStaticMeshSection& Section : S->GetRenderData()->LODResources[0].Sections) UE_LOG(LogTemp, Display, TEXT("Basalt:   section with material %d, %u triangles in the stand-in"), Section.MaterialIndex, Section.NumTriangles);
-	UE_LOG(LogTemp, Display, TEXT("Basalt:   %d of the triangles are inner wall"), Inner);
-	UE_LOG(LogTemp, Display, TEXT("Basalt: %s has %d Nanite triangles of %d"), *Name, S->GetNumNaniteTriangles(), NF);
-	if (Name == TEXT("Melt")) { S->GetStaticMaterials().SetNum(1); S->GetStaticMaterials()[0].MaterialInterface = Existing<UMaterialInterface>(TEXT("M_ReliefMagma")); }
+	UE_LOG(LogTemp, Display, TEXT("Sandstone: %s has %d Nanite triangles of %d"), *Name, S->GetNumNaniteTriangles(), NF);
 	const bool bKept = Keep(S);
 	S->ClearFlags(RF_Standalone | RF_Public); S->GetPackage()->ClearFlags(RF_Standalone);
 	return bKept;
 }
 
-// A material whose whole body is one function in Shaders/BasaltMaterial.ush.
+// A material whose whole body is one function in Shaders/SandRock.ush.
 struct FMaker
 {
 	UMaterial* M;
 	UMaterialExpressionCustom* Body;
+	UMaterialExpressionCustom* Lift = nullptr;   // moves the surface itself, where there is one
 	int32 Row = 0;
 
 	FMaker(const TCHAR* Name, const TCHAR* Code)
@@ -164,7 +161,7 @@ struct FMaker
 		M->GetExpressionCollection().Empty();
 		Body = Node<UMaterialExpressionCustom>();
 		Body->Inputs.Reset();
-		Body->Code = Code; Body->Description = Name; Body->OutputType = CMOT_Float3; Body->IncludeFilePaths = { TEXT("/Project/BasaltMaterial.ush") };
+		Body->Code = Code; Body->Description = Name; Body->OutputType = CMOT_Float3; Body->IncludeFilePaths = { TEXT("/Project/SandRock.ush") };
 	}
 	template <class T> T* Node()
 	{
@@ -178,10 +175,10 @@ struct FMaker
 		FCustomInput& I = Body->Inputs.AddDefaulted_GetRef();
 		I.InputName = Name; I.Input.Connect(Output, From);
 	}
-	void Tex(const TCHAR* Name, const TCHAR* Asset, EMaterialSamplerType Type)
+	void Tex(const TCHAR* Name, const TCHAR* Asset, EMaterialSamplerType Type = SAMPLERTYPE_LinearColor)
 	{
 		auto* E = Node<UMaterialExpressionTextureObject>();
-		E->Texture = Existing<UTexture2D>(Asset); E->SamplerType = Type;
+		E->Texture = Existing<UTexture>(Asset); E->SamplerType = Type;
 		In(Name, E);
 	}
 	void Live(const TCHAR* Name, UTexture* Stand)
@@ -193,7 +190,7 @@ struct FMaker
 	void Shared(const TCHAR* Name)
 	{
 		auto* E = Node<UMaterialExpressionCollectionParameter>();
-		E->Collection = Existing<UMaterialParameterCollection>(TEXT("MPC_Basalt")); E->ParameterName = Name; E->ParameterId = E->Collection->GetParameterId(Name);
+		E->Collection = Existing<UMaterialParameterCollection>(TEXT("MPC_Sandstone")); E->ParameterName = Name; E->ParameterId = E->Collection->GetParameterId(Name);
 		In(Name, E);
 	}
 	UMaterialExpression* Turn(UMaterialExpression* From, int32 Output, EMaterialVectorCoordTransformSource A, EMaterialVectorCoordTransform B)
@@ -206,29 +203,31 @@ struct FMaker
 	{
 		auto Out = [&](const TCHAR* Name, ECustomMaterialOutputType Type) { FCustomOutput& O = Body->AdditionalOutputs.AddDefaulted_GetRef(); O.OutputName = Name; O.OutputType = Type; };
 		Body->AdditionalOutputs.Reset();
-		Out(TEXT("OutNormal"), CMOT_Float3); Out(TEXT("OutRough"), CMOT_Float1); Out(TEXT("OutGlow"), CMOT_Float3); Out(TEXT("OutSpecular"), CMOT_Float1); Out(TEXT("OutMetal"), CMOT_Float1);
+		Out(TEXT("OutNormal"), CMOT_Float3); Out(TEXT("OutRough"), CMOT_Float1); Out(TEXT("OutGlow"), CMOT_Float3); Out(TEXT("OutSpecular"), CMOT_Float1); Out(TEXT("OutMask"), CMOT_Float1); Out(TEXT("OutDepth"), CMOT_Float1);
 		Body->RebuildOutputs();
 		auto* E = M->GetEditorOnlyData();
 		E->BaseColor.Connect(0, Body);
 		if (bInLocal) E->Normal.Connect(0, Turn(Body, 1, TRANSFORMSOURCE_Local, TRANSFORM_World)); else E->Normal.Connect(1, Body);
-		E->Roughness.Connect(2, Body); E->EmissiveColor.Connect(3, Body); E->Specular.Connect(4, Body); E->Metallic.Connect(5, Body);
+		E->Roughness.Connect(2, Body); E->EmissiveColor.Connect(3, Body); E->Specular.Connect(4, Body);
+		if (Lift) { E->WorldPositionOffset.Connect(0, Turn(Lift, 0, TRANSFORMSOURCE_Local, TRANSFORM_World)); }
+		else { M->BlendMode = BLEND_Masked; M->OpacityMaskClipValue = .5f; E->OpacityMask.Connect(5, Body); E->PixelDepthOffset.Connect(6, Body); }
 		M->bTangentSpaceNormal = false;
 		bool bRecompile = false;
-		M->SetMaterialUsage(bRecompile, MATUSAGE_Nanite); M->SetMaterialUsage(bRecompile, MATUSAGE_InstancedStaticMeshes);
+		if (!Lift) M->SetMaterialUsage(bRecompile, MATUSAGE_Nanite);
 		M->PostEditChange();
 		FMaterialResource* Resource = M->GetMaterialResource(GMaxRHIShaderPlatform);
-		if (Resource) { Resource->FinishCompilation(); for (const FString& Error : Resource->GetCompileErrors()) UE_LOG(LogTemp, Error, TEXT("Basalt: %s: %s"), *M->GetName(), *Error); }
+		if (Resource) { Resource->FinishCompilation(); for (const FString& Error : Resource->GetCompileErrors()) UE_LOG(LogTemp, Error, TEXT("Sandstone: %s: %s"), *M->GetName(), *Error); }
 		return Keep(M);
 	}
 };
 
 bool Materials()
 {
-	auto* C = Existing<UMaterialParameterCollection>(TEXT("MPC_Basalt"));
+	auto* C = Existing<UMaterialParameterCollection>(TEXT("MPC_Sandstone"));
 	if (!C)
 	{
-		C = Fresh<UMaterialParameterCollection>(TEXT("MPC_Basalt"));
-		for (const TCHAR* Name : { TEXT("Amber"), TEXT("Copper"), TEXT("Teal"), TEXT("Fill"), TEXT("Rock"), TEXT("Melt"), TEXT("KeyDir"), TEXT("Spare") })
+		C = Fresh<UMaterialParameterCollection>(TEXT("MPC_Sandstone"));
+		for (const TCHAR* Name : { TEXT("Amber"), TEXT("Copper"), TEXT("Teal"), TEXT("Fill"), TEXT("Rock"), TEXT("Front"), TEXT("KeyBody"), TEXT("KeySea"), TEXT("Sea"), TEXT("Spare") })
 		{
 			FCollectionVectorParameter V; V.ParameterName = Name; V.DefaultValue = FLinearColor(.5f, .5f, .5f, 1); V.Id = FGuid::NewGuid();
 			C->VectorParameters.Add(V);
@@ -237,36 +236,31 @@ bool Materials()
 		if (!Keep(C)) return false;
 	}
 	bool bAll = true;
-	for (const bool bInner : { false, true })
 	{
-		FMaker K(bInner ? TEXT("M_StrataInner") : TEXT("M_BasaltOuter"), bInner
-			? TEXT("return BasaltRock(true, Local, LocalN, Paint, Edge, UV, WorldN, View, BasaltN, BasaltNSampler, BasaltM, BasaltMSampler, StrataN, StrataNSampler, StrataM, StrataMSampler, Beds, BedsSampler, Amber, Copper, Teal, Fill, Rock, Facing, OutNormal, OutRough, OutGlow, OutSpecular, OutMetal);")
-			: TEXT("return BasaltRock(false, Local, LocalN, Paint, Edge, UV, WorldN, View, BasaltN, BasaltNSampler, BasaltM, BasaltMSampler, StrataN, StrataNSampler, StrataM, StrataMSampler, Beds, BedsSampler, Amber, Copper, Teal, Fill, Rock, Facing, OutNormal, OutRough, OutGlow, OutSpecular, OutMetal);"));
+		FMaker K(TEXT("M_MonolithSandstone"), TEXT("return SandBody(Local, LocalN, Paint, Edge, View, Body, BodySampler, SandN, SandNSampler, SandM, SandMSampler, BedN, BedNSampler, BedM, BedMSampler, Amber, Copper, Teal, Fill, Rock, Front, KeyBody, OutNormal, OutRough, OutGlow, OutSpecular, OutMask, OutDepth);"));
 		K.In(TEXT("Local"), K.Node<UMaterialExpressionLocalPosition>());
-		auto* Normal = K.Node<UMaterialExpressionVertexNormalWS>();
-		K.In(TEXT("LocalN"), K.Turn(Normal, 0, TRANSFORMSOURCE_World, TRANSFORM_Local));
+		K.In(TEXT("LocalN"), K.Turn(K.Node<UMaterialExpressionVertexNormalWS>(), 0, TRANSFORMSOURCE_World, TRANSFORM_Local));
 		auto* Paint = K.Node<UMaterialExpressionVertexColor>();
 		K.In(TEXT("Paint"), Paint, 0); K.In(TEXT("Edge"), Paint, 4);
-		K.In(TEXT("UV"), K.Node<UMaterialExpressionTextureCoordinate>());
-		K.In(TEXT("WorldN"), Normal); K.In(TEXT("View"), K.Node<UMaterialExpressionCameraVectorWS>());
-		K.Tex(TEXT("BasaltN"), TEXT("T_BasaltNormal"), SAMPLERTYPE_Normal); K.Tex(TEXT("BasaltM"), TEXT("T_BasaltMask"), SAMPLERTYPE_LinearColor);
-		K.Tex(TEXT("StrataN"), TEXT("T_StrataNormal"), SAMPLERTYPE_Normal); K.Tex(TEXT("StrataM"), TEXT("T_StrataMask"), SAMPLERTYPE_LinearColor);
-		K.Tex(TEXT("Beds"), TEXT("T_StrataTable"), SAMPLERTYPE_LinearColor);
-		for (const TCHAR* Name : { TEXT("Amber"), TEXT("Copper"), TEXT("Teal"), TEXT("Fill"), TEXT("Rock") }) K.Shared(Name);
-		auto* Facing = K.Node<UMaterialExpressionVectorParameter>();
-		Facing->ParameterName = TEXT("Facing"); Facing->bUseCustomPrimitiveData = true; Facing->PrimitiveDataIndex = 0; Facing->DefaultValue = FLinearColor(0, 0, 0, 1);
-		K.In(TEXT("Facing"), Facing, 5);
+		K.In(TEXT("View"), K.Turn(K.Node<UMaterialExpressionCameraVectorWS>(), 0, TRANSFORMSOURCE_World, TRANSFORM_Local));
+		K.Tex(TEXT("Body"), TEXT("T_Body"));
+		K.Tex(TEXT("SandN"), TEXT("T_SandNormal"), SAMPLERTYPE_Normal); K.Tex(TEXT("SandM"), TEXT("T_SandMask"));
+		K.Tex(TEXT("BedN"), TEXT("T_StrataNormal"), SAMPLERTYPE_Normal); K.Tex(TEXT("BedM"), TEXT("T_StrataMask"));
+		for (const TCHAR* Name : { TEXT("Amber"), TEXT("Copper"), TEXT("Teal"), TEXT("Fill"), TEXT("Rock"), TEXT("Front"), TEXT("KeyBody") }) K.Shared(Name);
 		bAll &= K.Finish(true);
 	}
 	{
-		FMaker K(TEXT("M_ReliefMagma"), TEXT("return BasaltMagma(UV, View, WorldN, Flow, FlowSampler, State, StateSampler, Bands, BandsSampler, BasaltN, BasaltNSampler, BasaltM, BasaltMSampler, Amber, Copper, Teal, Fill, Rock, Melt, KeyDir, OutNormal, OutRough, OutGlow, OutSpecular, OutMetal);"));
+		FMaker K(TEXT("M_ReliefSandOcean"), TEXT("return SandSea(UV, View, Topo, TopoSampler, State, StateSampler, Bands, BandsSampler, SandN, SandNSampler, SandM, SandMSampler, Amber, Copper, Teal, Fill, Rock, Sea, KeySea, OutNormal, OutRough, OutGlow, OutSpecular, OutMask, OutDepth);"));
 		K.In(TEXT("UV"), K.Node<UMaterialExpressionTextureCoordinate>()); K.In(TEXT("View"), K.Node<UMaterialExpressionCameraVectorWS>());
-		K.In(TEXT("WorldN"), K.Node<UMaterialExpressionVertexNormalWS>());
-		K.Tex(TEXT("Flow"), TEXT("T_Flow"), SAMPLERTYPE_LinearColor);
-		K.Live(TEXT("State"), Existing<UTexture2D>(TEXT("T_Flow")));
-		K.Tex(TEXT("Bands"), TEXT("T_Bands"), SAMPLERTYPE_LinearColor);
-		K.Tex(TEXT("BasaltN"), TEXT("T_BasaltNormal"), SAMPLERTYPE_Normal); K.Tex(TEXT("BasaltM"), TEXT("T_BasaltMask"), SAMPLERTYPE_LinearColor);
-		for (const TCHAR* Name : { TEXT("Amber"), TEXT("Copper"), TEXT("Teal"), TEXT("Fill"), TEXT("Rock"), TEXT("Melt"), TEXT("KeyDir") }) K.Shared(Name);
+		K.Live(TEXT("Topo"), Existing<UTexture2D>(TEXT("T_Bands"))); K.Live(TEXT("State"), Existing<UTexture2D>(TEXT("T_Bands")));
+		K.Tex(TEXT("Bands"), TEXT("T_Bands"));
+		K.Tex(TEXT("SandN"), TEXT("T_SandNormal"), SAMPLERTYPE_Normal); K.Tex(TEXT("SandM"), TEXT("T_SandMask"));
+		for (const TCHAR* Name : { TEXT("Amber"), TEXT("Copper"), TEXT("Teal"), TEXT("Fill"), TEXT("Rock"), TEXT("Sea"), TEXT("KeySea") }) K.Shared(Name);
+		auto* Main = K.Body;
+		K.Body = K.Lift = K.Node<UMaterialExpressionCustom>();
+		K.Lift->Inputs.Reset(); K.Lift->Code = TEXT("return SeaLift(UV, Topo, TopoSampler);"); K.Lift->Description = TEXT("Lift"); K.Lift->OutputType = CMOT_Float3; K.Lift->IncludeFilePaths = { TEXT("/Project/SandRock.ush") };
+		K.In(TEXT("UV"), K.Node<UMaterialExpressionTextureCoordinate>()); K.Live(TEXT("Topo"), Existing<UTexture2D>(TEXT("T_Bands")));
+		K.Body = Main;
 		bAll &= K.Finish(true);
 	}
 	return bAll;
@@ -274,7 +268,7 @@ bool Materials()
 }
 #endif
 
-int32 UBasaltImportCommandlet::Main(const FString& Params)
+int32 USandstoneImportCommandlet::Main(const FString& Params)
 {
 #if WITH_EDITOR
 	FString Only;
@@ -283,10 +277,10 @@ int32 UBasaltImportCommandlet::Main(const FString& Params)
 	bool bAll = true;
 	if (Want(TEXT("textures")))
 	{
-		bAll &= Texture(TEXT("T_BasaltNormal"), TC_Normalmap, TA_Wrap) && Texture(TEXT("T_StrataNormal"), TC_Normalmap, TA_Wrap);
-		bAll &= Texture(TEXT("T_BasaltMask"), TC_BC7, TA_Wrap) && Texture(TEXT("T_StrataMask"), TC_BC7, TA_Wrap);
-		bAll &= Texture(TEXT("T_StrataTable"), TC_VectorDisplacementmap, TA_Clamp, false) && Texture(TEXT("T_Bands"), TC_VectorDisplacementmap, TA_Wrap) && Texture(TEXT("T_Wisps"), TC_Grayscale, TA_Clamp);
-		bAll &= Flow();
+		bAll &= Texture(TEXT("T_SandNormal"), TC_Normalmap, TA_Wrap) && Texture(TEXT("T_StrataNormal"), TC_Normalmap, TA_Wrap);
+		bAll &= Texture(TEXT("T_SandMask"), TC_BC7, TA_Wrap) && Texture(TEXT("T_StrataMask"), TC_BC7, TA_Wrap);
+		bAll &= Texture(TEXT("T_Bands"), TC_VectorDisplacementmap, TA_Wrap) && Texture(TEXT("T_Wisps"), TC_Grayscale, TA_Clamp);
+		bAll &= Volume();
 	}
 	if (Want(TEXT("materials"))) bAll &= Materials();
 	if (Want(TEXT("meshes")))
@@ -302,13 +296,13 @@ int32 UBasaltImportCommandlet::Main(const FString& Params)
 		for (const FString& File : Names)
 		{
 			if ((!Prefix.IsEmpty() && !File.StartsWith(Prefix)) || At++ % FMath::Max(1, Of) != Part) continue;
-			bAll &= Mesh(FPaths::GetBaseFilename(File));
+			bAll &= Mesh(FPaths::GetBaseFilename(File), !File.StartsWith(TEXT("Sea")));
 			CollectGarbage(RF_NoFlags);
 		}
 		const FString Folder = FPaths::ProjectContentDir() / TEXT("OceanicV3");
-		for (const TCHAR* File : { TEXT("Emitters.bin"), TEXT("Chunks.json") }) IFileManager::Get().Copy(*(Folder / File), *(Raw() / File));
+		for (const TCHAR* File : { TEXT("Emitters.bin") }) IFileManager::Get().Copy(*(Folder / File), *(Raw() / File));
 	}
-	UE_LOG(LogTemp, Display, TEXT("Basalt: import %s"), bAll ? TEXT("complete") : TEXT("FAILED"));
+	UE_LOG(LogTemp, Display, TEXT("Sandstone: import %s"), bAll ? TEXT("complete") : TEXT("FAILED"));
 	return bAll ? 0 : 1;
 #else
 	return 1;

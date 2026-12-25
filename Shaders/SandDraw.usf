@@ -1,0 +1,148 @@
+// v3: water behind the rock, the sand, grit and smoke it sheds, and the finished picture.
+#include "/Engine/Private/Common.ush"
+#include "/Project/SandShared.ush"
+
+StructuredBuffer<float4> Grains;
+Texture2D SceneZ;
+Texture2D Picture;
+Texture2D Smoke;
+Texture2D Wisps;
+
+float depthAt(float2 pixel, float2 of)
+{
+	int2 p = int2(View.ViewRectMin.xy + pixel / of * View.ViewSizeAndInvSize.xy);
+	float z = SceneZ.Load(int3(p, 0)).r;
+	return z <= 0 ? 1e7 : ConvertFromDeviceZ(z);
+}
+
+float3 water(float2 uv)
+{
+	// Almost black, colder and a little lighter up and to the right, where the light comes from.
+	float2 c = (uv - float2(.60, .34)) * float2(1.35, 1.2);
+	float glow = exp(-dot(c, c) * 2.2), soft = noise(float3(uv * float2(3.1, 2.0), Time * .004), 71) * .5 + .5;
+	return lerp(float3(.0006, .0016, .0033), float3(.0029, .0100, .0160), glow * (.72 + .4 * soft)) * Backdrop;
+}
+
+void WaterPS(float4 At : SV_POSITION, out float4 Out : SV_Target0)
+{
+	float2 pixel = At.xy - View.ViewRectMin.xy, uv = pixel / OutSize;
+	float z = depthAt(pixel, OutSize);
+	float fog = z > 1e6 ? 1 : saturate(1 - (1 - Fog.x) * exp(-max(0, z - Fog.y) / 900));
+	if (z < 1e6) fog = max(fog * step(Fog.y, z), 0);
+	Out = float4(water(uv) * fog * View.PreExposure, fog);
+}
+
+// ---- what is shed ----
+
+float4 project(float3 p, out float z)
+{
+	float3 d = p - Eye.xyz; z = dot(d, Ahead.xyz);
+	return float4(dot(d, Right.xyz) / Eye.w, dot(d, Up.xyz) / Ahead.w, 0, z);
+}
+static const float2 Quad[6] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(-1, 1), float2(1, -1), float2(1, 1) };
+struct FSprite { float4 at : SV_POSITION; float3 uv : TEXCOORD0; nointerpolation float4 color : TEXCOORD1; nointerpolation float4 more : TEXCOORD2; float2 q : TEXCOORD3; };
+
+static const uint Ribbon = 100000;
+static const uint Grit = 140000;
+FSprite GrainVS(uint v : SV_VertexID, uint id : SV_InstanceID)
+{
+	FSprite o = (FSprite)0; o.at = float4(0, 0, -1, 1);
+	float3 p, color; float size, z, a = 1; bool chip = false;
+	if (id < 240)
+	{
+		// A little dust hangs in the water whether or not the rock is moving.
+		float3 r = dice3(id, 900);
+		p = Eye.xyz + Ahead.xyz * lerp(700, 2600, r.z) + Right.xyz * (r.x * 2 - 1) * 1150 + Up.xyz * (r.y * 2 - 1) * 700 + curl(r * 9 + Time * .006) * 26;
+		size = lerp(.5, 1.5, pow(dice(id, 905), 4)); color = float3(.010, .017, .020) * lerp(.4, 1.4, dice(id, 907)); a = .5 * saturate(Weight * 1.4 - .2);
+	}
+	else
+	{
+		uint g = id - 240; float4 at = Grains[g * 3], go = Grains[g * 3 + 1], c = Grains[g * 3 + 2];
+		if (at.w >= go.w) return o;
+		float x = at.w / go.w; chip = g >= Ribbon; p = at.xyz; size = abs(c.w); color = c.rgb;
+		if (chip)
+		{
+			// A chip turns, and flashes only when one of its faces meets the light.
+			float3 axis = normalize(dice3(g, 50) - .5 + 1e-3), n = normalize(dice3(g, 53) - .5 + 1e-3); float w = lerp(.4, 2.2, dice(g, 56)) * at.w + 6.28 * dice(g, 57);
+			n = n * cos(w) + cross(axis, n) * sin(w) + axis * dot(axis, n) * (1 - cos(w));
+			color *= .22 + 1.6 * saturate(dot(n, ToKey.xyz)); a = saturate(at.w * 3) * saturate((1 - x) * 3.5) * .95;
+		}
+		else a = saturate(at.w * 3) * pow(1 - x, 1.4) * (c.w < 0 ? .4 : 1);
+	}
+	float4 c = project(p, z);
+	if (z < 40 || any(abs(c.xy) > z * 1.05)) return o;
+	float px = size / (z * Eye.w) * OutSize.x * .5, real = px; px = max(px, .72);
+	a *= min(1, real * real / (px * px) * 1.7);
+	float2 q = Quad[v]; float turn = dice(id, 61) * 6.28 + Time * .3 * (dice(id, 62) - .5);
+	float2 s = chip ? float2(q.x, q.y * lerp(.5, 1, dice(id, 63))) : q; s = float2(s.x * cos(turn) - s.y * sin(turn), s.x * sin(turn) + s.y * cos(turn));
+	o.at = float4(c.xy / z + s * (px + 1) * 2 / OutSize, .5, 1);
+	o.uv = float3(q * (px + 1), z); o.color = float4(color, a * saturate(Amount)); o.more = float4(px, chip ? 1 : 0, dice(id, 64), 0);
+	return o;
+}
+void GrainPS(FSprite i, out float4 Out : SV_Target0)
+{
+	if (depthAt(i.at.xy, OutSize) < i.uv.z) discard;
+	// An angular chip, not a disc: cut by a few edges.
+	float r = length(i.uv.xy);
+	if (i.more.y > .5) for (int k = 0; k < 4; ++k) { float a = (k + i.more.z) * 1.7; r = max(r, dot(i.uv.xy, float2(cos(a), sin(a))) * 1.28); }
+	float a = saturate(i.more.x - r + .5) * i.color.a;
+	Out = float4(i.color.rgb * a, a);
+}
+
+FSprite SmokeVS(uint v : SV_VertexID, uint id : SV_InstanceID)
+{
+	FSprite o = (FSprite)0; o.at = float4(0, 0, -1, 1);
+	uint g = id + Grit; float4 at = Grains[g * 3], go = Grains[g * 3 + 1], c = Grains[g * 3 + 2];
+	if (at.w >= go.w) return o;
+	float x = at.w / go.w, z; float4 s = project(at.xyz, z);
+	if (z < 60 || any(abs(s.xy) > z * 1.2)) return o;
+	bool sea = c.w < 0; float size = abs(c.w) * (sea ? .55 + .9 * sqrt(x) : .5 + 2.1 * x);
+	// Gone with age, and with the distance from the edge it left, which age stands for since all of it drifts at one pace.
+	float a = smoothstep(0, .10, x) * exp(-2.6 * x) * saturate((1 - x) * 3);
+	// Drawn out along its own drift, so that many of them make one thread.
+	float2 q = Quad[v], dir = float2(dot(go.xyz, Right.xyz), dot(go.xyz, Up.xyz)); float l = length(dir); dir = l > .5 ? dir / l : float2(0, 1);
+	float2 e = q.x * dir * size * 1.35 + q.y * float2(-dir.y, dir.x) * size * .62;
+	o.at = float4((s.xy + e / float2(Eye.w, Ahead.w)) / z, .5, 1);
+	uint tile = mix32(g * 31u + uint(go.w * 977)) & 15;
+	o.uv = float3((float2(tile & 3, tile >> 2) + .5 + q * .49) / 4, z);
+	o.color = float4(c.rgb, a * (sea ? .24 : .30) * Amount); o.more = float4(size, sea ? 1 : 0, 0, 0); o.q = q;
+	return o;
+}
+void SmokePS(FSprite i, out float4 Out : SV_Target0)
+{
+	float gap = depthAt(i.at.xy, OutSize) - i.uv.z;
+	// Off the stone, thousands of small soft puffs in a row make one thread. Over the sea, a few torn wisps.
+	float soft = exp(-dot(i.q, i.q) * 3.2) - .04, a = max(0, i.more.y > .5 ? Wisps.SampleLevel(Smooth, i.uv.xy, 1).r * saturate(soft * 1.6) : soft) * i.color.a * saturate(gap / (i.more.y > .5 ? 40 : 14)) * step(0, gap);
+	Out = float4(i.color.rgb * a, a);
+}
+
+void VeilPS(float4 At : SV_POSITION, out float4 Out : SV_Target0)
+{
+	int2 p = int2(At.xy);
+	float3 c = max(0, Picture.Load(int3(p + Size, 0)).rgb) * View.OneOverPreExposure;
+	if (any(isnan(c)) || any(isinf(c))) c = 0;
+	if (Amount > 0)
+	{
+		float4 a = Smoke.SampleLevel(Smooth, At.xy / OutSize, 0);
+		// However many wisps overlap, the rock behind stays plain to see.
+		float k = min(1, .26 / max(.26, a.a)); a *= k;
+		c = c * (1 - a.a) + a.rgb;
+	}
+	Out = float4(c, 1);
+}
+
+void FinishPS(float4 At : SV_POSITION, out float4 Out : SV_Target0)
+{
+	int2 p = int2(At.xy) - Size; float2 uv = (p + .5) / OutSize;
+	float3 c = Picture.Load(int3(p, 0)).rgb * Exposure;
+	// A soft shoulder on the strongest channel. The hue stays, and nothing reaches white.
+	float m = max(c.r, max(c.g, c.b)), knee = .42, top = .90;
+	if (m > knee) c *= (knee + (top - knee) * (1 - exp(-(m - knee) / (top - knee)))) / m;
+	c *= lerp(1, .72, smoothstep(.45, 1.05, length((uv - .5) * float2(1.15, 1.05)) * 1.25)) * Fade;
+	if (Grayscale > .5) c = dot(c, float3(.2126, .7152, .0722));
+	c = select(c < .0031308, c * 12.92, 1.055 * pow(max(c, 1e-6), 1 / 2.4) - .055);
+	// Two dice make a triangular dither, which hides the steps in near-black water.
+	uint2 q = uint2(p); uint h = mix32(q.x + q.y * 8192u + FrameIndex * 0x9E3779B9u);
+	float3 n = float3(h & 1023, (h >> 10) & 1023, (h >> 20) & 1023) / 1023.0; h = mix32(h); n += float3(h & 1023, (h >> 10) & 1023, (h >> 20) & 1023) / 1023.0 - 1;
+	Out = float4(clamp(c + n / 255, 0, 252.0 / 255), 1);
+}

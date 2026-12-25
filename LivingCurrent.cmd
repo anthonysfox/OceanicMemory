@@ -28,16 +28,16 @@ if /i "%~1"=="build" (
     call "%UE_ROOT%\Engine\Build\BatchFiles\Build.bat" OceanicMemoryEditor Win64 Development "-Project=%PROJECT%" -WaitMutex -NoHotReloadFromIDE -NoUBA
     exit /b
 )
-rem v3. The rock is carved and imported once, which takes about five minutes. The last step fills the shader cache.
+rem v3. The body is carved and imported once. The last step fills the shader cache.
 if /i "%~1"=="v3assets" (
-    uv run "%~dp0Tools\basalt_assets.py" || exit /b 1
-    "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" -run=BasaltImport -unattended -NoCrashDialog -NoAnalytics -NoSplash -NoLiveCoding -AbsLog="%~dp0Saved\Logs\V3Import.log" || exit /b 1
+    uv run "%~dp0Tools\sandstone_assets.py" || exit /b 1
+    "%UE_BIN%\UnrealEditor-Cmd.exe" "%PROJECT%" -run=SandstoneImport -unattended -NoCrashDialog -NoAnalytics -NoSplash -NoLiveCoding -AbsLog="%~dp0Saved\Logs\V3Import.log" || exit /b 1
     call "%~f0" v3warm 1
     call "%~f0" v3warm 2
     exit /b
 )
 rem Usage: v2 [1 monolith, 2 relief, 3 cycle] [extra cvars as "name=value,name=value"]
-rem v2 and v3 are the same piece: the fractured rock of v3. v21 is the older one made of grains.
+rem v2 and v3 are the same piece: the pressed sand of v3. v21 is the older one made of grains.
 set "V2="
 set "KIND="
 for %%P in (v2 v3 v21) do (

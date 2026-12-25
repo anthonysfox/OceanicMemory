@@ -32,7 +32,7 @@ Study/
 # Visual targets, kept locally
 Docs/References/
 
-# The rock of v3: 770 MB, carved again at any time by `LivingCurrent.cmd v3assets`
+# The rock and textures of v3: large, and made again at any time by `LivingCurrent.cmd v3assets`
 Content/OceanicV3/
 
 __pycache__/

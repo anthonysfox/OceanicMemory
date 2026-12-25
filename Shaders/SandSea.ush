@@ -1,0 +1,76 @@
+#pragma once
+// The sea of sand. Topo: height (cm) and openness, kept for good. State: x how far across the current a thread lies (in half widths), y tint, z how fluid, w speed.
+
+// Four samples weighted so that slopes stay continuous. Ordinary filtering would show the texels as facets.
+float4 SandSmooth(Texture2D T, SamplerState S, float2 UV, float2 Res)
+{
+	float2 P = UV * Res - .5, F = frac(P), I = floor(P);
+	float2 A = (1 - F) * (1 - F) * (1 - F) / 6, B = (4 - 6 * F * F + 3 * F * F * F) / 6, D = F * F * F / 6, C = 1 - A - B - D;
+	float2 G0 = A + B, G1 = C + D, H0 = (I - .5 + B / G0) / Res, H1 = (I + 1.5 + D / G1) / Res;
+	return G0.y * (G0.x * T.SampleLevel(S, H0, 0) + G1.x * T.SampleLevel(S, float2(H1.x, H0.y), 0)) + G1.y * (G0.x * T.SampleLevel(S, float2(H0.x, H1.y), 0) + G1.x * T.SampleLevel(S, H1, 0));
+}
+static const float2 SeaRes = float2(1536, 912);
+static const float2 SeaSpan = float2(2880, 1710);
+
+float3 SeaLift(float2 UV, Texture2D Topo, SamplerState TopoS) { return float3(0, 0, SandSmooth(Topo, TopoS, UV, SeaRes).x); }
+
+struct FSeaThread { float Height, Wide, Hair, Line; };
+FSeaThread SeaThread(float2 UV, Texture2D State, SamplerState StateS, Texture2D Bands, SamplerState BandsS)
+{
+	FSeaThread O; float4 S = SandSmooth(State, StateS, UV, SeaRes); O.Line = S.x;
+	float4 A = Bands.SampleLevel(BandsS, float2(S.x * .031 + S.y * .006 + .13, .5), 0), B = Bands.SampleLevel(BandsS, float2(S.x * .083 + S.y * .010 + .57, .5), 0);
+	O.Wide = A.g; O.Hair = B.b; O.Height = A.g * 5 + B.g * 1.6;
+	return O;
+}
+
+float3 SandSea(float2 UV, float3 View, Texture2D Topo, SamplerState TopoS, Texture2D State, SamplerState StateS, Texture2D Bands, SamplerState BandsS, Texture2D SandN, SamplerState SandNS, Texture2D SandM, SamplerState SandMS,
+	float4 Amber, float4 Copper, float4 Teal, float4 Fill, float4 Rock, float4 Sea, float4 Key, out float3 OutNormal, out float OutRough, out float3 OutGlow, out float OutSpecular, out float OutMask, out float OutDepth)
+{
+	OutMask = 1; OutDepth = 0;
+	float2 P = UV * SeaSpan, E = .5 / SeaRes; const float Cell = SeaSpan.x / SeaRes.x;
+	float4 H = SandSmooth(Topo, TopoS, UV, SeaRes), S = SandSmooth(State, StateS, UV, SeaRes);
+	float2 Slope = float2(SandSmooth(Topo, TopoS, UV + float2(E.x, 0), SeaRes).x - SandSmooth(Topo, TopoS, UV - float2(E.x, 0), SeaRes).x,
+		SandSmooth(Topo, TopoS, UV + float2(0, E.y), SeaRes).x - SandSmooth(Topo, TopoS, UV - float2(0, E.y), SeaRes).x) / Cell;
+	// Threads exist only where the sand is fluid. Everywhere else this costs nothing.
+	FSeaThread T = (FSeaThread)0; float2 Fine = 0; const float2 D = float2(.9, .9) / SeaSpan;
+	[branch] if (S.z > .01)
+	{
+		T = SeaThread(UV, State, StateS, Bands, BandsS);
+		Fine = float2(SeaThread(UV + float2(D.x, 0), State, StateS, Bands, BandsS).Height - T.Height, SeaThread(UV + float2(0, D.y), State, StateS, Bands, BandsS).Height - T.Height) / .9;
+	}
+	Fine /= 1 + .8 * length(Fine);
+	// Dry pressed sand.
+	float Pixel = Key.w; float2 P1 = P / 240, P2 = P.yx / 97 + .4;
+	float4 M = SandM.SampleLevel(SandMS, P1, SandLod(240, Pixel)), M2 = SandM.SampleLevel(SandMS, P / 880 + .2, 3);
+	float2 G = (SandN.SampleLevel(SandNS, P1, SandLod(240, Pixel)).xy * 2 - 1) + (SandN.SampleLevel(SandNS, P2, SandLod(97, Pixel)).yx * 2 - 1) * .8;
+	float Wet = smoothstep(.10, .55, S.z + .20 * (M.r - .5) + .10 * (M2.r - .5)), Hot = smoothstep(.02, .60, S.z);
+	float3 Crust = Rock.x * max(.2, .82 + 1.1 * (M.r - .5) + .9 * (M2.r - .5)) * (1 - .4 * M.a) * float3(.94, .985, 1.05) * lerp(.30, 1.1, H.y);
+	// Crests are rubbed pale, hollows keep the dark dust.
+	float Rub = H.w + .5 * (M.r - .5);
+	Crust *= Rub > 0 ? 1 + 1.7 * smoothstep(0, 1.5, Rub) : lerp(1, .35, smoothstep(0, 1.2, -Rub));
+	// What the current carries: a broad ribbon of gold on one side, deep teal on the other, copper where they drag, dark sand between.
+	float X = T.Line, Ax = abs(X);
+	float Side = X + .55 * (T.Wide - .5) + .10 * S.y;
+	float Dark = smoothstep(.34, .58, T.Wide + .30 * (T.Hair - .5));
+	float GoldIn = exp(-pow((Side - .42) / .30, 2)) + .75 * exp(-pow((Side + .80) / .13, 2)) + .5 * exp(-pow((Side + .18) / .05, 2)), CoolIn = exp(-pow((Side + .30) / .30, 2)) + .45 * exp(-pow((Side - .98) / .10, 2));
+	float Thread = smoothstep(.60, .72, T.Hair) ;
+	float3 Gold = lerp(Copper.rgb * .55, Amber.rgb * .8, smoothstep(.46, .74, T.Wide + .45 * (T.Hair - .5) + .07 * S.y)) * GoldIn * lerp(.10, 1, Dark);
+	float3 Cool = Teal.rgb * CoolIn * lerp(.10, 1.0, smoothstep(.36, .66, T.Hair * .5 + T.Wide * .5));
+	float3 Ink = Gold * .62 + Cool * .66 + lerp(Copper.rgb, Amber.rgb, T.Wide) * Thread * .34 * smoothstep(1.35, .7, Ax) + Crust * .30;
+	float Edge = smoothstep(1.28, .82, Ax + .35 * (T.Hair - .5));
+	Ink = lerp(Crust * .8 + Copper.rgb * .10 * Thread, Ink, Edge) * lerp(.55, 1.05, H.y);
+	// Grains of gold still ride on the silk.
+	float Glint = smoothstep(.80, .93, SandM.SampleLevel(SandMS, P / 61, 1).r) * saturate(GoldIn);
+	Ink += Amber.rgb * Glint * .25;
+	float2 Tilt = -Slope * lerp(1, 1.1, Hot) - Fine * .55 * Hot * Edge + G * Rock.y * lerp(1, .10, Wet);
+	OutNormal = normalize(float3(Tilt, 1));
+	float Bright = saturate(dot(Ink, float3(.3, .59, .11)) * 6);
+	OutRough = lerp(clamp(M.g, .88, .95), lerp(.62, lerp(.38, .25, Bright), Edge), Wet); OutSpecular = lerp(.35 * H.y, .5, Wet);
+	// Velvet: a soft window of light that slides along the folds. It comes from their slope, so it moves as they do.
+	float3 V = float3(0, 0, 1), Ns = normalize(float3(-Slope * 1.15 - Fine * .8 * Edge, 1)), R = reflect(-V, Ns), L = normalize(Key.xyz + float3(0, 0, .55));
+	float Near = saturate(dot(R, L)); float Graze = pow(1 - saturate(Ns.z), 1.5);
+	float3 Sheen = ((Ink * 1.2 + .004) * pow(Near, 7) * 1.1 + (Ink * 2.2 + .012) * pow(Near, 34) * 1.3 + (Ink + .006) * Graze * .5) * lerp(.15, 1, H.z);
+	OutGlow = lerp(Crust * Fill.rgb * H.y * H.y, (Ink * .11 + Sheen * Edge) * H.y, Wet) * Sea.x;
+	// The bed is a sheet of heights, so it finds its own shade in the simulation. The shadow map holds only what floats above it.
+	OutSpecular *= H.z; return lerp(Crust, Ink, Hot * lerp(.0, 1, Wet)) * lerp(.03, 1, H.z);
+}

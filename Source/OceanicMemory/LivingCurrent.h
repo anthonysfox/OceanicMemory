@@ -26,7 +26,7 @@ private:
 	void DrawTidal(int32 W, int32 H);
 
 	UPROPERTY(Transient)
-	TObjectPtr<class ABasaltStage> Stage;   // v3
+	TObjectPtr<class ASandstoneStage> Stage;   // v3
 
 	UPROPERTY(Transient)
 	TObjectPtr<class UTextureRenderTarget2D> Image;

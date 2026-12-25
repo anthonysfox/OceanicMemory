@@ -1,0 +1,303 @@
+// v3: the sea of sand and the matter that is shed.
+// The sea: a current follows a course chosen for each wave. Eddies ride on it. The bed is pressed into shape where it passes and keeps that shape.
+// The grains: sand, mineral grit and smoke, stepped once per frame. Each one lives a few seconds, so nothing can build up.
+#include "/Engine/Public/Platform.ush"
+#include "/Project/SandShared.ush"
+
+#define AT_PATH 0
+#define AT_VELOCITY 1
+#define AT_DIVERGENCE 2
+#define AT_PRESSURE 3
+#define AT_PROJECT 4
+#define AT_STATE 5
+#define AT_PRESS 6
+#define AT_OPEN 7
+#define AT_GRAINS 8
+#define AT_TALLY 9
+#define AT_READ_IMAGE 10
+
+Texture2D<float4> Course;      // signed distance from the middle of the current, distance along it, its direction
+Texture2D Velocity;
+Texture2D Pressure;
+Texture2D Divergence;
+Texture2D State;
+Texture2D Topo;
+Texture2D Picture;
+Texture3D Body;
+StructuredBuffer<float4> Emitters;
+RWTexture2D<float2> Out2;
+RWTexture2D<float> Out1;
+RWTexture2D<float4> Out4;
+RWStructuredBuffer<uint> Tally;
+RWStructuredBuffer<float4> Grains;   // three each: place and age, speed and life, color and size (0 sand, 1 grit, 2 smoke in the sign bits of size)
+
+static const float Cell = 2880.0 / 1536.0;       // cm
+float push(int2 p) { return Pressure[clamp(p, 0, Size - 1)].x; }
+float2 uvOf(int2 p) { return (p + .5) / Size; }
+// How wide the current runs here. It narrows and swells along the way.
+float girth(float s) { return Wave.z * (1 + .24 * sin(s / 290 + WaveB.z * 2.1) + .13 * sin(s / 117 + WaveB.z)); }
+// 1 where the current has arrived and not yet left.
+float passing(float s, float2 uv)
+{
+	float ragged = 90 * noise(float3(uv * 5, WaveB.z), 11);
+	return smoothstep(0, 230, Wave.x - s + ragged) * (1 - smoothstep(-260, 120, Wave.y - s + ragged));
+}
+float2 along(float4 c) { float a = abs(c.x) / (girth(c.y) * 1.12); return c.zw * exp(-a * a * a) * 34 * Wave.w; }
+
+#if SAND_STAGE == AT_PATH
+[numthreads(8, 8, 1)] void Main(int2 p : SV_DispatchThreadID)
+{
+	// Distances to all parts of the course, blended a little so that the inside of a bend has no crease.
+	// Averaged over a hand's reach around the spot. Only made once for each wave.
+	float4 whole = 0;
+	for (int o = 0; o < 14; ++o)
+	{
+	float2 q = (uvOf(p) - .5) * Span + 62 * sqrt((o + .5) / 14) * float2(cos(o * 2.39996), sin(o * 2.39996)); float least = 1e9; int k;
+	for (k = 0; k < 39; ++k) { float2 a = Path[k].xy, b = Path[k + 1].xy - a; float t = saturate(dot(q - a, b) / dot(b, b)); least = min(least, length(q - a - b * t)); }
+	float sum = 0; float4 all = 0;
+	for (k = 0; k < 39; ++k)
+	{
+		float2 a = Path[k].xy, b = Path[k + 1].xy - a; float l = length(b), t = saturate(dot(q - a, b) / (l * l)); float2 d = q - a - b * t; float r = length(d), w = exp(-(r - least) / 30) + 1e-7;
+		all += w * float4((b.x * d.y - b.y * d.x) > 0 ? r : -r, lerp(Path[k].w, Path[k + 1].w, t), b / l); sum += w;
+	}
+	whole += all / sum / 14;
+	}
+	whole.zw = normalize(whole.zw + 1e-5);
+	Out4[p] = whole;
+}
+#elif SAND_STAGE == AT_VELOCITY
+[numthreads(8, 8, 1)] void Main(int2 p : SV_DispatchThreadID)
+{
+	float2 uv = uvOf(p); float4 c = Course[p]; float here = passing(c.y, uv), a = abs(c.x) / girth(c.y);
+	float2 main = along(c) * here, v = Velocity[p].xy;
+	float2 back = uv - (main + v) * Dt / Span;
+	v = Velocity.SampleLevel(Smooth, back, 0).xy;
+	// Eddies are born where the current runs, a hand's breadth to two meters across, and drift with it.
+	float2 q = uv * float2(1.684, 1); float e = .004, t = Time * .045 + WaveB.z * 7;
+	#define SWIRL(x) (noise(float3((x) * 5.2, t), 21) + .42 * noise(float3((x) * 11, t * 1.6), 22))
+	float2 w = float2(SWIRL(q + float2(0, e)) - SWIRL(q - float2(0, e)), SWIRL(q - float2(e, 0)) - SWIRL(q + float2(e, 0))) / (2 * e);
+	v += w * 1.9 * WaveB.x * here * exp(-a * a * .7) * Dt;
+	v *= exp(-Dt * lerp(1.1, .16, here * exp(-a * a * .5)));
+	Out2[p] = clamp(v, -80, 80);
+}
+#elif SAND_STAGE == AT_DIVERGENCE
+[numthreads(8, 8, 1)] void Main(int2 p : SV_DispatchThreadID)
+{
+	#define V(o) (Velocity[clamp(p + o, 0, Size - 1)].xy)
+	Out1[p] = .5 * (V(int2(1, 0)).x - V(int2(-1, 0)).x + V(int2(0, 1)).y - V(int2(0, -1)).y);
+}
+#elif SAND_STAGE == AT_PRESSURE
+[numthreads(8, 8, 1)] void Main(int2 p : SV_DispatchThreadID)
+{
+	Out1[p] = (push(p + int2(1, 0)) + push(p + int2(-1, 0)) + push(p + int2(0, 1)) + push(p + int2(0, -1)) - Divergence[p].x) * .25 * .999;
+}
+#elif SAND_STAGE == AT_PROJECT
+[numthreads(8, 8, 1)] void Main(int2 p : SV_DispatchThreadID)
+{
+	float2 slope = float2(push(p + int2(1, 0)) - push(p + int2(-1, 0)), push(p + int2(0, 1)) - push(p + int2(0, -1)));
+	Out2[p] = Velocity[p].xy - .5 * slope;
+}
+#elif SAND_STAGE == AT_STATE
+[numthreads(8, 8, 1)] void Main(int2 p : SV_DispatchThreadID)
+{
+	float4 c = Course[p]; float2 uv = uvOf(p); float wide = girth(c.y), at = c.x / wide, here = passing(c.y, uv);
+	// What the current is about to pick up already lies folded.
+	if (Amount > .5) { float2 q = uv * Span; Out4[p] = float4(at + (.62 * noise(float3(q / 330, WaveB.z), 43) + .30 * noise(float3(q / 135, WaveB.z), 44)) * exp(-at * at * .25), noise(float3(q / 240, WaveB.z), 45) * 1.6, 0, 0); return; }
+	float2 v = along(c) * here + Velocity[p].xy, back = uv - v * Dt / Span;
+	float4 s = State.SampleLevel(Smooth, back, 0), from = Course.SampleLevel(Smooth, back, 0);
+	// A thread keeps its place across the current. Eddies fold it, and slowly it slips back into line.
+	float off = s.x - from.x / girth(from.y);
+	off *= exp(-Dt / 46);
+	s.x = at + clamp(off, -2.2, 2.2);
+	s.y += (noise(float3(uv * float2(1.684, 1) * 7, Time * .03), 41) * 1.6 - s.y) * (1 - exp(-Dt / 11));
+	// Sand turns fluid as the current arrives, and stiffens from the edges inward once it has gone.
+	float a = abs(s.x) + .16 * noise(float3(uv * 31, 3), 31), want = here * smoothstep(1.42, .88, a);
+	s.z += (want - s.z) * (1 - exp(-Dt * (want > s.z ? 1.0 : lerp(.09, .30, saturate(a)))));
+	s.z = max(0, s.z - s.z * (1 - exp(-Dt * WaveB.y * lerp(.28, .7, saturate(a)))) - WaveB.y * Dt * .02);
+	s.w = lerp(s.w, length(v) / 60, .2);
+	Out4[p] = any(isnan(s)) || any(isinf(s)) ? float4(at, 0, 0, 0) : float4(clamp(s.x, -40, 40), s.y, saturate(s.z), min(s.w, 4));
+}
+#elif SAND_STAGE == AT_PRESS
+// The bed. Amount 0: one step. 1: the bare bed. 2: a whole wave at once, for the waves that came before the piece was opened.
+float fold(float x) { float n = noise(float3(x, 0, WaveB.z * 3.7), 61); return 1 - abs(n) * 2.1; }
+[numthreads(8, 8, 1)] void Main(int2 p : SV_DispatchThreadID)
+{
+	float2 uv = uvOf(p), q = uv * Span;
+	float broad = noise(float3(q / 520, 4), 51) + .5 * noise(float3(q / 210, 9), 52);
+	float bare = 15 * broad + 9 * (1 - abs(noise(float3(q / 300 + .6 * broad, 2), 53)) * 2);
+	if (Amount > .5 && Amount < 1.5) { Out4[p] = float4(bare, 1, 1, 0); return; }
+	bool past = Amount > 1.5;
+	float4 c = Course[p]; float wide = girth(c.y), at = c.x / wide, l = past ? at + .45 * noise(float3(q / 330, WaveB.z), 63) + .20 * noise(float3(q / 140, WaveB.z), 64) : State[p].x;
+	float here = past ? 1 : passing(c.y, uv);
+	float2 v = past ? 0 : (along(c) * .22 + Velocity[p].xy * .8) * here;
+	float h = past ? Topo[p].x : Topo.SampleLevel(Smooth, uv - v * Dt / Span, 0).x;
+	if (past) l = lerp(l, at, .2);
+	// Beyond the current the threads calm down to the course itself, warped by the lie of the land.
+	float far = smoothstep(1.0, 2.2, abs(at)), m = lerp(l, at + .34 * noise(float3(q / 430, WaveB.z), 65) + .12 * noise(float3(q / 160, WaveB.z), 66), far), a = abs(m);
+	float patch = .5 + .5 * noise(float3(q / 360, 5 + WaveB.z), 67), side = m > 0 ? 1 : 0;
+	float bed = -17 * (1 - smoothstep(.15, 1.15, a)) + 6.5 * noise(float3(m * 2.7, c.y / 900, WaveB.z), 68) * (1 - far);
+	bed += (15 + 16 * patch) * exp(-pow((a - 1.42) / .24, 2)) - (16 + 14 * patch) * exp(-pow((a - 2.0) / .24, 2));
+	// Drapery: folds that run beside the current, close together near it and wider farther out.
+	float ridge = fold(1.9 * pow(a, .80) + side * 17 + .25 * patch), narrow = fold(6.5 * a + side * 5 + 40);
+	float drape = smoothstep(.35, .75, noise(float3(q / 300, 11 + WaveB.z), 69) * .5 + .5);
+	bed += (20 * ridge * lerp(.35, 1, patch) + 7.5 * narrow * drape * exp(-max(0, a - 1.6) * .45)) * smoothstep(1.3, 1.9, a) * exp(-max(0, a - 1.8) / 2.6);
+	bed += bare * .35;
+	float reach = exp(-pow(a / 3.9, 2)), core = exp(-pow(a / 1.35, 4));
+	float k = past ? .92 * reach : 1 - exp(-Dt * WaveB.w * here * (.085 * reach + .22 * core));
+	h = lerp(h, bed, k);
+	// Forgets in half an hour or so, evenly, so what is left stays sharp.
+	if (!past) h = lerp(h, bare, 1 - exp(-Dt / 3500));
+	Out4[p] = float4(any(isnan(h)) || any(isinf(h)) ? 0 : clamp(h, -70, 80), Topo[p].yzw);
+}
+#elif SAND_STAGE == AT_OPEN
+// How much of the water's light reaches each place.
+[numthreads(8, 8, 1)] void Main(int2 p : SV_DispatchThreadID)
+{
+	float h = Topo[p].x, sum = 0; float turn = .4;
+	for (int r = 0; r < 3; ++r)
+	{
+		float reach = 3 * pow(2.6, r), rise = 0;
+		for (int k = 0; k < 6; ++k) { float a = (k + r * .37) * 1.0472 + turn; float2 o = float2(cos(a), sin(a)) * reach; rise += saturate((Topo.SampleLevel(Smooth, (p + .5 + o) / Size, 0).x - h) / (reach * Cell) * 1.1 + .02); }
+		sum += rise / 6;
+	}
+	// The shadow of the folds. The light lies low, so each spot looks along the bed towards it for anything standing higher.
+	float2 to = KeyOnBed.xy / max(1e-3, length(KeyOnBed.xy)); float climb = KeyOnBed.z / max(1e-3, length(KeyOnBed.xy)), lit = 1, l = 2.5 + dice(p.x + p.y * 1536, 3) * 1.5;
+	for (int s = 0; s < 30 && lit > 0; ++s)
+	{
+		float up = h + .5 + climb * l - Topo.SampleLevel(Smooth, (p + .5) / Size + to * l / Span, 0).x;
+		lit = min(lit, .5 + up / (l * .085 + .8)); l *= 1.155; if (climb * l > 110) break;
+	}
+	lit = saturate(lit); lit = lit * lit * (3 - 2 * lit);
+	// Follows over a few frames, which hides the grain of the search.
+	float was = Topo[p].z; lit = Amount > .5 ? lit : lerp(was, lit, .22);
+	// How far it stands out of its surroundings, near and wide. Crests are rubbed pale.
+	#define H(o) Topo.SampleLevel(Smooth, (p + .5) / Size + (o) / Span, 0).x
+	float near = h - .25 * (H(float2(13, 0)) + H(float2(-13, 0)) + H(float2(0, 13)) + H(float2(0, -13))), wide = h - .25 * (H(float2(34, 0)) + H(float2(-34, 0)) + H(float2(0, 34)) + H(float2(0, -34)));
+	Out4[p] = float4(h, saturate(1 - sum / 3 * 1.9), lit, near / 2.2 + wide / 11);
+}
+#elif SAND_STAGE == AT_GRAINS
+static const uint Many = 146000;
+static const uint Ribbon = 100000;
+static const uint Grit = 140000;   // sand, then grit, then smoke
+float4 inside(float3 l) { return Body.SampleLevel(Smooth, saturate((l - BoxLow) / BoxSize), 0); }
+float3 toLocal(float3 w) { float3 d = w - float3(Rows[0].w, Rows[1].w, Rows[2].w); return Rows[0].xyz * d.x + Rows[1].xyz * d.y + Rows[2].xyz * d.z; }
+float3 turned(float3 l) { return float3(dot(Rows[0].xyz, l), dot(Rows[1].xyz, l), dot(Rows[2].xyz, l)); }
+float3 toWorld(float3 l) { return turned(l) + float3(Rows[0].w, Rows[1].w, Rows[2].w); }
+float3 flow(float3 p) { return Drift.xyz + curl(p / 260 + float3(0, 0, Time * .03)) * 13 * Drift.w + curl(p / 128 + float3(Time * .03, 3, 1)) * 15 * Drift.w + curl(p / 47 + float3(1, Time * .05, 3)) * 2.2 * Drift.w; }
+[numthreads(256, 1, 1)] void Main(uint id : SV_DispatchThreadID)
+{
+	if (id >= Many) return;
+	float4 a = Grains[id * 3], b = Grains[id * 3 + 1], c = Grains[id * 3 + 2];
+	uint key = mix32(id * 7919u + FrameIndex * 104729u);
+	uint kind = id < Ribbon ? 0 : id < Grit ? 1 : 2;
+	if (Amount > .5) { Grains[id * 3] = float4(0, 0, 0, 1); Grains[id * 3 + 1] = 0; Grains[id * 3 + 2] = 0; return; }
+	if (a.w < b.w)
+	{
+		bool sea = c.w < 0; float3 v;
+		if (sea) v = -Ahead.xyz * 7 + (Right.xyz * .8 - Up.xyz * .3) * 9 + curl(a.xyz / 150 + float3(0, 0, Time * .05)) * 9;
+		else v = flow(a.xyz + (dice3(id, 7) - .5) * (kind == 1 ? 110 : kind == 0 ? 7 : 3));
+		if (kind == 1) v = v * .8 - float3(0, 0, 12 * dice(id, 9));
+		if (kind == 2 && !sea) v += curl(a.xyz / 82 + float3(5, 1, Time * .06)) * 9 * Drift.w;
+		if (!sea && Front.z > 0)
+		{
+			// Going home: everything curls in towards the body that is forming.
+			float3 home = float3(Rows[0].w, Rows[1].w, Rows[2].w) - a.xyz; float d = length(home);
+			v = lerp(v, home / max(d, 1) * clamp(d * .42, 40, 260) + cross(home / max(d, 1), Ahead.xyz) * 60, Front.z * saturate(a.w / b.w * 1.5));
+		}
+		b.xyz += (v - b.xyz) * (1 - exp(-Dt * (kind == 1 ? 1.1 : 2.2)));
+		a.xyz += b.xyz * Dt; a.w += Dt;
+		if (!sea)
+		{
+			float3 l = toLocal(a.xyz); float4 w = inside(l); float solid = max(w.x, max(Front.x - w.y, Front.y - w.z));
+			if (solid < 7 && all(abs(l - BoxLow - BoxSize * .5) < BoxSize * .5))
+			{
+				float3 g = float3(inside(l + float3(4, 0, 0)).x - w.x, inside(l + float3(0, 4, 0)).x - w.x, inside(l + float3(0, 0, 4)).x - w.x);
+				if (solid < -14) a.w = b.w; else { float3 n = turned(normalize(g + 1e-4)); a.xyz += n * (7 - solid) * saturate(Dt * 3); b.xyz += n * max(0, -dot(n, b.xyz)); }
+			}
+		}
+		if (any(isnan(a)) || any(isinf(a))) { a = float4(0, 0, 0, 1); b = 0; }
+		Grains[id * 3] = a; Grains[id * 3 + 1] = b;
+		return;
+	}
+	// A free grain waits its turn. The waiting time falls as more is shed.
+	float stone = kind == 0 ? Shed.x : kind == 1 ? Shed.y : Shed.z, water = kind == 1 ? 0 : Shed.w * (kind == 0 ? .10 : .8);
+	float pick = dice(key, 1), step = Dt / (kind == 2 ? .9 : kind == 1 ? 2.5 : 1.1);
+	if (pick < stone * step)
+	{
+		float3 l, n; float bed = -1; float lives;
+		if (kind != 1)
+		{
+			uint k = uint(dice(key, 2) * 16); float4 s = Source[k];
+			if (dice(key, 3) > s.w) return;
+			// Let go along a short stretch of the edge, not at a point, so what leaves is a thin sheet. The water folds it into ribbons.
+			n = SourceN[k].xyz; float3 edge = normalize(cross(n, dice3(k, 70) - .5) + 1e-4), r = dice3(key, 4) - .5;
+			float wide = lerp(14, 46, dice(k, 71)) * (kind == 0 ? 1 : .6), spot = dice(key, 6) - .5; spot = sign(spot) * pow(abs(spot) * 2, kind == 0 ? 2.4 : 1.4) * .5;
+			// Smoke leaves in three threads.
+			if (kind == 2) spot = (floor(dice(key, 6) * 3) - 1) * .45 + .05 * (dice(key, 10) - .5);
+			a.xyz = s.xyz + edge * spot * wide + r * lerp(1, 16, pow(dice(id, 5), 7)) + n * 2; b.xyz = n * 7 + Drift.xyz * .4;
+			lives = kind == 0 ? lerp(3.5, 10.5, dice(key, 8)) : lerp(2.5, 5.5, dice(key, 8));
+		}
+		else
+		{
+			bool second = dice(key, 2) * (InnerRange.y + InnerRange.w) >= InnerRange.y; uint2 range = second ? InnerRange.zw : InnerRange.xy;
+			if (range.y == 0) return;
+			uint e = range.x + min(range.y - 1, uint(dice(key, 3) * range.y));
+			float4 at = Emitters[e * 2], to = Emitters[e * 2 + 1]; float4 w = inside(at.xyz);
+			if (second ? w.y < Front.x : w.z < Front.y) return;
+			a.xyz = toWorld(at.xyz) + (dice3(key, 5) - .5) * 5; n = turned(to.xyz); b.xyz = n * lerp(6, 30, dice(key, 9)); bed = to.w; lives = lerp(4, 10, dice(key, 8));
+		}
+		float3 color = float3(.165, .142, .120) * lerp(.45, 1.4, dice(key, 11));
+		if (kind == 1) { float t = dice(key, 12); color = t < .22 ? float3(.10, .09, .085) : bed < 34 ? (t < .72 ? Teal.rgb : Amber.rgb) : bed < 95 ? (t < .74 ? Amber.rgb : t < .92 ? Copper.rgb * 1.4 : Teal.rgb) : (t < .55 ? Copper.rgb * 1.3 : Amber.rgb); }
+		else if (kind == 0 && dice(key, 13) < .035) color = dice(key, 14) < .7 ? Amber.rgb * .8 : Teal.rgb;
+		if (kind == 2) color = float3(.066, .063, .061);
+		if (Front.z > 0 && kind != 2) { a.xyz += (dice3(key, 15) - .5) * 900 - float3(0, 0, 260) + Ahead.xyz * 420; lives *= .8; }
+		float size = kind == 0 ? lerp(.22, .50, pow(dice(key, 16), 3)) : kind == 1 ? lerp(.26, 1.7, pow(dice(key, 16), 16)) : lerp(4, 9, dice(key, 16));
+		a.w = 0; b.w = lives; c = float4(color, size);
+	}
+	else if (pick > 1 - water * step)
+	{
+		for (uint t = 0; t < 5; ++t)
+		{
+			float2 uv = float2(dice(key, 20 + t), dice(key, 30 + t)) * .86 + .07; float4 s = State.SampleLevel(Smooth, uv, 0);
+			// Only off the crest, where fluid sand meets the dry bank.
+			if (s.z < .25 || s.z > .92 || abs(s.x) < .75) continue;
+			float patch = noise(float3(uv * 6, Time * .02), 91); if (patch < .05) continue;
+			float2 q = (uv - .5) * Span; a.xyz = BedAt.xyz + Right.xyz * q.x - Up.xyz * q.y - Ahead.xyz * (Topo.SampleLevel(Smooth, uv, 0).x + 3);
+			b.xyz = -Ahead.xyz * 6; a.w = 0; b.w = lerp(2.2, 5.0, dice(key, 8));
+			c = float4(kind == 2 ? float3(.075, .066, .056) : float3(.17, .13, .09) * lerp(.4, 1.2, dice(key, 11)), -(kind == 0 ? .5 : lerp(30, 70, dice(key, 16))));
+			break;
+		}
+	}
+	Grains[id * 3] = a; Grains[id * 3 + 1] = b; Grains[id * 3 + 2] = c;
+}
+#elif SAND_STAGE == AT_TALLY
+// The numbers the sound follows, in the scales FTidalTelemetry reads.
+[numthreads(16, 16, 1)] void Main(int2 p : SV_DispatchThreadID)
+{
+	if (any(p >= Size)) return;
+	float2 v = Velocity[p].xy; float4 s = State[p]; float2 h = Topo[p].xy; uint was;
+	bool bad = any(isnan(v)) || any(isinf(v)) || any(isnan(s)) || any(isinf(s)) || any(isnan(h)) || any(isinf(h));
+	if (bad) { InterlockedAdd(Tally[7], 1, was); return; }
+	float speed = s.w * s.z;
+	// One scale for both forms: how hard the stone sheds, and how fast fluid sand moves.
+	float shear = lerp(speed * 2.6, Told.x, Told.w);
+	uint energy = uint(min(4000, .02 * shear * shear * 294000 * .5625));
+	InterlockedAdd(Tally[0], energy, was);
+	InterlockedMax(Tally[1], asuint(shear), was);
+	InterlockedAdd(Tally[2], uint(shear * 323), was);
+	InterlockedAdd(Tally[4], s.z > .35 ? 1725 : 0, was);
+	InterlockedMax(Tally[5], asuint(abs(h.x)), was);
+}
+#elif SAND_STAGE == AT_READ_IMAGE
+[numthreads(16, 16, 1)] void Main(int2 p : SV_DispatchThreadID)
+{
+	if (any(p >= OutSize)) return;
+	float3 c = Picture[p].rgb; uint was;
+	if (any(isnan(c)) || any(isinf(c))) { InterlockedAdd(Tally[20], 1, was); return; }
+	float l = dot(c, float3(.2126, .7152, .0722)) * 255;
+	InterlockedAdd(Tally[16], uint(l + .5), was);
+	if (l < 64) InterlockedAdd(Tally[17], 1, was);
+	if (l > 190) InterlockedAdd(Tally[18], 1, was);
+	if (max(c.r, max(c.g, c.b)) * 255 >= 254.5) InterlockedAdd(Tally[19], 1, was);
+}
+#endif

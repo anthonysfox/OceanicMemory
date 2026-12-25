@@ -1,5 +1,5 @@
 #include "LivingCurrent.h"
-#include "Basalt.h"
+#include "Sandstone.h"
 #include "LivingMatter.h"
 #include "LiquidMemory.h"
 #include "PigmentMemory.h"
@@ -291,7 +291,7 @@ void ACurrentHUD::BeginPlay()
 	PlayerOwner->SetViewTarget(Camera);
 	PlayerOwner->bShowMouseCursor = false;
 	// v3 is a real scene, so it is built before the first frame and not drawn from here.
-	if (FLivingMatter::ReadControls().Mode == 9 && (Stage = GetWorld()->SpawnActor<ABasaltStage>())) Stage->Camera = Camera;
+	if (FLivingMatter::ReadControls().Mode == 9 && (Stage = GetWorld()->SpawnActor<ASandstoneStage>())) Stage->Camera = Camera;
 }
 
 // 019 follows the same clock, seed and landscape as the picture.

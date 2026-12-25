@@ -1,0 +1,154 @@
+#pragma once
+// v3 surfaces. The materials built by SandstoneImport.cpp call one function each, so everything visible about the sand rock is here.
+// The body is one solid mesh. A volume says for every point inside it when the erosion gets there. Where the front has passed,
+// the eye goes on through the missing sand until it meets what is still standing. Color exists only on those inner walls.
+// Volume: x distance to the crust, y and z the travel at which front A and B arrive (cm), w how the inside breaks into blocks.
+// Vertex paint: y openness, z crack. Edge: sharpness of the ridge.
+
+static const float3 SandLow = float3(-232, -300, -350);
+static const float3 SandSize = float3(464, 600, 700);
+
+float SandLod(float Tile, float Pixel) { return max(0, log2(4096 * Pixel / Tile) - .35); }
+float4 SandTri(Texture2D T, SamplerState S, float3 P, float3 W, float L)
+{
+	float4 Sum = 0;
+	[branch] if (W.x > .03) Sum += W.x * T.SampleLevel(S, P.yz, L);
+	[branch] if (W.y > .03) Sum += W.y * T.SampleLevel(S, P.xz, L);
+	[branch] if (W.z > .03) Sum += W.z * T.SampleLevel(S, P.xy, L);
+	return Sum;
+}
+float3 SandTriNormal(Texture2D T, SamplerState S, float3 P, float3 W, float L)
+{
+	float3 Add = 0;
+	[branch] if (W.x > .03) { float2 A = T.SampleLevel(S, P.yz, L).xy * 2 - 1; Add += W.x * float3(0, A.x, A.y); }
+	[branch] if (W.y > .03) { float2 A = T.SampleLevel(S, P.xz, L).xy * 2 - 1; Add += W.y * float3(A.x, 0, A.y); }
+	[branch] if (W.z > .03) { float2 A = T.SampleLevel(S, P.xy, L).xy * 2 - 1; Add += W.z * float3(A.x, A.y, 0); }
+	return Add;
+}
+float3 SandWeights(float3 N) { float3 W = pow(abs(N), 5); return W / (W.x + W.y + W.z); }
+
+float4 SandVolume(Texture3D V, SamplerState S, float3 P) { return V.SampleLevel(S, saturate((P - SandLow) / SandSize), 0); }
+// Above zero the sand has gone. It leaves in crumbs, so the edge is as rough as what it is made of.
+float SandGone(float4 V, float3 P, Texture2D M, SamplerState MS, float4 Front)
+{
+	// Too far from the wall for its roughness to matter: one reading is enough.
+	float Raw = max(Front.x - V.y, Front.y - V.z);
+	[branch] if (Raw > 40) return Raw - 16;
+	[branch] if (Raw < -40) return Raw;
+	float Crumb = M.SampleLevel(MS, P.yz / 150 + P.x * .0021, 4).r + M.SampleLevel(MS, P.xz / 87 + P.y * .0033 + .4, 3).r - 1;
+	float G = max(Front.x - V.y, Front.y - V.z), Grow = saturate(max(Front.x, Front.y) / 20);
+	// Near the wall it matters how it broke: lumps the size of a fist, in steps.
+	[branch] if (abs(G) < 26) { float C = M.SampleLevel(MS, P.zx / 61 + P.y * .0047 + .7, 3).r + M.SampleLevel(MS, P.xy / 44 + P.z * .0061 + .2, 3).b - 1; Crumb += .75 * C; }
+	return G + (13 * Crumb + 7 * (V.w - .5)) * Grow - .5;
+}
+// Goes on along Dir from a place on the crust. x: how far. y: 0 on the crust, 1 on an inner wall, 2 through to the water.
+float2 SandMarch(float3 P, float3 Dir, Texture3D V, SamplerState VS, Texture2D M, SamplerState MS, float4 Front)
+{
+	float G = SandGone(SandVolume(V, VS, P), P, M, MS, Front);
+	if (G <= 0) return 0;
+	float T = 0, Before = 0;
+	for (int I = 0; I < 56; ++I)
+	{
+		Before = T; T += clamp(G * .72, 2.2, 48);
+		float3 Q = P + Dir * T; float4 A = SandVolume(V, VS, Q);
+		if (A.x > 1.5 && T > 4) return float2(T, 2);
+		G = SandGone(A, Q, M, MS, Front);
+		if (G <= 0)
+		{
+			for (int K = 0; K < 5; ++K) { float H = (T + Before) * .5; Q = P + Dir * H; if (SandGone(SandVolume(V, VS, Q), Q, M, MS, Front) > 0) Before = H; else T = H; }
+			return float2(T, 1);
+		}
+	}
+	return float2(T, 2);
+}
+
+// Fill.rgb: light of the surrounding water. Fill.a: extra reach of that light into the cavity.
+// Rock.x: albedo of the crust. Rock.y: relief of the fine surface. Rock.z: how rich the minerals are.
+// Front: travel of A and B, then how fresh each wall is. Key: the light in the body's space, w: cm per pixel.
+float3 SandBody(float3 Local, float3 LocalN, float3 Paint, float Edge, float3 View, Texture3D V, SamplerState VS, Texture2D SandN, SamplerState SandNS, Texture2D SandM, SamplerState SandMS,
+	Texture2D BedN, SamplerState BedNS, Texture2D BedM, SamplerState BedMS, float4 Amber, float4 Copper, float4 Teal, float4 Fill, float4 Rock, float4 Front, float4 Key,
+	out float3 OutNormal, out float OutRough, out float3 OutGlow, out float OutSpecular, out float OutMask, out float OutDepth)
+{
+	OutNormal = float3(0, 0, 1); OutRough = .9; OutGlow = 0; OutSpecular = 0; OutMask = 1; OutDepth = 0;
+	float3 Dir = -normalize(View);
+#if SHADOW_DEPTH_SHADER
+	// Shadows cannot follow the eye inward, so there the missing sand is simply missing. The inner walls find their own shade below.
+	OutMask = SandGone(SandVolume(V, VS, Local), Local, SandM, SandMS, Front) > 0 ? 0 : 1;
+	return 0;
+#else
+	float2 Hit = SandMarch(Local, Dir, V, VS, SandM, SandMS, Front);
+	if (Hit.y > 1.5) { OutMask = 0; return 0; }
+	float3 P = Local + Dir * Hit.x; OutDepth = Hit.x;
+	float3 N = normalize(LocalN); float Open = Paint.y, Lit = 1; float4 A = SandVolume(V, VS, P);
+	// While Nanite draws depth, Local is on the crust. When it shades, Local is already where that depth ended, so an inner wall
+	// must be known by its place: under the crust, and where the front stands.
+	bool Inner = Hit.y > .5 || (A.x < -1.4 && max(Front.x - A.y, Front.y - A.z) > -15 && max(Front.x, Front.y) > .5);
+	if (Inner)
+	{
+		const float E = 1.7; float3 G = 0;
+		#define SAND_AT(O) max(SandVolume(V, VS, P + O).x, SandGone(SandVolume(V, VS, P + O), P + O, SandM, SandMS, Front))
+		G.x = SAND_AT(float3(E, 0, 0)) - SAND_AT(float3(-E, 0, 0)); G.y = SAND_AT(float3(0, E, 0)) - SAND_AT(float3(0, -E, 0)); G.z = SAND_AT(float3(0, 0, E)) - SAND_AT(float3(0, 0, -E));
+		N = normalize(G + 1e-5);
+		Open = 0; for (int I = 0; I < 4; ++I) { float R = 5 * pow(2.1, I); float3 Q = P + N * R; float4 B = SandVolume(V, VS, Q); Open += .25 * saturate(max(B.x, max(Front.x - B.y, Front.y - B.z)) / R * 1.15); }
+		Open = Open * .92 + .04;
+		float T = 5, Soft = 1;
+		for (int K = 0; K < 22 && Lit > 0; ++K)
+		{
+			float3 Q = P + N * 2.5 + Key.xyz * T; float4 B = SandVolume(V, VS, Q); float D = max(B.x, max(Front.x - B.y, Front.y - B.z));
+			if (B.x > 14) break;
+			if (D < 0) Lit = 0; Soft = min(Soft, 9 * D / T + .1); T += clamp(D * .7, 4, 40);
+		}
+		Lit *= saturate(Soft);
+	}
+	float3 W = SandWeights(N); float Pixel = Key.w;
+	float3 P1 = P / 240, P2 = P.yzx / 91 + .37, P3 = P.zxy / 640 + .11;
+	float4 M = SandTri(SandM, SandMS, P1, W, SandLod(240, Pixel)), M3 = SandTri(SandM, SandMS, P3, W.zxy, SandLod(640, Pixel));
+	float Broad = SandTri(SandM, SandMS, P / 1500 + .3, W, 5).r;
+	float3 Bump = SandTriNormal(SandN, SandNS, P1, W, SandLod(240, Pixel)) + SandTriNormal(SandN, SandNS, P2, W.yzx, SandLod(91, Pixel)).zxy * .8 + SandTriNormal(SandN, SandNS, P3, W.zxy, SandLod(640, Pixel)).yzx * .9;
+	Open *= lerp(1, M.b, .8);
+	// Dry pressed sand. No hue but the faint cold of basalt.
+	float Dust = saturate(N.z * 1.6 - .55) * saturate(.35 + 2.2 * (Broad - .42));
+	float Tone = Rock.x * max(.2, .80 + 1.1 * (M.r - .5) + .8 * (M3.r - .5) + .9 * (Broad - .5)) * (1 - .7 * max(M.a * .5, Paint.z * (Inner ? 0 : 1))) * (1 + 1.1 * pow(Edge, 5) * Paint.y * (Inner ? 0 : 1)) * (1 + .95 * Dust);
+	float3 Color = Tone * lerp(float3(.86, .975, 1.14), float3(1.03, 1, .94), Dust);
+	OutRough = clamp(M.g, .88, .95); OutSpecular = .42 * Open;
+	float Reach = 1, Heart = 0;
+	if (Inner)
+	{
+		// Beds lie under the crust like the rind of an agate: teal near the rim, then gold, then copper, then dark. They break where the blocks break.
+		float Which = Front.x - A.y > Front.y - A.z ? Front.z : Front.w;
+		float3 Q = P / 170; float4 S = SandTri(BedM, BedMS, Q, W, SandLod(170, Pixel)), S2 = SandTri(BedM, BedMS, P.zxy / 57 + .2, W.zxy, SandLod(57, Pixel));
+		float Low = SandTri(SandM, SandMS, P.yzx / 1100 + .6, W.yzx, 4).r - .5, Lower = SandTri(BedM, BedMS, P / 760 + .23, W, 4).r - .5;
+		float Deep = -A.x + 24 * A.w + 60 * Low + 10 * (S.r - .5) + 34 * Lower;
+		// The heart of the rock has beds of its own, broader and darker.
+		Heart = smoothstep(80, 150, Deep); Deep = lerp(Deep, abs(frac(Deep / 230 + .9 * Low) * 2 - 1) * 105, Heart);
+		float Spread = 1 + 1.6 * Lower;
+		float Cool = smoothstep(5, 11, Deep) * (1 - smoothstep(25 * Spread, 31 * Spread, Deep)), Gold = smoothstep(24 * Spread, 31 * Spread, Deep) * (1 - smoothstep(58 * Spread, 72 * Spread, Deep));
+		float Rust = smoothstep(56 * Spread, 72 * Spread, Deep) * (1 - smoothstep(92, 150, Deep));
+		// Farther in, thin veins only.
+		float Vein = smoothstep(.62, .80, SandTri(BedM, BedMS, P.xzy / 330 + .47, W.xzy, 2).r + .2 * (S.r - .5)) * smoothstep(80, 120, Deep);
+		float3 Warm = lerp(Amber.rgb, Copper.rgb, saturate(.18 + 1.5 * (S2.r - .42)));
+		// Every chip has a shade of its own, from almost black to bright, or the beds would look painted on.
+		float Shade = saturate(.46 + 3.0 * (S.r - .5) + 2.0 * (S2.r - .5)), Pale = smoothstep(.55, .85, S2.b);
+		float3 Mineral = Cool * lerp(Teal.rgb * float3(.35, .55, .75), Teal.rgb * float3(.42, .36, .40) + .012, Shade) + Gold * lerp(Copper.rgb * .22, lerp(Warm * .52, Amber.rgb * .50 + float3(.10, .085, .045), Pale * .7), Shade) + Rust * Copper.rgb * lerp(.10, .62, Shade) + Vein * lerp(Copper.rgb, Amber.rgb, S.r) * .4;
+		float Body = saturate(Cool + Gold + Rust * .8 + Vein * .7);
+		// Dark seams and sand lying on the ledges break every bed.
+		float Break = SandTri(SandM, SandMS, P.zxy / 210 + .33, W.zxy, 2).r + .35 * (S2.r - .5);
+		float Seam = smoothstep(.24, .46, S.r + .30 * (S2.r - .5) + .25 * (Low + .1)) * smoothstep(.16, .40, S.b) * lerp(1, .35, smoothstep(.55, .85, S2.a) * .7) * smoothstep(.36, .47, Break);
+		float Lying = smoothstep(.55, .95, N.z) * smoothstep(.42, .60, M3.r + .5 * (S.r - .5));
+		float Rich = Body * Seam * (1 - .75 * Lying) * Which * (1 - .35 * Heart);
+		float3 Shale = lerp(Color * .75, Copper.rgb * .07 + Color * .3, smoothstep(30, 90, Deep) * .8);
+		Color = lerp(Shale, Mineral * Rock.z, Rich) * lerp(.35, 1, S.b);
+		OutRough = lerp(.88, lerp(.52, .38, S.a), Rich); OutSpecular = lerp(.35, .55, Rich) * Open;
+		float3 Chip = SandTriNormal(BedN, BedNS, Q, W, SandLod(170, Pixel)) + .7 * SandTriNormal(BedN, BedNS, P.zxy / 57 + .2, W.zxy, SandLod(57, Pixel)).yzx;
+		Bump = lerp(Bump * .7, Chip * 1.7, .3 + .7 * Rich);
+		// Light thrown from wall to wall inside the cavity, warmer than the water outside.
+		Reach = 1 + Fill.a; OutSpecular *= Lit;
+	}
+	OutNormal = normalize(N + (Bump - N * dot(Bump, N) * .5) * Rock.y);
+	OutGlow = Color * Fill.rgb * lerp(.45, 1.2, .5 + .5 * N.z) * Open * Open * Reach;
+	if (Inner) { OutGlow = min(OutGlow + Color * float3(1.2, 1.0, .85) * .80 * Open * Open * lerp(1.15, .40, Heart) * (.45 + .35 * N.z - .2 * N.x), .2); Color *= Lit; }
+	return Color;
+#endif
+}
+
+#include "/Project/SandSea.ush"

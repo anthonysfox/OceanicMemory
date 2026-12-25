@@ -12,8 +12,6 @@ float Backdrop;
 float Amount;
 uint Seed;
 uint FrameIndex;
-uint Initial;
-uint EmitterCount;
 float4 Fog;
 float4 Eye;
 float4 Ahead;
@@ -23,14 +21,27 @@ float4 ToKey;
 float4 Amber;
 float4 Copper;
 float4 Teal;
-float4 Melt;
-float4 MeltB;
 float4 Told;
-float4 Plane;
-float4 Rows[48];
-float4 Side[16];
-float4 Past[8];
+// The body: place and turn (rows, local to world), and the two fronts.
+float4 Rows[3];
+float4 Front;         // travel of front A and B in cm, how much of what is shed goes home instead, how far the body is unmade
+float4 Shed;          // sand, grit, smoke, dust of the sea
+float4 Drift;         // the way shed matter leaves, cm/s
+uint4 InnerRange;     // emitters on the inner walls, front A (first, count) and B
+float4 Source[16];    // where the ribbons leave: place, strength
+float4 SourceN[16];
+// The sea.
+float4 Path[40];      // the current's course: x right, y down, half width, distance along. All in cm on the bed
+float4 Wave;          // head and tail in cm along the course, half width, strength
+float4 WaveB;         // eddies, final drain, number of the wave, how fast the bed is pressed into shape
+float4 BedAt;         // middle of the bed in the world
+float4 KeyOnBed;      // the raking light as the bed sees it: right, down, up
 SamplerState Smooth;
+SamplerState Tiled;
+
+static const float2 Span = float2(2880, 1710);
+static const float3 BoxLow = float3(-232, -300, -350);
+static const float3 BoxSize = float3(464, 600, 700);
 
 uint mix32(uint h) { h ^= h >> 16; h *= 0x85ebca6bu; h ^= h >> 13; h *= 0xc2b2ae35u; return h ^ (h >> 16); }
 float dice(uint a, uint b) { return (mix32(a * 0x9E3779B9u + b * 0x7F4A7C15u + Seed) >> 8) / 16777216.0; }
