@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What the water forgets · Oceanic Memory</title>
+<style>
+:root{color-scheme:dark;--sea:#8cd5c9;--sand:#efc58f;--line:#283539;--soft:#acbdbf;background:#080e11;color:#e3eeed;font:17px/1.6 system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0 auto;width:min(1140px,91%)}
+nav, .row{display:flex;gap:1.2rem;align-items:center;flex-wrap:wrap}
+nav{padding:24px 0;font-size:.86rem;border-bottom:1px solid var(--line)}
+nav a:first-of-type{margin-left:auto}
+h1,h2,h3{font:normal clamp(2rem,4.3vw,3.4rem)/1.1 Georgia,serif;text-wrap:balance;letter-spacing:-.028em;margin:.35em 0 .5em}
+h1{font-size:clamp(3.1rem,7.2vw,6.4rem)}
+h3{font-size:1.6rem;line-height:1.2}
+p{max-width:72ch;margin:.65rem 0 1.1rem}
+.lead{font:1.33rem/1.5 Georgia,serif;color:#c7d6d6;max-width:64ch}
+header,section,footer{padding:clamp(36px,6vw,72px) 0;border-bottom:1px solid var(--line)}
+a{color:var(--sea);text-decoration-thickness:1px;text-underline-offset:.18em}
+nav a{text-decoration:none}
+small,.note,summary{font-size:.85rem;color:var(--soft)}
+.label{color:var(--sea);font:600 .74rem/1.6 system-ui;letter-spacing:.16em;text-transform:uppercase}
+.cols,.study{display:grid;grid-template-columns:1fr 1fr;gap:1.5rem 3rem;margin-top:1.7rem}
+.study{grid-template-columns:1.6fr 1fr;gap:1.4rem;align-items:center}
+img{display:block;width:100%;height:auto}
+.hero{margin:2rem 0 .45rem}
+button,select{font:inherit;font-size:.9rem;border:1px solid #3d5057;background:#0d191f;color:#dcecea;padding:.43rem .9rem;border-radius:.3rem;cursor:pointer}
+button:hover,select:hover,summary:hover{color:var(--sea)}
+button[aria-pressed=true]{color:#071016;background:var(--sea)}
+input{width:100%;accent-color:var(--sea);cursor:pointer;margin:1rem 0 .5rem}
+svg{display:block;width:100%;overflow:visible}
+#frame{background:black;aspect-ratio:16/9;object-fit:contain}
+#frame[hidden], [hidden]{display:none}
+#missing{background:#111d21;padding:1.5rem}
+figcaption{font-size:.82rem;color:var(--soft);margin:.5rem 0}
+output{font-variant-numeric:tabular-nums;color:white}
+#values{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+#values span{font:1.5rem/1.3 Georgia;display:block}
+#values small{font-size:.77rem}
+.rail{display:grid;grid-template-columns:repeat(6,1fr);gap:2px;text-align:center;font: .8rem/1.5 monospace;color:var(--soft);margin:.5rem 0 1.6rem}
+.rail i{display:block;height:clamp(54px,7vw,84px);margin:0 0 .38rem}
+code,pre{color:#d7ddf7;font: .85rem/1.65 Consolas,monospace}
+pre{overflow:auto}
+summary{cursor:pointer;color:var(--sea)}
+details{margin:1rem 0}
+.insight{border-left:2px solid var(--sand);padding-left:1rem;font:1.25rem/1.5 Georgia,serif}
+#tide{margin:1rem auto}
+ol{padding-left:1.3rem;max-width:82ch}
+li{padding:.4rem 0 .7rem .4rem}
+@media(max-width:810px){.cols,.study{grid-template-columns:1fr}nav a:first-of-type{margin-left:0}nav b{width:100%}.rail{font-size:clamp(.55rem,2.55vw,.8rem)}.row{gap:.5rem}}
+</style>
+<nav><b class="label">Oceanic Memory &nbsp; / &nbsp; Studio notes</b>
+<a href="#look">Captures</a><a href="#hollow">Form</a><a href="#color">Color</a><a href="#signal">Data</a><a href="#test">Trials</a></nav>
+<header>
+<div class="label">Procedural art research &nbsp; · &nbsp; 017–019</div>
+<h1>What the water forgets</h1>
+<p class="lead">A blue fold closes around a black inlet. Minutes later, ochre sand divides around the same bend. You recognize the place before you can say what came back.</p>
+<img class="hero" src="evolution/017-sequence.jpg" alt="Sequence from prototype 017, moving from turquoise to slate, into darkness and out into gold">
+<small>Existing 017 sequence, read across each row. The thin blue threading the gold is the detail I would keep. The striped bell at the end gives away more than I want.</small>
+</header>
+<section id="look">
+<div class="label">01 &nbsp; / &nbsp; Reading the first return</div>
+<h2>Two seas, one rhythm</h2>
+<p>Compare the black opening at 34 seconds with the crests at 44. Both runs have their smallest sampled bright area at 34 seconds, although one starts in open water and the other in contours. Does the light always need to come back with the shape?</p>
+<div class="row"><button id="M1" aria-pressed="true">Ocean · seed 71</button><button id="S5" aria-pressed="false">Desert · seed 5</button><output id="time" for="frameIndex"></output></div>
+<div class="study">
+<div><a id="full" target="_blank" rel="noopener"><img id="frame" alt="Local 018 capture"></a><div id="missing" hidden>Original PNG unavailable. The saved measurements below remain usable. The sequence above is from 017.</div>
+<input aria-label="Capture time in two-second steps" id="frameIndex" type="range" min="1" max="28" value="22">
+<div class="row"><button data-t="4">Early · 4 s</button><button data-t="34">Quiet · 34 s</button><button data-t="40">Return · 40 s</button><button data-t="44">Turn · 44 s</button></div>
+<figcaption id="caption"></figcaption></div>
+<div>
+<div id="values"></div>
+<svg id="plot" viewBox="0 0 380 212" role="img" aria-label="Area of the largest connected dark region and of all bright pixels over 56 simulation seconds"></svg>
+<small>Two scales, each starting at zero. Points represent saved stills at 2 s intervals. The connecting lines only guide the eye.</small>
+</div></div>
+<p class="insight">First trial &nbsp;·&nbsp; Keep the speed of the water. Let the shape arrive in shadow and let one ridge catch light a little later.</p>
+<p>In M1 the right crest spreads into a bright patch at 44 s. In S5 several gold bands compete at once. Both are interesting stills. For a quieter passage, try fading in the extra pearl on one side first, leaving the other side colored. Sometimes let the shape go without a bright crest at all.</p>
+<details><summary>What was measured and what the numbers mean</summary>
+<p class="note">56 existing offscreen PNGs, 1920 × 1080, P018_M1 and P018_S5, hour 12, one sample every 60 simulation frames. M1 uses the automatic landscape sequence and S5 locks Desert. These differ in more than seed. Click a still for its original file in Saved/Screenshots/WindowsEditor. That directory is local and ignored by Git. Measurements here are a snapshot of the original files.</p>
+<p class="note">All percentages use the whole image. Black means RGB zero. Near black means the largest 8-bit channel is at most 12. The connected share uses the largest group of near-black pixels linked horizontally or vertically, including edges. Bright means 0.2126 R + 0.7152 G + 0.0722 B ≥ 180 in the stored 8-bit values. This compares encoded pixels. It cannot measure display luminance. A single thin bridge can join two regions. These measures describe composition and cannot establish comfort, motion quality or recognition.</p>
+<p class="note">Visually inspected M1 at 4, 32, 40 and 44 s, S5 at 40 and 44 s, the 017 sequence above and 017 seed 71 frames <a href="../Saved/Screenshots/WindowsEditor/P017_1920x1080_0360.png">360</a> and <a href="../Saved/Screenshots/WindowsEditor/P017_1920x1080_0361.png">361</a> at 1080p. The adjacent pair holds the pale central hook and the smaller left tip amid dense spray. Largest dark region 2.32% and 2.35%. Those are adjacent simulation steps. No live playback, new Unreal build or performance run for these notes.</p>
+</details>
+</section>
+<section id="hollow">
+<div class="label">02 &nbsp; / &nbsp; Form and attention</div>
+<h2>Keep the hollow</h2>
+<p class="lead">The sliver of black below the upper turquoise fold at 4 s is as distinctive as the pigment. Give it a life of its own.</p>
+<div class="cols"><article>
+<h3>Remember the space between</h3>
+<p>Rachel Whiteread’s <a href="https://www.nga.gov/artworks/131285-ghost">Ghost</a> makes the inside of a room tangible. In this piece, let a hollow that once sat between two folds return as a force that divides a later current. Leave one end open. A viewer who missed its first appearance still gets a good fold.</p>
+<p>In 018, <code>FSilhouette::Judge</code> already rewards concave bodies. The parting event in <code>DeepMemory.usf</code> already has water flowing around an unseen obstacle. Join those two ideas. Use a remembered inlet in place of the wobbling oval on selected partings.</p>
+<details><summary>How to try the geometry</summary>
+<p>Use the existing 64 × 36 density survey. Find low-density pockets inside a chosen body’s convex hull. Keep one broad, asymmetric pocket that touches two substantial banks. Reject edge slivers and shapes that disappear at a nearby threshold. Preserve the feathered positive mask separately.</p>
+<p>Compute a small <a href="https://www.theoryofcomputing.org/articles/v008a019/">distance field</a> on the CPU when a memory is saved. During a later parting, sample the signed distance and gradient near its boundary. Reduce inward velocity and carry grains along the tangent. Keep depth variation and release one bank early. Fall back to today’s parting if no pocket qualifies. Never cut a hole in the final image.</p>
+<p>The survey measures density. Some apparent openings are only unlit pigment. Compare the selected pocket to the actual still before adding a GPU pass. Check whether a usable gap survives projection at 1080p.</p>
+</details>
+</article><article>
+<h3>Give the eye a second reading</h3>
+<p>In a study of ambiguous art, <a href="https://experimental-psychology.de/ccc/docs/pubs/MuthHesslingerCarbon2015.pdf">Muth, Hesslinger and Carbon</a> found that reported moments of insight mattered more to liking than perceived solvability. My translation here is to let a viewer recognize a bend, then discover that figure and ground have traded roles.</p>
+<p>Try three appearances over a long sitting. First a fork in a blue ridge, then a black channel with that same fork, finally two disconnected amber tips. Let the viewer supply the missing interval. Use the existing memory number and return count to pick the variation. Allow some shapes to vanish for good.</p>
+<p>For the quiet, <a href="https://www.sciencedirect.com/science/article/pii/S0042698921000158">Nice and slow</a> found a preference for slow temporal modulation in controlled stimuli. That suggests testing fewer rapid changes in brightness. It gives no optimal playback speed for this piece.</p>
+</article></div>
+</section>
+<section id="color">
+<div class="label">03 &nbsp; / &nbsp; Six pigment studies</div>
+<h2>Save one color for later</h2>
+<p>Keep the six landscapes. Give each a darker body, a narrower range of related colors, and one foreign pigment left by an earlier landscape. Start with Aurora. Its current bright cyan gives way to a darker violet just before white. Test whether a rising sequence makes the last edge easier to follow.</p>
+<div class="row"><label for="biome">Landscape</label><select id="biome"><option>Ocean</option><option>Icelandic</option><option>Desert</option><option>Volcanic</option><option>Woodlands</option><option selected>Aurora</option></select></div>
+<p class="label">Current &nbsp; · &nbsp; sampleBiomePalette</p>
+<div class="rail" id="old"></div>
+<p class="label" id="paletteName"></p>
+<div class="rail" id="proposed"></div>
+<p id="colorNote"></p>
+<p class="note" id="lightness"></p>
+<details><summary>Show proposed linear RGB for the shader</summary>
+<pre id="linear"></pre>
+<p class="note">These are sRGB swatches of unlit pigment. The current row comes from the six linear RGB constants in <code>Shaders/DeepMemory.usf</code>. The proposed row is an art direction test. Lighting, grain variation, trace, the stratum cap and highlight roll-off all affect the final image. The captures above remain unchanged. Oklab L is a lightness check based on <a href="https://bottosson.github.io/posts/oklab/">Björn Ottosson’s model</a>, independent of the shader’s interpolation.</p>
+</details>
+<p>Tyler Hobbs describes assigning colors different probabilities in <a href="https://www.tylerxhobbs.com/words/fidenza">Fidenza</a>. Here, make rarity belong to a whole return. Let one in four eligible returns carry a foreign color in a single broken seam. Use the stored stain where it meets <code>focalSeam</code>. Choose once per event from the seed so nearby grains agree.</p>
+<p>Test that rule on the existing ramps first. For the swatch trial, change one landscape at a time. Keep the gaps at true black. If the result is merely dimmer, match the old stop lightnesses and compare the hue change alone. The palette also feeds the stain volume, so inspect the following landscape.</p>
+</section>
+<section id="signal">
+<div class="label">04 &nbsp; / &nbsp; Data as a score</div>
+<h2>Give the sea a long clock</h2>
+<p><a href="https://press.moma.org/wp-content/uploads/2022/11/221103_RefikAnadol_IntroText_Final.pdf">MoMA describes</a> how conditions in the lobby affected <em>Unsupervised</em>. David Bowen’s <a href="https://www.dwbowen.com/telepresentwater">tele-present water</a> translates buoy measurements into the movement of a physical grid. The useful question here is which one decision a signal should get to make.</p>
+<div class="cols"><article>
+<h3>Try a tide with no feed</h3>
+<p>Sum the principal lunar and solar tidal rhythms with invented weights. Compress one tide hour to one minute of viewing. As the two rhythms drift apart, the pull weakens. Use the result only to change how strongly old water tints new water. The viewer can look away and return to a different balance.</p>
+<svg id="tide" viewBox="0 0 480 122" role="img" aria-label="Synthetic tide over 30 minutes, with a marker at the selected time"></svg>
+<label for="minute">Viewing time &nbsp; <output id="tideValue"></output></label>
+<input id="minute" type="range" min="0" max="30" value="7" step=".25">
+<label for="day">Starting phase &nbsp; <output id="dayValue"></output></label>
+<input id="day" type="range" min="0" max="14" value="0">
+<p class="note">The graph is a proposal. <a href="https://www.tidesandcurrents.noaa.gov/about_harmonic_constituents.html">NOAA explains the sum of constituents</a> and lists <a href="https://www.tidesandcurrents.noaa.gov/harcon.html?id=8631044">M2 and S2 speeds</a>. No station observations or location are used here. The resulting curve cannot predict a local tide.</p>
+<details><summary>Reproduce the curve</summary>
+<p class="note">With h = 24 × starting day + viewing minutes, use angles in degrees.</p>
+<pre>q = 0.65 cos(28.984104 h) + 0.35 cos(30 h)
+stain gain = 0.90 + 0.10 q</pre>
+<p>For the existing 0.35 speed, derive viewing minutes from simulation seconds divided by 21. Pin the starting day for review. Multiply the existing stain setting by the gain in <code>SetMemory</code>. Keep zero at zero. Preserve the current rest and time step. Use the same input at every presentation rate.</p>
+</details>
+</article>
+<article>
+<h3>Or give it a particular day</h3>
+<p><strong>Best real input.</strong> Choose a day from a meaningful stretch of coast. Make an optional local score from an archived buoy file. Replay a day in 24 minutes. Map <a href="https://www.ndbc.noaa.gov/faq/wavecalc.shtml">significant wave height</a> to a small change in the strength of a swell. Let a storm gather more pigment while the camera stays still.</p>
+<p>Resample valid UTC observations to a regular grid, reject missing values, smooth over an hour of source time and scale the 10th–90th percentile range to 0.90–1.10. Fade gaps and a flat record toward 1. Save the time span, source, normalized values and checksum alongside a seed. Fall back to neutral with no file. Keep playback offline.</p>
+<p><strong>Best personal input.</strong> A key press can preserve the last chosen inlet in a small local collection. <a href="https://electricsheep.org/">Electric Sheep</a> lets votes influence later generations. Here a single choice could earn a shape one much later appearance. Save the mask, aspect, pigment and seed. No account, sensor or training required.</p>
+<p><strong>Best input already available.</strong> Use the survey’s count of open channels as a tie-breaker between strong candidates. In the archived L71 log, memories 2, 3 and 4 all score 1.100 to logged precision. Prefer a different number of openings when scores are close. Check the choices in stills before making this automatic.</p>
+</article></div>
+</section>
+<section id="test">
+<div class="label">05 &nbsp; / &nbsp; Order of experiments</div>
+<h2>What I would build first</h2>
+<ol>
+<li><strong>Light after form.</strong> In 018, <code>SetMemory</code> adds a small surge as the shape changes. First compare its current <code>0.30 × Between × Return</code> contribution with zero, keeping the rest and motion intact. Then independently test a late pearl by easing down the existing ridge bonus until 2–4 simulated seconds after the return center. Pick the delay once per seed and cycle. Keep the other lighting unchanged. The captures show timing, not its cause.</li>
+<li><strong>One remembered inlet.</strong> Compare against the existing parting event with the same seed. Does the empty fork look familiar without a drawn outline? Reject a rigid cutout, a circular drain or a gap that always sits in the middle.</li>
+<li><strong>Aurora, then Desert.</strong> Compare the two ramps above, then try one old color on a broken ridge. Roll back if the silhouette disappears, the brightest area spreads or Desert and Volcanic start to look alike.</li>
+<li><strong>Only then add the tide.</strong> Compare strong and weak starting phases over a longer sitting. Keep it only if it changes the character of a return without announcing a beat.</li>
+</ol>
+<div class="cols"><article><h3>Two more ideas to keep in reserve</h3>
+<p>For intricate detail, try <a href="https://karlsims.com/rd.html">Karl Sims’ Gray–Scott reaction–diffusion</a> on a small saved mask between appearances. Let it erode a few parts of the returning edge. Drop it if the spots look stamped on the water.</p>
+<p>The working 019 score in <a href="../Source/OceanicMemory/Nocturne.cpp">Nocturne.cpp</a> already gives each shape a changing motif. Taking a cue from the different rates of change in <a href="https://www.wired.com/2007/07/brian-eno-qa-the-infinite-art-of/">Brian Eno’s generative work</a>, test one mismatch. On a hollow’s return, leave the expected leap in its phrase silent, maintaining its duration. Let the missing note be as recognizable as the missing pigment. This is a reading of the code. I have not heard the score.</p></article>
+<article><h3>How to decide</h3>
+<p>Use 017 as the documented reference and freeze a build of 018 for A/B tests. Keep the 006 bookmark intact. Recreate M1 and S5 at hour 12, add a second automatic seed, then inspect 1080p stills near the choice, quiet, turn and release, including adjacent frames. Check live cadence separately at 60 and 120.</p>
+<p>Watch each finalist for ten minutes without controls on screen. Note when the eye rests, when a return is recognized and when the next one becomes predictable. Verify that the quiet still contains movement. Profile at native 4K under matching conditions before keeping a new GPU pass. The existing 017 shoal test at 120 Hz reached 7.969 ms p95 GPU against 8.33 ms per frame.</p></article></div>
+<h3>A comparison using just the existing controls</h3>
+<p>Launch <code>.\LivingCurrent.cmd 017</code> and use the console near startup. Try <code>om.Hour 12</code> and <code>om.Seed 137</code> for both viewings. Leave the first at the default <code>om.ActPeriod 42</code>. Restart and try <code>om.ActPeriod 80</code> for the second. At speed 0.35 that spaces the acts about 120 versus 229 viewing seconds apart. Does the extra open water make the next shape more welcome? This changes the interval between acts in 017. The 018 and 019 memory cycles use <code>om.ReturnPeriod</code> instead.</p>
+</section>
+<footer>
+<div class="label">Project references</div>
+<p class="note">Research and proposed trials only. No playback changes. Based on the <a href="../ART_DIRECTION.md">art direction</a>, <a href="../EVOLUTION.md">007–017 notes</a>, <a href="../PROGRESS.md">recorded profiles</a>, <a href="../TECHNICAL.md">technical notes</a> and the working 018 code in <a href="../Source/OceanicMemory/Remembrance.cpp">Remembrance.cpp</a>, <a href="../Source/OceanicMemory/PigmentMemory.cpp">PigmentMemory.cpp</a> and <a href="../Shaders/DeepMemory.usf">DeepMemory.usf</a>. The visual studies work locally. External references open only when selected.</p>
+</footer>
+<script>
+const data = {"M1":[[21.54,29.54,9.89,1.41],[17.68,29.03,8.97,1.41],[13.7,25.04,6.89,1.58],[10.71,21.6,4.67,1.52],[10.55,21.41,4.73,1.58],[11.6,24.67,7.5,1.69],[11.81,26.05,6.76,1.8],[12.17,27.05,7.83,1.98],[11.1,26.32,14.81,1.59],[9.99,25.61,14.22,1.19],[6.53,19.21,10.06,1.31],[3.13,13.09,6.02,1.13],[1.83,9.73,1.14,1.04],[3.55,20.82,5.74,0.9],[7.19,48.65,34.8,0.62],[12.54,59.16,45.09,0.42],[17.7,65.28,49.94,0.12],[11.21,34.32,15.82,0.22],[7.43,24.16,8.71,0.99],[8.88,25.49,8.12,2.12],[13.16,39.21,24.34,2.29],[15.83,42.64,24.86,3.32],[15.55,35.52,19.32,3.68],[15.87,33.09,20.64,1.83],[17.99,34.15,19.02,1.39],[16.43,29.85,16.23,1.77],[17.98,26.2,11.33,1.46],[23.88,33.13,17.25,1.36]],"S5":[[29.9,40.11,22.39,2.06],[42.15,55.07,29.8,0.92],[60.94,78.96,76.85,0.52],[58.43,80.51,78.32,0.25],[52.98,77.37,66.61,0.19],[46.99,71.71,62.49,0.21],[40.53,67.24,45.8,0.31],[34.77,60.78,23.99,0.44],[31.55,55.15,12.37,0.45],[28.76,52.25,16.13,0.6],[20.89,41.11,5.54,0.91],[13.04,25.22,4.62,0.96],[10.7,19.3,6.29,0.78],[11.08,27.25,11.57,0.87],[15.81,52,29.53,0.73],[22.57,59.77,35.38,0.24],[26.86,61.05,53.81,0.07],[18.63,36.4,13.79,0.28],[11.57,27.53,10.1,1.26],[12.94,27.43,9.15,2.28],[20.26,41.3,14,2.67],[22.79,44.48,21.06,3.71],[24.25,42.66,18.75,2.2],[26.61,41.55,12.15,1.09],[25.09,41.04,11.66,0.45],[21.61,35.43,10.92,0.66],[22.88,31.48,10.31,0.54],[27.17,37.93,16.88,0.45]]}
+const original = [[[0.002,0.008,0.044],[0.006,0.044,0.175],[0.008,0.195,0.365],[0.012,0.455,0.445],[0.095,0.72,0.69],[0.88,0.97,0.99]],[[0.008,0.01,0.014],[0.036,0.048,0.064],[0.068,0.185,0.275],[0.11,0.425,0.47],[0.24,0.495,0.34],[0.9,0.955,0.99]],[[0.032,0.012,0.018],[0.185,0.052,0.024],[0.42,0.145,0.042],[0.68,0.345,0.095],[0.88,0.61,0.24],[0.98,0.89,0.68]],[[0.006,0.005,0.006],[0.028,0.022,0.024],[0.145,0.018,0.008],[0.58,0.085,0.012],[0.96,0.34,0.028],[1,0.82,0.26]],[[0.004,0.016,0.008],[0.018,0.072,0.026],[0.055,0.195,0.068],[0.135,0.385,0.115],[0.39,0.44,0.125],[0.88,0.78,0.32]],[[0.004,0.006,0.026],[0.018,0.025,0.115],[0.02,0.44,0.29],[0.065,0.74,0.64],[0.42,0.26,0.76],[0.84,0.98,0.95]]]
+const studies = [
+ ['Blue glass','0B1530 183457 155269 167E85 60B6B0 E0F1E9','Hold indigo well into the face of the wave. Keep a sea-glass edge. Let the last lavender from Aurora wash through one crease.'],
+ ['Basalt','121722 29374A 425C73 638887 9AB3AC E7EEE9','Keep the slate blue through the middle. Let a narrow turquoise thread from Ocean survive under the ice.'],
+ ['Rose dune','271522 512D34 88463B B36B49 D6A369 F2DEC1','Move the shadow toward plum and the gold toward fired clay. Keep one cold line of glacial blue between warm banks.'],
+ ['Iron','150F19 38202A 692A30 A8432D E17A42 FFD49A','Let red iron carry the heat. Reserve yellow for a fissure, with a fleck of dune pink just outside it.'],
+ ['Understory','091B1B 15362F 2D5544 537857 91A66B DFD9A2','Use cold pine in the dark and lichen in the light. Let a little rust from Volcanic sit deep inside one fold.'],
+ ['Violet hour','10132C 292C55 42517E 667EB0 B5A8DB E6F5EF','Let periwinkle lead into lilac. A single moss-green thread from Woodlands would carry more surprise than a second broad cyan band.']
+]
+const el=id=>document.getElementById(id)
+const sea='#8cd5c9',sand='#efc58f'
+const label=(x,y,t,c='#acbdbf')=>'<text x="'+x+'" y="'+y+'" fill="'+c+'" font-size="13">'+t+'</text>'
+const line=(points,color,width=1.7)=>'<polyline fill="none" stroke="'+color+'" stroke-width="'+width+'" points="'+points.join(' ')+'"/>'
+let series='M1'
+function render(){
+ const i=+el('frameIndex').value-1, t=2*(i+1), rows=data[series], row=rows[i]
+ const name='P018_'+series+'_1920x1080_'+String(30*t).padStart(4,'0')+'.png'
+ const path='../Saved/Screenshots/WindowsEditor/'+name
+ for(const id of Object.keys(data)) el(id).setAttribute('aria-pressed',String(series===id))
+ el('time').textContent=t+' sim s  /  '+Math.round(t/.35)+' s at 0.35 speed'
+ el('caption').textContent=name+'  ·  1920 × 1080'
+ el('frame').alt=(series==='M1'?'Ocean':'Desert')+' at '+t+' seconds'
+ el('full').href=path
+ el('frame').src=path
+ el('values').innerHTML=['Pure black','Near black','Largest dark region','All bright pixels'].map((txt,j)=>'<div><small>'+txt+'</small><span style="color:'+(['#e3eeed','#e3eeed',sea,sand][j])+'">'+row[j].toFixed(2)+'%</span></div>').join('')
+ const X=k=>6+k*13.5
+ let graph=line([[X(i),26],[X(i),184]],'#65737a',1)
+ for(const [j,y,max,c,txt] of [[2,94,80,sea,'Largest dark region   ·   0–80%'],[3,184,4,sand,'Bright area   ·   0–4%']]){
+  const points=rows.map((r,k)=>[X(k),y-62*r[j]/max])
+  graph+=label(6,y-70,txt,c)+line([[6,y],[371,y]],'#394950',1)+line(points,c)
+  graph+=points.map(([a,b],k)=>'<circle cx="'+a+'" cy="'+b+'" r="'+(k===i?4.2:1.7)+'" fill="'+c+'"/>').join('')
+ }
+ el('plot').innerHTML=graph+label(6,204,'2 s')+label(173,204,'28 s')+label(340,204,'56 s')
+}
+el('frame').onerror=()=>{el('frame').hidden=true;el('missing').hidden=false;el('full').removeAttribute('href')}
+el('frame').onload=()=>{el('frame').hidden=false;el('missing').hidden=true}
+for(const id of Object.keys(data)) el(id).onclick=()=>{series=id;render()}
+el('frameIndex').oninput=render
+for(const b of document.querySelectorAll('[data-t]')) b.onclick=()=>{el('frameIndex').value=b.dataset.t/2;render()}
+const toLinear=h=>h.match(/../g).map(x=>parseInt(x,16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4)
+const toHex=rgb=>rgb.map(x=>Math.round(255*(x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055)).toString(16).padStart(2,'0')).join('').toUpperCase()
+function L([r,g,b]){
+ const l=Math.cbrt(.41222147*r+.53633254*g+.05144599*b)
+ const m=Math.cbrt(.21190350*r+.68069955*g+.10739696*b)
+ const s=Math.cbrt(.08830246*r+.28171884*g+.62997870*b)
+ return Math.round(100*(.21045426*l+.79361779*m-.00407205*s))
+}
+function showColors(){
+ const i=el('biome').selectedIndex,[title,hex,txt]=studies[i],rgb=hex.split(' ').map(toLinear)
+ const rail=arr=>arr.map(toHex).map(h=>'<div><i style="background:#'+h+'"></i>#'+h+'</div>').join('')
+ el('old').innerHTML=rail(original[i])
+ el('proposed').innerHTML=rail(rgb)
+ el('paletteName').textContent='Proposed  ·  '+title
+ el('colorNote').textContent=txt
+ el('lightness').textContent='Oklab lightness, 0–100. Current   '+original[i].map(L).join(' → ')+'   /   Proposed   '+rgb.map(L).join(' → ')
+ el('linear').textContent=rgb.map((v,j)=>'c'+j+' = float3('+v.map(x=>x.toFixed(6)).join(', ')+');').join('\n')
+}
+el('biome').onchange=showColors
+function showTide(){
+ const d=+el('day').value,m=+el('minute').value
+ const tide=t=>{const a=(24*d+t)*Math.PI/180;return .65*Math.cos(28.984104*a)+.35*Math.cos(30*a)}
+ const x=t=>8+t*15.4
+ el('tide').innerHTML=line([[8,51],[470,51]],'#435756',1)+line(Array.from({length:241},(_,k)=>[x(k/8),51-46*tide(k/8)]),sea,2)+line([[x(m),4],[x(m),99]],sand)+label(8,118,'0 min')+label(218,118,'15 min')+label(418,118,'30 min')
+ el('tideValue').textContent=m.toFixed(2)+' min   ·   stain × '+(.9+.1*tide(m)).toFixed(3)
+ el('dayValue').textContent='day '+d
+}
+el('day').oninput=el('minute').oninput=showTide
+render()
+showColors()
+showTide()
+</script>
+</html>
